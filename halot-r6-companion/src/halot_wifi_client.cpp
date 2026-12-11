@@ -1076,9 +1076,12 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
         }
     }
     if (cmd == "CHECK_DATA") {
-        int cst = 0;
-        const bool ok = !(find_val({"checkstate", "checkState"}, v) && json_as_int(v, cst) && cst != 0);
+        // Real Creality Halot R6 firmware returns "checkstate": 1 on MD5/file verification SUCCESS, 0 on failure!
+        int cst = 1;
+        const bool ok = (find_val({"checkstate", "checkState"}, v) && json_as_int(v, cst)) ? (cst == 1) : true;
         const bool auto_start = upload_start_after_;
+        const QString uploaded_name = upload_filename_;
+        const quint64 uploaded_size = static_cast<quint64>(upload_bytes_.size());
         uploading_ = false;
         upload_waiting_ack_ = false;
         upload_stream_started_ = false;
@@ -1087,12 +1090,28 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
         ws_upload_timer_->stop();
         ws_upload_verify_timer_->stop();
         upload_bytes_.clear();
-        emit upload_finished(ok, ok ? ("Uploaded & verified " + upload_filename_)
+        emit upload_finished(ok, ok ? ("Uploaded & verified " + uploaded_name + " (checkstate=1)")
                                     : QString("Halot R6 file verification failed (checkstate=%1).").arg(cst));
         if (ok) {
-            request_file_list();
+            if (dialect_ == HalotProtocolDialect::ExtendedSync) {
+                request_file_list();
+            } else {
+                // Track uploaded files locally so they appear in Printer Files tab for 1-click Start Print
+                bool found = false;
+                for (auto& fe : remote_files_) {
+                    if (fe.name == uploaded_name) {
+                        fe.size_bytes = uploaded_size;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found && !uploaded_name.isEmpty()) {
+                    remote_files_.append({uploaded_name, uploaded_name, uploaded_size, 0});
+                }
+                emit file_list_updated(remote_files_);
+            }
             if (auto_start) {
-                QTimer::singleShot(250, this, [this, fn = upload_filename_]() {
+                QTimer::singleShot(250, this, [this, fn = uploaded_name]() {
                     if (is_connected()) start_print(fn);
                 });
             }
@@ -2238,7 +2257,7 @@ void HalotR6SimulatorServer::handle_ws_binary(ClientConn* c, const QByteArray& b
             QJsonObject done;
             done["cmd"] = "CHECK_DATA";
             done["key"] = rx_upload_key_;
-            done["checkstate"] = 0;
+            done["checkstate"] = 1; // Real Halot R6 firmware returns 1 for verified OK!
             send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(done).toJson(QJsonDocument::Compact)));
             rx_upload_buf_.clear();
         }
