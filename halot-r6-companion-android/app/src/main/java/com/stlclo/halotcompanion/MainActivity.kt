@@ -694,7 +694,8 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
                     docTitleText.text = docFileName
                     val crcOk = obj.optBoolean("checksumValid", false)
                     val crcHex = String.format(Locale.US, "0x%08x", obj.optLong("crc32", 0L))
-                    crcBadge.text = if (crcOk) "CRC32 OK ($crcHex)" else "CRC32 MISMATCH!"
+                    val calcHex = String.format(Locale.US, "0x%08x", obj.optLong("computedCrc32", 0L))
+                    crcBadge.text = if (crcOk) "CRC32 OK ($crcHex)" else "CRC32 MISMATCH ($crcHex != $calcHex)"
                     crcBadge.background = roundBg(if (crcOk) "#1E5631" else "#7A1F1F")
                     crcBadge.setTextColor(Color.parseColor(if (crcOk) "#B9F6CA" else "#FFCDD2"))
 

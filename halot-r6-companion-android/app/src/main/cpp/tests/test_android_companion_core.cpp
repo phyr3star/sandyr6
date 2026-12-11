@@ -19,6 +19,11 @@ int main() {
     // 1. NIST FIPS 46-3 DES Known-Answer Test
     CHECK(halot_des_encrypt_block_u64(0x0123456789ABCDEFULL, 0x133457799BBCDFF1ULL) == 0x85E813540F0AB405ULL);
 
+    // 1b. Standard IEEE 802.3 CRC-32 ("123456789" == 0xCBF43926) & CRC-32/IEEE0 KAT
+    const uint8_t kCrcCheck[9] = {'1','2','3','4','5','6','7','8','9'};
+    CHECK(crc32_ieee_std_hw(kCrcCheck, 9) == 0xCBF43926u);
+    CHECK(crc32_ieee0_hw(kCrcCheck, 9) == 0x2DFD2D88u);
+
     // 2. Exact Creality Halot Box DES token ("a85e9d68" + LowerKey when len > 4)
     const std::string t4 = compute_halot_des_token("1234");
     const std::string t6 = compute_halot_des_token("000000");

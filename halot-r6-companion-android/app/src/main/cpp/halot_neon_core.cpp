@@ -221,13 +221,15 @@ uint32_t crc32_core(uint32_t init, const uint8_t* data, std::size_t len) {
     uint32_t crc = init;
     std::size_t i = 0;
 #if defined(__ARM_FEATURE_CRC32)
+    // ARMv8 hardware IEEE 802.3 CRC-32 (polynomial 0xEDB88320): __crc32d / __crc32b.
+    // NOTE: __crc32cd / __crc32cb are CRC-32C (Castagnoli 0x82F63B78) and must NOT be used here!
     for (; i + 8 <= len; i += 8) {
         uint64_t v = 0;
         std::memcpy(&v, data + i, 8);
-        crc = __crc32cd(crc, v);
+        crc = __crc32d(crc, v);
     }
     for (; i < len; ++i) {
-        crc = __crc32cb(crc, data[i]);
+        crc = __crc32b(crc, data[i]);
     }
 #else
     static uint32_t table[256];

@@ -124,6 +124,7 @@ Java_com_stlclo_halotcompanion_HalotNative_loadCxdlpv4(JNIEnv* env, jclass, jbyt
        << "\"fileSize\":" << g_doc.raw_bytes().size() << ","
        << "\"checksumValid\":" << (inf.checksum_valid ? "true" : "false") << ","
        << "\"crc32\":" << inf.stored_crc32 << ","
+       << "\"computedCrc32\":" << inf.computed_crc32 << ","
        << "\"magic\":\"" << json_escape(inf.magic) << "\","
        << "\"version\":" << inf.version << ","
        << "\"machineName\":\"" << json_escape(inf.machine_name) << "\","
