@@ -1,0 +1,48 @@
+# CMake & C++ build outputs
+build/
+build-*/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+*.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+*_autogen/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+*.out
+
+# Keep test-stls Wavefront .obj files tracked!
+!test-stls/*.obj
+
+# Android / Gradle / NDK build outputs & local SDK paths
+stl-clo-android/build-host/
+stl-clo-android/.gradle/
+stl-clo-android/.kotlin/
+stl-clo-android/app/build/
+stl-clo-android/app/.cxx/
+stl-clo-android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.jks
+*.keystore
+
+# Editor, IDE & OS artifacts
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.log

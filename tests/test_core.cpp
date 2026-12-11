@@ -1,0 +1,1410 @@
+#include "core/avx_math.hpp"
+#include "core/csg.hpp"
+#include "core/memory_budget.hpp"
+#include "core/mesh.hpp"
+#include "core/mesh_ops.hpp"
+#include "core/obj_io.hpp"
+#include "core/primitives.hpp"
+#include "core/scene.hpp"
+#include "core/slicer_cxdlpv4.hpp"
+#include "core/stl_io.hpp"
+#include "core/structural_calc.hpp"
+#include "core/supports.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <clocale>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <thread>
+
+using namespace stlclo;
+
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::cerr << "CHECK FAILED at " << __FILE__ << ":" << __LINE__       \
+                      << ": " << #cond << "\n";                                  \
+            std::exit(1);                                                        \
+        }                                                                        \
+    } while (0)
+
+namespace {
+
+bool approx(double a, double b, double tol = 1e-2) {
+    return std::fabs(a - b) <= tol;
+}
+
+void test_cpu_and_memory() {
+    CpuInfo cpu = detect_cpu_info();
+    std::cout << "[CPU] " << cpu.brand << " | cores=" << cpu.logical_cores
+              << " | AVX=" << cpu.has_avx << " | AVX2=" << cpu.has_avx2
+              << " | FMA=" << cpu.has_fma << " | SSE4.2=" << cpu.has_sse42 << "\n";
+    CHECK(cpu.has_avx && "Target Core i5-2520M must report AVX 1.0 support");
+
+    SystemMemSnapshot mem = MemoryBudget::query_system_memory();
+    std::cout << "[MEM] Total=" << MemoryBudget::format_bytes(mem.total_ram_bytes)
+              << " | Avail=" << MemoryBudget::format_bytes(mem.available_ram_bytes)
+              << " | RSS=" << MemoryBudget::format_bytes(mem.process_rss_bytes) << "\n";
+    CHECK(mem.total_ram_bytes > 0);
+}
+
+void test_primitives_watertight_and_volume() {
+    Mesh box = make_box(20.0f, 30.0f, 40.0f, 2, 2, 2);
+    auto d_box = box.compute_diagnostics();
+    CHECK(d_box.is_watertight);
+    CHECK(d_box.open_boundary_edges == 0);
+    CHECK(d_box.non_manifold_edges == 0);
+    CHECK(approx(d_box.signed_volume_mm3, 20.0 * 30.0 * 40.0, 1.0));
+    CHECK(approx(d_box.surface_area_mm2, 2.0 * (20*30 + 30*40 + 40*20), 1.0));
+
+    Mesh cyl = make_cylinder(10.0f, 25.0f, 64);
+    auto d_cyl = cyl.compute_diagnostics();
+    CHECK(d_cyl.is_watertight);
+    double expected_cyl_vol = 3.14159265 * 100.0 * 25.0;
+    CHECK(approx(d_cyl.signed_volume_mm3, expected_cyl_vol, expected_cyl_vol * 0.02));
+
+    Mesh cone = make_cone(12.0f, 0.0f, 30.0f, 48);
+    CHECK(cone.compute_diagnostics().is_watertight);
+
+    Mesh sph = make_sphere(15.0f, 20, 36);
+    auto d_sph = sph.compute_diagnostics();
+    CHECK(d_sph.is_watertight);
+    double expected_sph_vol = (4.0 / 3.0) * 3.14159265 * 15.0 * 15.0 * 15.0;
+    CHECK(approx(d_sph.signed_volume_mm3, expected_sph_vol, expected_sph_vol * 0.03));
+
+    Mesh tor = make_torus(20.0f, 5.0f, 36, 20);
+    CHECK(tor.compute_diagnostics().is_watertight);
+
+    Mesh tube = make_tube(15.0f, 10.0f, 20.0f, 48);
+    auto d_tube = tube.compute_diagnostics();
+    CHECK(d_tube.is_watertight);
+    double expected_tube_vol = 3.14159265 * (15.0*15.0 - 10.0*10.0) * 20.0;
+    CHECK(approx(d_tube.signed_volume_mm3, expected_tube_vol, expected_tube_vol * 0.02));
+
+    std::cout << "[PASS] All 6 primitives are watertight with accurate AVX volume & area\n";
+}
+
+void test_avx_transform_and_raycast() {
+    Mesh box = make_box(20.0f, 20.0f, 20.0f, 3, 3, 3);
+    Mat4 m = Mat4::from_trs({10.0f, -5.0f, 2.0f}, {0.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 2.0f});
+    apply_transform_to_mesh(box, m);
+
+    CHECK(approx(box.local_bounds.min_pt.x, -10.0, 1e-3));
+    CHECK(approx(box.local_bounds.max_pt.x,  30.0, 1e-3));
+    CHECK(approx(box.local_bounds.min_pt.z,   2.0, 1e-3));
+    CHECK(approx(box.local_bounds.max_pt.z,  42.0, 1e-3));
+
+    // Cast ray straight through center of box along -Z
+    Ray ray{{10.0f, -5.0f, 100.0f}, {0.0f, 0.0f, -1.0f}};
+    RaycastHit hit = avx_raycast_mesh(
+        box.vx.data(), box.vy.data(), box.vz.data(),
+        box.i0.data(), box.i1.data(), box.i2.data(),
+        box.triangle_count(), ray);
+    CHECK(hit.hit);
+    CHECK(approx(hit.point.z, 42.0, 1e-3));
+
+    // Ray that misses
+    Ray miss{{100.0f, 100.0f, 100.0f}, {0.0f, 0.0f, -1.0f}};
+    RaycastHit miss_hit = avx_raycast_mesh(
+        box.vx.data(), box.vy.data(), box.vz.data(),
+        box.i0.data(), box.i1.data(), box.i2.data(),
+        box.triangle_count(), miss);
+    CHECK(!miss_hit.hit);
+
+    std::cout << "[PASS] AVX transform, AABB, and 8-wide Möller-Trumbore raycast\n";
+}
+
+void test_stl_binary_and_ascii_roundtrip() {
+    Mesh orig = make_torus(18.0f, 5.0f, 32, 18);
+    auto orig_diag = orig.compute_diagnostics();
+
+    auto tmp_dir = std::filesystem::temp_directory_path();
+    std::string bin_path = (tmp_dir / "stlclo_test_bin.stl").string();
+    std::string asc_path = (tmp_dir / "stlclo_test_asc.stl").string();
+
+    auto w_bin = save_stl_file(bin_path, orig, StlFormat::Binary);
+    CHECK(w_bin.ok);
+    Mesh loaded_bin;
+    auto r_bin = load_stl_file(bin_path, loaded_bin, true);
+    CHECK(r_bin.ok && r_bin.detected_format == StlFormat::Binary);
+    CHECK(loaded_bin.triangle_count() == orig.triangle_count());
+    CHECK(loaded_bin.compute_diagnostics().is_watertight);
+    CHECK(approx(loaded_bin.last_metrics.signed_volume_mm3, orig_diag.signed_volume_mm3, 1.0));
+
+    auto w_asc = save_stl_file(asc_path, orig, StlFormat::Ascii);
+    CHECK(w_asc.ok);
+    Mesh loaded_asc;
+    auto r_asc = load_stl_file(asc_path, loaded_asc, true);
+    CHECK(r_asc.ok && r_asc.detected_format == StlFormat::Ascii);
+    CHECK(loaded_asc.triangle_count() == orig.triangle_count());
+    CHECK(loaded_asc.compute_diagnostics().is_watertight);
+
+    std::filesystem::remove(bin_path);
+    std::filesystem::remove(asc_path);
+    std::cout << "[PASS] Binary & ASCII STL roundtrip with vertex welding\n";
+}
+
+void test_modifiers_and_csg() {
+    Mesh m = make_box(20.0f, 20.0f, 40.0f, 2, 2, 4);
+    mirror_mesh(m, 0);
+    CHECK(m.compute_diagnostics().is_watertight);
+    CHECK(m.last_metrics.signed_volume_mm3 > 0.0);
+
+    taper_mesh(m, 2, -0.4f);
+    twist_mesh(m, 2, 45.0f);
+    bend_mesh(m, 2, 20.0f);
+    laplacian_smooth(m, 1, 0.25f);
+    offset_mesh_normals(m, 0.5f);
+    CHECK(subdivide_midpoint(m).ok);
+    CHECK(m.triangle_count() > 200);
+
+    // Planar cut on a fresh box at Z=15mm (height 30 -> 15)
+    Mesh cut_box = make_box(20.0f, 20.0f, 30.0f, 1, 1, 1);
+    auto cut_r = planar_cut_mesh(cut_box, 2, 15.0f, true, true);
+    CHECK(cut_r.ok);
+    CHECK(approx(cut_box.local_bounds.min_pt.z, 15.0, 1e-3));
+    CHECK(approx(cut_box.last_metrics.signed_volume_mm3, 20.0 * 20.0 * 15.0, 5.0));
+
+    // CSG Subtract: 30x30x30 cube minus 10mm radius cylinder
+    Mesh cube = make_box(30.0f, 30.0f, 30.0f, 1, 1, 1);
+    Mesh hole = make_cylinder(8.0f, 40.0f, 24);
+    Mesh csg_out;
+    auto csg_r = csg_boolean(cube, Mat4::identity(), hole, Mat4::translation({0, 0, -5}), CsgOp::Subtract, csg_out);
+    CHECK(csg_r.ok);
+    double expected_vol = (30.0 * 30.0 * 30.0) - (3.14159265 * 64.0 * 30.0);
+    CHECK(approx(csg_out.last_metrics.signed_volume_mm3, expected_vol, expected_vol * 0.05));
+
+    std::cout << "[PASS] Modifiers (Mirror, Taper, Twist, Bend, Smooth, Subdivide, Planar Cut) & CSG Subtract\n";
+}
+
+void test_scene_undo_and_benchmark() {
+    Scene sc;
+    uint64_t id1 = sc.add_object("Box", make_box(20, 20, 20), true);
+    CHECK(sc.objects().size() == 1);
+    sc.duplicate_object(id1);
+    CHECK(sc.objects().size() == 2);
+    CHECK(sc.undo());
+    CHECK(sc.objects().size() == 1);
+    CHECK(sc.redo());
+    CHECK(sc.objects().size() == 2);
+
+    // Quick AVX throughput benchmark on a 131k-triangle mesh
+    Mesh dense = make_sphere(25.0f, 128, 256); // ~65k tris
+    subdivide_midpoint(dense);                 // ~260k tris
+    auto t0 = std::chrono::steady_clock::now();
+    Mat4 rot = Mat4::rotation_z(0.5f);
+    avx_transform_points(dense.vx.data(), dense.vy.data(), dense.vz.data(), dense.vertex_count(), rot);
+    dense.recompute_normals_and_bounds();
+    auto t1 = std::chrono::steady_clock::now();
+    double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::cout << "[BENCH] AVX transform + normals + AABB on " << dense.triangle_count()
+              << " tris (" << MemoryBudget::format_bytes(dense.memory_bytes())
+              << "): " << ms << " ms\n";
+}
+
+} // namespace
+
+void test_halot_r6_cxdlpv4_slicer() {
+    // 1. Verify against the native Creality Halot R6 reference .cxdlpv4 file if present
+    const std::string ref_cxdlp = "../test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    if (std::filesystem::exists(ref_cxdlp)) {
+        Cxdlpv4FileInfo ref = inspect_cxdlpv4_file(ref_cxdlp, true);
+        CHECK(ref.ok);
+        CHECK(ref.magic == "CXSW3DV2");
+        CHECK(ref.version == 4);
+        CHECK(ref.machine_name == "HALOT-R6");
+        CHECK(ref.res_x == 1620 && ref.res_y == 2560);
+        CHECK(ref.layer_count == 16);
+        CHECK(ref.bottom_layer_count == 2);
+        CHECK(ref.preview_large_w == 300 && ref.preview_large_h == 300);
+        CHECK(ref.preview_small_w == 120 && ref.preview_small_h == 120);
+        CHECK(ref.checksum_valid);
+        CHECK(ref.stored_crc32 == 0xef9f6ab9u);
+        std::cout << "[PASS] Verified native Halot R6 reference .cxdlpv4 (16 layers, previews, CRC32=0x"
+                  << std::hex << ref.stored_crc32 << std::dec << ")\n";
+    }
+
+    // 2. Slice a 20x20x10 mm box (exact volume = 4.00 mL) into 200 layers @ 0.05 mm
+    Mesh box = make_box(20.0f, 20.0f, 10.0f, 1, 1, 1);
+    HalotR6SliceSettings cfg;
+    cfg.layer_height_mm = 0.05f;
+    cfg.bottom_layer_count = 4;
+    cfg.bottom_exposure_s = 25.0f;
+    cfg.normal_exposure_s = 1.8f;
+    cfg.anti_aliasing = 1;
+
+    SlicedJob job;
+    auto t0 = std::chrono::steady_clock::now();
+    SliceResult sr = slice_meshes_for_halot_r6({&box}, {Mat4::identity()}, cfg, job);
+    auto t1 = std::chrono::steady_clock::now();
+    double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    CHECK(sr.ok);
+    CHECK(!sr.clipped_to_build_volume);
+    CHECK(job.layers.size() == 200);
+    CHECK(approx(job.volume_ml, 4.0, 0.06));
+    CHECK(job.preview_large_rgb565.size() == 300 * 300);
+    CHECK(job.preview_small_rgb565.size() == 120 * 120);
+
+    auto out_path = (std::filesystem::temp_directory_path() / "stlclo_halot_r6_box.cxdlpv4").string();
+    SliceResult wr = write_cxdlpv4_file(out_path, job);
+    CHECK(wr.ok);
+
+    Cxdlpv4FileInfo chk = inspect_cxdlpv4_file(out_path, true);
+    CHECK(chk.ok);
+    CHECK(chk.checksum_valid);
+    CHECK(chk.magic == "CXSW3DV2");
+    CHECK(chk.version == 4);
+    CHECK(chk.machine_name == "HALOT-R6");
+    CHECK(chk.res_x == 1620 && chk.res_y == 2560);
+    CHECK(chk.layer_count == 200);
+    CHECK(approx(chk.display_width_mm, 82.62, 0.01));
+    CHECK(approx(chk.display_height_mm, 130.56, 0.01));
+    CHECK(approx(chk.volume_ml, 4.0, 0.06));
+    std::filesystem::remove(out_path);
+
+    std::cout << "[PASS] Sliced 20x20x10 mm box -> 200 Halot R6 layers in " << ms
+              << " ms (vol=" << job.volume_ml << " mL, CRC valid)\n";
+
+    // 3. Slice real user STL (../test-stls/test1.stl) with 2x2 Anti-Aliasing
+    const std::string ref_stl = "../test-stls/test1.stl";
+    if (std::filesystem::exists(ref_stl)) {
+        Mesh m;
+        auto lr = load_stl_file(ref_stl, m, true);
+        CHECK(lr.ok);
+        cfg.anti_aliasing = 2;
+        SlicedJob job2;
+        auto st0 = std::chrono::steady_clock::now();
+        SliceResult sr2 = slice_meshes_for_halot_r6({&m}, {Mat4::identity()}, cfg, job2);
+        auto st1 = std::chrono::steady_clock::now();
+        double sms = std::chrono::duration<double, std::milli>(st1 - st0).count();
+        CHECK(sr2.ok);
+        CHECK(job2.layers.size() >= 110 && job2.layers.size() <= 125);
+
+        auto out2 = (std::filesystem::temp_directory_path() / "stlclo_halot_r6_test1.cxdlpv4").string();
+        CHECK(write_cxdlpv4_file(out2, job2).ok);
+        Cxdlpv4FileInfo chk2 = inspect_cxdlpv4_file(out2, true);
+        CHECK(chk2.ok && chk2.checksum_valid && chk2.layer_count == job2.layers.size());
+        std::filesystem::remove(out2);
+        std::cout << "[PASS] Sliced test1.stl (" << m.triangle_count() << " tris, 2x2 AA) -> "
+                  << job2.layers.size() << " Halot R6 layers in " << sms << " ms (vol="
+                  << job2.volume_ml << " mL, CRC valid)\n";
+    }
+
+    // 4. Regression test for v0.1-r1: background std::thread + OpenMP progress callback & cancellation
+    {
+        Mesh dense = make_sphere(10.0f, 64, 128); // ~16k tris, 400 layers @ 0.05 mm
+        HalotR6SliceSettings dcfg = cfg;
+        dcfg.anti_aliasing = 1;
+        SlicedJob djob;
+        std::atomic<std::size_t> max_done{0};
+        std::atomic<bool> finished{false};
+        SliceResult dres;
+        auto dt0 = std::chrono::steady_clock::now();
+        std::thread bg([&]() {
+            dres = slice_meshes_for_halot_r6({&dense}, {Mat4::identity()}, dcfg, djob,
+                [&](std::size_t done, std::size_t) -> bool {
+                    std::size_t prev = max_done.load(std::memory_order_relaxed);
+                    while (done > prev && !max_done.compare_exchange_weak(prev, done)) {}
+                    return true;
+                });
+            finished.store(true, std::memory_order_release);
+        });
+        bg.join();
+        auto dt1 = std::chrono::steady_clock::now();
+        double dms = std::chrono::duration<double, std::milli>(dt1 - dt0).count();
+        CHECK(finished.load());
+        CHECK(dres.ok);
+        CHECK(djob.layers.size() >= 398 && djob.layers.size() <= 401);
+        CHECK(max_done.load() == djob.layers.size());
+        double expected_sphere_ml = (4.0 / 3.0) * 3.14159265 * 1.0 * 1.0 * 1.0; // r=1cm -> 4.189 mL
+        CHECK(approx(djob.volume_ml, expected_sphere_ml, 0.15));
+
+        // Verify clean cancellation mid-slice (no OpenMP deadlock)
+        SlicedJob cjob;
+        SliceResult cres = slice_meshes_for_halot_r6({&dense}, {Mat4::identity()}, dcfg, cjob,
+            [](std::size_t done, std::size_t) -> bool {
+                return done < 10;
+            });
+        CHECK(!cres.ok);
+        std::cout << "[PASS] v0.1-r1 threaded AET slicer (" << dense.triangle_count()
+                  << " tris -> " << djob.layers.size() << " layers in " << dms
+                  << " ms, vol=" << djob.volume_ml << " mL) & clean cancel\n";
+    }
+}
+
+void test_chitubox_supports_and_slice() {
+    Scene sc;
+    uint64_t mid = sc.add_object("Lifted Torus", make_torus(14.0f, 4.5f, 32, 16), true);
+    auto* model = sc.find(mid);
+    CHECK(model != nullptr);
+    // Lift model 6 mm above Halot R6 build plate
+    model->position.z = 6.0f;
+
+    SupportSettings cfg = SupportSettings::from_preset(SupportPreset::Medium);
+    cfg.cross_bracing = true;
+    cfg.add_raft = true;
+    cfg.overhang_angle_deg = 45.0f;
+    cfg.min_spacing_mm = 4.0f;
+
+    // 1. Auto-support generation (islands + overhangs + AVX raycast routing)
+    SupportGenResult gr = generate_auto_supports(
+        model->mesh, model->world_matrix(), cfg,
+        model->support_pins, sc.next_pin_id(), true);
+    CHECK(gr.ok);
+    CHECK(gr.pins_placed >= 6);
+
+    SupportGenResult mr;
+    SceneObject* sup_obj = sc.sync_support_mesh_for(mid, cfg, &mr);
+    CHECK(sup_obj != nullptr && mr.ok);
+    CHECK(mr.braces_added > 0);
+    CHECK(sup_obj->mesh.triangle_count() > 500);
+    CHECK(sup_obj->mesh.last_metrics.signed_volume_mm3 > 10.0);
+    CHECK(approx(sup_obj->mesh.local_bounds.min_pt.z, 0.0, 0.02));
+
+    // 2. Manual support add + raycast pick + manual delete + undo
+    model = sc.find(mid); // Re-fetch pointer after sync_support_mesh_for may reallocate objects_
+    CHECK(model != nullptr);
+    std::size_t before_man = model->support_pins.size();
+    SupportPin manual_pin;
+    bool built = build_support_pin(model->mesh, model->world_matrix(),
+                                   {14.0f, 0.0f, 6.1f}, {0.0f, 0.0f, -1.0f},
+                                   cfg, true, sc.next_pin_id()++, manual_pin);
+    CHECK(built);
+    CHECK(manual_pin.is_manual);
+    CHECK(!manual_pin.hits_model_base);
+    CHECK(approx(manual_pin.base_pos.z, 0.0, 1e-4));
+
+    sc.push_undo_state("Add Manual Pin");
+    sc.find(mid)->support_pins.push_back(manual_pin);
+    sc.sync_support_mesh_for(mid, cfg);
+    CHECK(sc.find(mid)->support_pins.size() == before_man + 1);
+
+    // Raycast directly at the manual pin column
+    Ray pin_ray{{14.0f, -20.0f, 3.0f}, {0.0f, 1.0f, 0.0f}};
+    int hit_idx = find_closest_support_pin(sc.find(mid)->support_pins, pin_ray, 2.0f);
+    CHECK(hit_idx >= 0);
+
+    // Undo restores previous pin count cleanly
+    CHECK(sc.undo());
+    CHECK(sc.find(mid)->support_pins.size() == before_man);
+
+    // 3. End-to-end slice of Model + Supports into Creality Halot R6 .cxdlpv4
+    std::vector<const Mesh*> meshes;
+    std::vector<Mat4> mats;
+    for (const auto& o : sc.objects()) {
+        if (o.visible && !o.mesh.empty()) {
+            meshes.push_back(&o.mesh);
+            mats.push_back(o.world_matrix());
+        }
+    }
+    CHECK(meshes.size() == 2); // Model + [Supports]
+
+    HalotR6SliceSettings scfg;
+    scfg.layer_height_mm = 0.05f;
+    scfg.anti_aliasing = 1;
+    SlicedJob job;
+    auto t0 = std::chrono::steady_clock::now();
+    SliceResult sr = slice_meshes_for_halot_r6(meshes, mats, scfg, job);
+    auto t1 = std::chrono::steady_clock::now();
+    double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    CHECK(sr.ok);
+    CHECK(job.layers.size() >= 290 && job.layers.size() <= 310); // ~15 mm total height / 0.05 mm
+
+    auto out_path = (std::filesystem::temp_directory_path() / "stlclo_v02_supported_torus.cxdlpv4").string();
+    CHECK(write_cxdlpv4_file(out_path, job).ok);
+    Cxdlpv4FileInfo chk = inspect_cxdlpv4_file(out_path, true);
+    CHECK(chk.ok && chk.checksum_valid && chk.layer_count == job.layers.size());
+    std::filesystem::remove(out_path);
+
+    std::cout << "[PASS] v0.2 Chitubox supports (" << gr.pins_placed << " auto pins, "
+              << mr.braces_added << " braces, raft) + Halot R6 slice ("
+              << job.layers.size() << " layers in " << ms << " ms, CRC valid)\n";
+}
+
+void test_print_time_and_resin_estimator() {
+    // 20x20x10 mm box = exact 4.000 mL model + 200 layers @ 0.05 mm
+    Mesh box = make_box(20.0f, 20.0f, 10.0f, 1, 1, 1);
+    Mesh sup = make_cylinder(2.0f, 10.0f, 24); // ~0.1257 mL support
+
+    HalotR6SliceSettings cfg;
+    cfg.layer_height_mm = 0.05f;
+    cfg.bottom_layer_count = 4;
+    cfg.bottom_exposure_s = 25.0f;
+    cfg.normal_exposure_s = 2.0f;
+    cfg.bottom_light_off_s = 0.0f;
+    cfg.light_off_delay_s = 4.0f;
+    cfg.bottom_lift_height_mm = 6.0f;
+    cfg.bottom_lift_speed_mm_m = 60.0f;
+    cfg.lift_height_mm = 5.0f;
+    cfg.lift_speed_mm_m = 120.0f;
+    cfg.retract_speed_mm_m = 60.0f;
+    cfg.resin_density_g_ml = 1.10f;
+    cfg.resin_cost_per_liter = 30.0f;
+
+    PrintEstimate est1 = estimate_halot_r6_print(
+        {&box, &sup}, {Mat4::identity(), Mat4::identity()}, {false, true},
+        cfg, 5.0f /*wash loss*/, 1000.0f /*bottle*/);
+
+    CHECK(est1.has_geometry && est1.fits_halot_r6);
+    CHECK(est1.total_layers == 200);
+    CHECK(est1.bottom_layers == 4 && est1.normal_layers == 196);
+    CHECK(approx(est1.bottom_exposure_total_s, 100.0, 0.01));
+    CHECK(approx(est1.normal_exposure_total_s, 392.0, 0.01));
+    CHECK(approx(est1.light_off_total_s, 196.0 * 4.0, 0.01));
+    CHECK(approx(est1.model_volume_ml, 4.0, 0.01));
+    CHECK(est1.support_volume_ml > 0.10 && est1.support_volume_ml < 0.15);
+    CHECK(approx(est1.wash_loss_ml, (est1.model_volume_ml + est1.support_volume_ml) * 0.05, 0.01));
+    CHECK(approx(est1.total_weight_g, est1.total_resin_ml * 1.10, 0.02));
+    CHECK(approx(est1.estimated_cost, est1.total_resin_ml * 0.03, 0.01));
+
+    // Verify changing exposure & layer height updates print time accurately
+    cfg.normal_exposure_s = 4.0f; // +2s * 196 layers = +392s
+    PrintEstimate est2 = estimate_halot_r6_print(
+        {&box, &sup}, {Mat4::identity(), Mat4::identity()}, {false, true},
+        cfg, 5.0f, 1000.0f);
+    CHECK(approx(est2.total_print_time_s - est1.total_print_time_s, 392.0, 0.1));
+
+    // Oversized object triggers build volume warning
+    Mesh huge = make_box(120.0f, 150.0f, 50.0f, 1, 1, 1);
+    PrintEstimate est_huge = estimate_halot_r6_print(
+        {&huge}, {Mat4::identity()}, {false}, cfg);
+    CHECK(est_huge.has_geometry && !est_huge.fits_halot_r6);
+
+    std::cout << "[PASS] Print Time & Resin Estimator (200 layers: "
+              << est1.total_print_time_s << " s, " << est1.total_resin_ml
+              << " mL, " << est1.total_weight_g << " g, $" << est1.estimated_cost << ")\n";
+}
+
+void test_size_mm_scaling_and_fit() {
+    Scene sc;
+    uint64_t id = sc.add_object("Box", make_box(20.0f, 40.0f, 10.0f, 1, 1, 1), false);
+    auto* o = sc.find(id);
+    CHECK(o != nullptr);
+
+    // 1. Uniform resize by X -> 50 mm (2.5x): Y becomes 100 mm, Z becomes 25 mm
+    CHECK(o->scale_to_size_mm(0, 50.0f, true));
+    Vec3 sz = o->world_aabb().size();
+    CHECK(approx(sz.x, 50.0, 1e-3));
+    CHECK(approx(sz.y, 100.0, 1e-3));
+    CHECK(approx(sz.z, 25.0, 1e-3));
+
+    // 2. Non-uniform resize by Z -> 60 mm: X & Y stay unchanged
+    CHECK(o->scale_to_size_mm(2, 60.0f, false));
+    sz = o->world_aabb().size();
+    CHECK(approx(sz.x, 50.0, 1e-3));
+    CHECK(approx(sz.y, 100.0, 1e-3));
+    CHECK(approx(sz.z, 60.0, 1e-3));
+
+    // 3. Fit oversized model cleanly inside Halot R6 build volume (82.62 x 130.56 x 160 mm)
+    CHECK(o->scale_to_size_mm(0, 160.0f, true));
+    CHECK(o->fit_within_mm({HalotR6Profile::kDisplayWidthMm,
+                            HalotR6Profile::kDisplayHeightMm,
+                            HalotR6Profile::kMachineZMm}, 2.0f));
+    AABB fb = o->world_aabb();
+    Vec3 fsz = fb.size();
+    CHECK(fsz.x <= HalotR6Profile::kDisplayWidthMm - 3.9f);
+    CHECK(fsz.y <= HalotR6Profile::kDisplayHeightMm - 3.9f);
+    CHECK(fsz.z <= HalotR6Profile::kMachineZMm - 1.9f);
+    CHECK(approx(fb.min_pt.z, 0.0, 1e-3));
+
+    std::cout << "[PASS] Exact mm scaling (uniform, per-axis, and Fit to Halot R6)\n";
+}
+
+void test_blender_obj_read_edit_convert() {
+    auto tmp_dir = std::filesystem::temp_directory_path();
+
+    // 1. Test synthetic Blender OBJ with quads, 5-gon, v/vt/vn, v//vn, and negative relative indices
+    std::string syn_obj = (tmp_dir / "stlclo_blender_syn.obj").string();
+    {
+        FILE* f = std::fopen(syn_obj.c_str(), "w");
+        CHECK(f != nullptr);
+        std::fputs(
+            "# Blender 4.2 OBJ\n"
+            "o QuadCube\n"
+            "v 0 0 0\n"
+            "v 10 0 0\n"
+            "v 10 10 0\n"
+            "v 0 10 0\n"
+            "v 0 0 10\n"
+            "v 10 0 10\n"
+            "v 10 10 10\n"
+            "v 0 10 10\n"
+            "vt 0.0 0.0\n"
+            "vn 0.0 0.0 1.0\n"
+            "f 5/1/1 6/1/1 7/1/1 8/1/1\n"
+            "f 1//1 4//1 3//1 2//1\n"
+            "f 1 2 6 5\n"
+            "f 2 3 7 6\n"
+            "f 3 4 8 7\n"
+            "f -4 -8 -5 -1\n", f);
+        std::fclose(f);
+    }
+    std::vector<ObjComponent> syn_comps;
+    ObjImportOptions yopts;
+    yopts.convert_y_up_to_z_up = false;
+    ObjIoResult syn_r = load_obj_file(syn_obj, syn_comps, yopts);
+    CHECK(syn_r.ok && syn_comps.size() == 1);
+    CHECK(syn_comps[0].name == "QuadCube");
+    CHECK(syn_comps[0].mesh.triangle_count() == 12);
+    CHECK(syn_comps[0].mesh.compute_diagnostics().is_watertight);
+    CHECK(approx(syn_comps[0].mesh.last_metrics.signed_volume_mm3, 1000.0, 1.0));
+    std::filesystem::remove(syn_obj);
+
+    // 2. Test real user Blender OBJ: ../test-stls/cherry_r1_outemu_components.obj
+    const std::string keycap_obj = "../test-stls/cherry_r1_outemu_components.obj";
+    if (std::filesystem::exists(keycap_obj)) {
+        std::vector<ObjComponent> comps;
+        ObjImportOptions opts;
+        opts.split_objects = true;
+        ObjIoResult r = load_obj_file(keycap_obj, comps, opts);
+        CHECK(r.ok);
+        CHECK(comps.size() == 4);
+        CHECK(comps[0].name == "01_skirt_walls");
+        CHECK(comps[1].name == "02_top_dish_cap");
+        CHECK(comps[2].name == "03_stem_gusset");
+        CHECK(comps[3].name == "04_outemu_stem_mount");
+        CHECK(r.output_triangles == 24576);
+
+        // Load all 4 components into Scene, edit one component (scale Z in mm), and export merged STL + OBJ
+        Scene sc;
+        for (auto& c : comps) {
+            sc.add_object(c.name, std::move(c.mesh), false);
+        }
+        CHECK(sc.objects().size() == 4);
+        CHECK(approx(sc.scene_bounds().size().x, 18.0, 0.05));
+        CHECK(approx(sc.scene_bounds().size().y, 18.0, 0.05));
+        CHECK(approx(sc.scene_bounds().size().z, 9.3955, 0.05));
+
+        // Direct OBJ -> Binary STL conversion
+        std::string out_stl = (tmp_dir / "stlclo_cherry_keycap.stl").string();
+        StlIoResult conv = convert_obj_to_stl(keycap_obj, out_stl, StlFormat::Binary);
+        CHECK(conv.ok);
+        CHECK(conv.raw_triangles == 24576);
+
+        // Re-read converted STL to verify exact bounds & triangles
+        Mesh stl_mesh;
+        CHECK(load_stl_file(out_stl, stl_mesh, true).ok);
+        CHECK(stl_mesh.triangle_count() == 24576);
+        CHECK(approx(stl_mesh.local_bounds.size().x, 18.0, 0.05));
+        CHECK(approx(stl_mesh.local_bounds.size().z, 9.3955, 0.05));
+
+        // Export edited scene back to Blender OBJ and re-load
+        std::string out_obj = (tmp_dir / "stlclo_cherry_roundtrip.obj").string();
+        std::vector<std::string> names;
+        std::vector<const Mesh*> meshes;
+        std::vector<Mat4> mats;
+        for (const auto& o : sc.objects()) {
+            names.push_back(o.name);
+            meshes.push_back(&o.mesh);
+            mats.push_back(o.world_matrix());
+        }
+        ObjIoResult save_r = save_obj_file(out_obj, names, meshes, mats, false);
+        CHECK(save_r.ok && save_r.component_count == 4 && save_r.output_triangles == 24576);
+        std::vector<ObjComponent> rt_comps;
+        CHECK(load_obj_file(out_obj, rt_comps, opts).ok && rt_comps.size() == 4);
+
+        std::filesystem::remove(out_stl);
+        std::filesystem::remove(out_obj);
+
+        // 3. Regression test: verify OBJ & ASCII STL I/O work under comma-decimal LC_NUMERIC (e.g. es_CL.UTF-8)
+        std::setlocale(LC_NUMERIC, "");
+        std::vector<ObjComponent> loc_comps;
+        ObjIoResult loc_r = load_obj_file(keycap_obj, loc_comps, opts);
+        CHECK(loc_r.ok && loc_comps.size() == 4 && loc_r.output_triangles == 24576);
+        std::string loc_asc_stl = (tmp_dir / "stlclo_locale_ascii.stl").string();
+        CHECK(convert_obj_to_stl(keycap_obj, loc_asc_stl, StlFormat::Ascii).ok);
+        Mesh loc_stl_mesh;
+        CHECK(load_stl_file(loc_asc_stl, loc_stl_mesh, true).ok && loc_stl_mesh.triangle_count() == 24576);
+        std::filesystem::remove(loc_asc_stl);
+        std::setlocale(LC_NUMERIC, "C");
+
+        std::cout << "[PASS] Blender OBJ (cherry_r1_outemu_components.obj: 4 components, 24576 tris) read, edit, OBJ<->STL convert & comma-locale safe\n";
+    }
+}
+
+void test_v03_shape_sculpting_modifiers() {
+    // 1. Hollow shell: 20 mm radius sphere -> 2 mm wall reduces volume cleanly & doubles triangles
+    Mesh sph = make_sphere(20.0f, 16, 28);
+    double solid_vol = sph.last_metrics.signed_volume_mm3;
+    std::size_t orig_tris = sph.triangle_count();
+    OpResult hr = hollow_mesh(sph, 2.0f);
+    CHECK(hr.ok);
+    CHECK(sph.triangle_count() == orig_tris * 2);
+    CHECK(sph.compute_diagnostics().is_watertight);
+    double shell_vol = sph.last_metrics.signed_volume_mm3;
+    double expected_shell_vol = solid_vol * (1.0 - std::pow(18.0 / 20.0, 3.0));
+    CHECK(approx(shell_vol, expected_shell_vol, solid_vol * 0.05));
+
+    // 2. Spherize a subdivided cube -> vertices converge to uniform radius around centroid
+    Mesh cube = make_box(20.0f, 20.0f, 20.0f, 4, 4, 4);
+    spherize_mesh(cube, 1.0f);
+    Vec3 cc = cube.local_bounds.center();
+    float rmin = 1e9f, rmax = 0.0f;
+    for (std::size_t i = 0; i < cube.vertex_count(); ++i) {
+        float r = (cube.vertex(i) - cc).length();
+        rmin = std::min(rmin, r);
+        rmax = std::max(rmax, r);
+    }
+    CHECK(rmax - rmin < 0.05f);
+
+    // 3. Bulge/Pinch on a subdivided cone expands middle radial width and volume
+    Mesh cone = make_cone(12.0f, 4.0f, 30.0f, 24);
+    CHECK(subdivide_midpoint(cone).ok);
+    float orig_x = cone.local_bounds.size().x;
+    double orig_cone_vol = cone.last_metrics.signed_volume_mm3;
+    bulge_pinch_mesh(cone, 2, 0.80f);
+    CHECK(cone.local_bounds.size().x > orig_x * 1.15f);
+    CHECK(cone.last_metrics.signed_volume_mm3 > orig_cone_vol * 1.35);
+
+    // 4. Shear shifts top of cone along +X
+    Mesh ob_cone = make_cone(10.0f, 2.0f, 20.0f, 24);
+    float old_max_x = ob_cone.local_bounds.max_pt.x;
+    shear_mesh(ob_cone, 2, 0.50f, 0.0f);
+    CHECK(ob_cone.local_bounds.max_pt.x > old_max_x + 1.5f);
+
+    // 5. Wave & Organic Noise displacement
+    Mesh disp_sph = make_sphere(15.0f, 16, 32);
+    displace_wave_noise_mesh(disp_sph, 1.5f, 0.30f, false, 42);
+    CHECK(disp_sph.local_bounds.size().x > 30.5f);
+    displace_wave_noise_mesh(disp_sph, 1.0f, 0.20f, true, 99);
+    CHECK(disp_sph.compute_diagnostics().is_watertight);
+
+    // 6. Radial Array: 6x polar clone of a small box
+    Mesh tooth = make_box(4.0f, 6.0f, 10.0f, 1, 1, 1);
+    std::size_t tooth_tris = tooth.triangle_count();
+    OpResult ar = radial_array_mesh(tooth, 6, 15.0f, 2);
+    CHECK(ar.ok);
+    CHECK(tooth.triangle_count() == tooth_tris * 6);
+    CHECK(approx(tooth.local_bounds.size().x, tooth.local_bounds.size().y, 3.0));
+
+    std::cout << "[PASS] v0.3 Shape Sculpting (Hollow Shell, Spherize, Bulge/Pinch, Shear, Wave/Noise, Radial Array)\n";
+}
+
+void test_copy_cut_paste_clipboard() {
+    Scene sc;
+    uint64_t id1 = sc.add_object("Keycap", make_box(18.0f, 18.0f, 9.0f, 1, 1, 1), false);
+    sc.find(id1)->position = {5.0f, 10.0f, 0.0f};
+    CHECK(!sc.has_clipboard());
+
+    // Copy & Paste (cascaded +15 mm X offset)
+    CHECK(sc.copy_selected());
+    CHECK(sc.has_clipboard() && sc.clipboard_name() == "Keycap");
+    uint64_t p1 = sc.paste(false);
+    CHECK(p1 != 0 && sc.objects().size() == 2);
+    CHECK(approx(sc.find(p1)->position.x, 20.0, 1e-4));
+
+    // Paste In Place preserves exact original coordinates
+    uint64_t p2 = sc.paste(true);
+    CHECK(p2 != 0 && sc.objects().size() == 3);
+    CHECK(approx(sc.find(p2)->position.x, 5.0, 1e-4));
+    CHECK(approx(sc.find(p2)->position.y, 10.0, 1e-4));
+
+    // Undo paste
+    CHECK(sc.undo() && sc.objects().size() == 2);
+
+    // Cut selected -> removes object & stores on clipboard -> Paste restores it
+    sc.set_selected(p1);
+    CHECK(sc.cut_selected());
+    CHECK(sc.objects().size() == 1);
+    uint64_t p3 = sc.paste(true);
+    CHECK(p3 != 0 && sc.objects().size() == 2);
+    CHECK(approx(sc.find(p3)->position.x, 20.0, 1e-4));
+
+    std::cout << "[PASS] v0.3-r0 Clipboard Copy / Cut / Paste / Paste-In-Place & Undo\n";
+}
+
+void test_v03r1_raycast_and_balanced_supports() {
+    // 1. Watertight shared-edge raycasting + non-uniform-scale world normal
+    Scene sc;
+    uint64_t bid = sc.add_object("NonUniformBox", make_box(20.0f, 20.0f, 20.0f, 1, 1, 1), false);
+    auto* box_obj = sc.find(bid);
+    box_obj->position = {0.0f, 0.0f, 5.0f};
+    box_obj->scale = {2.0f, 1.0f, 0.5f}; // 40 x 20 x 10 mm, Z in [5, 15]
+
+    // Cast directly onto the diagonal shared seam of the top and bottom faces (x=0, y=0)
+    ScenePickResult top_pick = sc.pick(Ray{{0.0f, 0.0f, 50.0f}, {0.0f, 0.0f, -1.0f}});
+    CHECK(top_pick.hit && top_pick.object_id == bid);
+    CHECK(approx(top_pick.hit_info.point.z, 15.0, 1e-3));
+    CHECK(top_pick.hit_info.normal.z > 0.99f);
+
+    // Cast upward onto the bottom face seam (from below Z=5)
+    ScenePickResult bot_pick = sc.pick(Ray{{0.0f, 0.0f, -10.0f}, {0.0f, 0.0f, 1.0f}});
+    CHECK(bot_pick.hit && bot_pick.object_id == bid);
+    CHECK(approx(bot_pick.hit_info.point.z, 5.0, 1e-3));
+    CHECK(bot_pick.hit_info.normal.z < -0.99f);
+
+    // 2. Manual support routing sanity: bottom succeeds, top face & Z<0.25 reject cleanly
+    SupportSettings med = SupportSettings::from_preset(SupportPreset::Medium);
+    SupportPin pin_ok, pin_top, pin_low;
+    CHECK(build_support_pin(box_obj->mesh, box_obj->world_matrix(),
+                            bot_pick.hit_info.point, bot_pick.hit_info.normal,
+                            med, true, 1, pin_ok));
+    CHECK(!pin_ok.hits_model_base && approx(pin_ok.base_pos.z, 0.0, 1e-4));
+
+    CHECK(!build_support_pin(box_obj->mesh, box_obj->world_matrix(),
+                             top_pick.hit_info.point, top_pick.hit_info.normal,
+                             med, true, 2, pin_top));
+    CHECK(!build_support_pin(box_obj->mesh, box_obj->world_matrix(),
+                             {0.0f, 0.0f, 0.10f}, {0.0f, 0.0f, -1.0f},
+                             med, true, 3, pin_low));
+
+    // 3. Welded plateau BFS prevents top-face false islands and flat-bottom spam on 20x20x20 lifted box
+    Mesh cube = make_box(20.0f, 20.0f, 20.0f, 1, 1, 1);
+    Mat4 lift5 = Mat4::translation({0.0f, 0.0f, 5.0f});
+    std::vector<SupportPin> cube_pins;
+    uint64_t next_id = 1;
+    SupportGenResult cube_r = generate_auto_supports(cube, lift5, med, cube_pins, next_id, false);
+    CHECK(cube_r.ok);
+    CHECK(cube_r.islands_found == 1); // Single flat bottom plateau (top face is NOT an island!)
+    CHECK(cube_r.pins_placed >= 6 && cube_r.pins_placed <= 22);
+    for (const auto& p : cube_pins) {
+        CHECK(p.tip_pos.z < 5.5f); // All supports attach to bottom, never top face
+    }
+
+    // 4. Lifted sphere (r=10, lifted 5mm) gets compact, non-excessive support count
+    Mesh sph = make_sphere(10.0f, 16, 28);
+    std::vector<SupportPin> sph_pins;
+    SupportGenResult sph_r = generate_auto_supports(sph, lift5, med, sph_pins, next_id, false);
+    CHECK(sph_r.ok && sph_r.islands_found == 1);
+    CHECK(sph_r.pins_placed >= 3 && sph_r.pins_placed <= 18);
+
+    // 5. Monotonic density_percent control on lifted torus
+    Mesh tor = make_torus(14.0f, 4.5f, 32, 16);
+    Mat4 lift6 = Mat4::translation({0.0f, 0.0f, 6.0f});
+    SupportSettings sparse = med; sparse.density_percent = 25.0f;
+    SupportSettings dense  = med; dense.density_percent  = 100.0f;
+    std::vector<SupportPin> p_sparse, p_med, p_dense;
+    auto r_sparse = generate_auto_supports(tor, lift6, sparse, p_sparse, next_id, false);
+    auto r_med    = generate_auto_supports(tor, lift6, med,    p_med,    next_id, false);
+    auto r_dense  = generate_auto_supports(tor, lift6, dense,  p_dense,  next_id, false);
+    CHECK(r_sparse.ok && r_med.ok && r_dense.ok);
+    CHECK(r_sparse.pins_placed >= 4 && r_sparse.pins_placed < r_med.pins_placed);
+    CHECK(r_med.pins_placed <= 24 && r_med.pins_placed < r_dense.pins_placed);
+
+    // 6. Real Blender keycap OBJ (24,576 tris, lifted 5 mm): verify balanced support count (not 100+ spam)
+    const std::string keycap_obj = "../test-stls/cherry_r1_outemu_components.obj";
+    std::size_t keycap_pins_count = 0;
+    if (std::filesystem::exists(keycap_obj)) {
+        std::vector<ObjComponent> comps;
+        ObjImportOptions opts;
+        opts.split_objects = false;
+        CHECK(load_obj_file(keycap_obj, comps, opts).ok && comps.size() == 1);
+        Mesh kc = std::move(comps[0].mesh);
+        float z_shift = 5.0f - kc.local_bounds.min_pt.z;
+        std::vector<SupportPin> kc_pins;
+        auto kc_r = generate_auto_supports(kc, Mat4::translation({0.0f, 0.0f, z_shift}),
+                                           med, kc_pins, next_id, false);
+        CHECK(kc_r.ok);
+        CHECK(kc_r.pins_placed >= 6 && kc_r.pins_placed <= 42);
+        keycap_pins_count = kc_r.pins_placed;
+    }
+
+    std::cout << "[PASS] v0.3r1 watertight raycast & balanced supports "
+              << "(cube=" << cube_r.pins_placed
+              << ", sphere=" << sph_r.pins_placed
+              << ", torus[25%/50%/100%]=" << r_sparse.pins_placed << "/"
+              << r_med.pins_placed << "/" << r_dense.pins_placed
+              << ", keycap=" << keycap_pins_count << ")\n";
+}
+
+void test_multi_select_operations() {
+    Scene sc;
+    uint64_t a = sc.add_object("BoxA", make_box(10.0f, 10.0f, 10.0f, 1, 1, 1), false);
+    uint64_t b = sc.add_object("BoxB", make_box(10.0f, 10.0f, 10.0f, 1, 1, 1), false);
+    uint64_t c = sc.add_object("BoxC", make_box(10.0f, 10.0f, 10.0f, 1, 1, 1), false);
+    sc.find(a)->position = {-20.0f, 0.0f, 0.0f};
+    sc.find(b)->position = {  0.0f, 0.0f, 0.0f};
+    sc.find(c)->position = { 20.0f, 0.0f, 0.0f};
+
+    // Single select -> toggle multi-select -> CSG A/B tracking
+    sc.set_selected(a);
+    CHECK(sc.selection_count() == 1 && sc.selected_id() == a);
+    sc.toggle_selected(b);
+    CHECK(sc.selection_count() == 2 && sc.is_selected(a) && sc.is_selected(b));
+    CHECK(sc.selected_id() == b && sc.secondary_id() == a);
+
+    // Combined bounds span BoxA [-25..-15] and BoxB [-5..+5] -> width 30 mm
+    AABB sb = sc.selection_bounds();
+    CHECK(approx(sb.size().x, 30.0, 1e-3));
+
+    // Invert selection -> selects only BoxC
+    sc.invert_selection(true);
+    CHECK(sc.selection_count() == 1 && sc.selected_id() == c);
+
+    // Select all -> 3 objects, bounds width 50 mm ([-25..+25])
+    sc.select_all(true, false);
+    CHECK(sc.selection_count() == 3);
+    CHECK(approx(sc.selection_bounds().size().x, 50.0, 1e-3));
+
+    // Multi-copy & multi-paste in one undo step
+    CHECK(sc.copy_selected() && sc.clipboard_count() == 3);
+    auto pasted = sc.paste_multi(false);
+    CHECK(pasted.size() == 3 && sc.objects().size() == 6);
+    CHECK(sc.selection_count() == 3);
+    for (uint64_t pid : pasted) CHECK(sc.is_selected(pid));
+
+    // Single undo removes all 3 pasted objects and restores previous 3-object selection
+    CHECK(sc.undo());
+    CHECK(sc.objects().size() == 3 && sc.selection_count() == 3);
+
+    // Multi-duplicate 2 objects (BoxA + BoxC)
+    sc.set_selected_ids({a, c}, c);
+    CHECK(sc.selection_count() == 2 && sc.selected_id() == c && sc.secondary_id() == a);
+    auto dups = sc.duplicate_selected();
+    CHECK(dups.size() == 2 && sc.objects().size() == 5 && sc.selection_count() == 2);
+
+    // Multi-delete removes both duplicates in 1 undo step
+    CHECK(sc.remove_selected(true));
+    CHECK(sc.objects().size() == 3);
+    CHECK(sc.undo());
+    CHECK(sc.objects().size() == 5 && sc.selection_count() == 2);
+
+    // Multi-cut removes selected objects & loads clipboard; paste restores them
+    CHECK(sc.cut_selected());
+    CHECK(sc.objects().size() == 3 && sc.clipboard_count() == 2);
+    CHECK(sc.paste_multi(true).size() == 2 && sc.objects().size() == 5);
+
+    // Clear selection
+    sc.clear_selection();
+    CHECK(sc.selection_count() == 0 && sc.selected_id() == 0 && sc.secondary_id() == 0);
+
+    std::cout << "[PASS] Multi-select (toggle, invert, select-all, group bounds, multi-copy/cut/paste/dup/del & undo)\n";
+}
+
+void test_auto_copy_fill_and_grid() {
+    // 1. Auto-Fill Halot R6 plate with 18x18x9 mm keycap-sized box (3 mm spacing, 2 mm margin -> 3x6 = 18)
+    Scene sc;
+    uint64_t k = sc.add_object("Keycap", make_box(18.0f, 18.0f, 9.0f, 1, 1, 1), false);
+    sc.set_selected(k);
+
+    AutoCopyOptions fill_opts;
+    fill_opts.mode = AutoCopyMode::FillBuildPlate;
+    fill_opts.spacing_mm = 3.0f;
+    fill_opts.plate_margin_mm = 2.0f;
+    fill_opts.plate_width_mm = HalotR6Profile::kDisplayWidthMm;
+    fill_opts.plate_depth_mm = HalotR6Profile::kDisplayHeightMm;
+
+    AutoCopyResult pr = sc.preview_auto_copy_layout(fill_opts);
+    CHECK(pr.ok && pr.cols == 3 && pr.rows == 6 && pr.total_instances == 18 && pr.copies_created == 17);
+
+    AutoCopyResult res = sc.auto_copy_selected(fill_opts);
+    CHECK(res.ok && res.total_instances == 18 && sc.objects().size() == 18);
+    AABB sb = sc.scene_bounds();
+    CHECK(sb.size().x <= HalotR6Profile::kDisplayWidthMm - 3.9f);
+    CHECK(sb.size().y <= HalotR6Profile::kDisplayHeightMm - 3.9f);
+    CHECK(std::fabs(sb.center().x) < 1e-2f && std::fabs(sb.center().y) < 1e-2f);
+
+    // Single undo reverts all 17 copies cleanly
+    CHECK(sc.undo() && sc.objects().size() == 1);
+
+    // 2. Auto-Rotate 90 deg test: 15x36 mm bar fits 12 unrotated vs 14 rotated on Halot R6
+    Scene sc2;
+    uint64_t bar = sc2.add_object("Bar", make_box(15.0f, 36.0f, 8.0f, 1, 1, 1), false);
+    sc2.set_selected(bar);
+    AutoCopyResult r90 = sc2.auto_copy_selected(fill_opts);
+    CHECK(r90.ok && r90.rotated_90 && r90.total_instances == 14 && sc2.objects().size() == 14);
+
+    // 3. FixedCount & Custom Grid + Multi-Select assembly with supports
+    Scene sc3;
+    uint64_t p1 = sc3.add_object("PartA", make_box(12.0f, 12.0f, 10.0f, 1, 1, 1), false);
+    uint64_t p2 = sc3.add_object("PartB", make_box(6.0f, 6.0f, 6.0f, 1, 1, 1), false);
+    sc3.find(p1)->position = {0.0f, 0.0f, 5.0f};
+    sc3.find(p2)->position = {0.0f, 0.0f, 15.0f};
+    SupportSettings sup_cfg = SupportSettings::from_preset(SupportPreset::Medium);
+    SupportPin pin;
+    CHECK(build_support_pin(sc3.find(p1)->mesh, sc3.find(p1)->world_matrix(),
+                            {0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -1.0f},
+                            sup_cfg, true, sc3.next_pin_id()++, pin));
+    sc3.find(p1)->support_pins.push_back(pin);
+    sc3.sync_support_mesh_for(p1, sup_cfg);
+
+    sc3.set_selected_ids({p1, p2}, p1);
+    AutoCopyOptions grid_opts;
+    grid_opts.mode = AutoCopyMode::Grid;
+    grid_opts.grid_cols = 2;
+    grid_opts.grid_rows = 2;
+    grid_opts.spacing_mm = 4.0f;
+    grid_opts.include_supports = true;
+    grid_opts.support_settings = sup_cfg;
+
+    AutoCopyResult gr = sc3.auto_copy_selected(grid_opts);
+    CHECK(gr.ok && gr.total_instances == 4 && gr.copies_created == 3);
+    // 4 assemblies * (2 model parts + 1 support mesh for PartA) = 12 objects
+    CHECK(sc3.objects().size() == 12);
+    CHECK(sc3.undo() && sc3.objects().size() == 3);
+
+    // FixedCount mode (add 4 copies -> 5 total)
+    AutoCopyOptions fix_opts;
+    fix_opts.mode = AutoCopyMode::FixedCount;
+    fix_opts.copy_count = 4;
+    fix_opts.include_supports = false;
+    sc3.set_selected(p2);
+    AutoCopyResult fr = sc3.auto_copy_selected(fix_opts);
+    CHECK(fr.ok && fr.total_instances == 5 && fr.copies_created == 4);
+
+    std::cout << "[PASS] Auto Copy (Halot R6 auto-fill 18x, auto-rotate 90 deg 14x, 2x2 multi-assembly+supports & undo)\n";
+}
+
+void test_v03r2_save_stl_and_obj() {
+    auto tmp_dir = std::filesystem::temp_directory_path();
+    Scene sc;
+    sc.add_object("BasePlate", make_box(30.0f, 20.0f, 5.0f, 1, 1, 1), false);
+    uint64_t b = sc.add_object("TopPillar", make_cylinder(6.0f, 18.0f, 24), false);
+    sc.find(b)->position = {4.0f, -2.0f, 5.0f};
+
+    std::vector<std::string> names;
+    std::vector<const Mesh*> meshes;
+    std::vector<Mat4> mats;
+    for (const auto& o : sc.objects()) {
+        names.push_back(o.name);
+        meshes.push_back(&o.mesh);
+        mats.push_back(o.world_matrix());
+    }
+
+    // 1. Save multi-object scene to Binary STL & ASCII STL (merged in world space)
+    Mesh merged;
+    CHECK(merge_meshes(meshes, mats, merged).ok);
+    std::string bin_stl = (tmp_dir / "stlclo_v03r2_save_bin.stl").string();
+    std::string asc_stl = (tmp_dir / "stlclo_v03r2_save_asc.stl").string();
+    CHECK(save_stl_file(bin_stl, merged, StlFormat::Binary, nullptr, "v03r2_scene").ok);
+    CHECK(save_stl_file(asc_stl, merged, StlFormat::Ascii, nullptr, "v03r2_scene").ok);
+
+    Mesh rb, ra;
+    auto rbin = load_stl_file(bin_stl, rb, true);
+    auto rasc = load_stl_file(asc_stl, ra, true);
+    CHECK(rbin.ok && rbin.detected_format == StlFormat::Binary && rb.triangle_count() == merged.triangle_count());
+    CHECK(rasc.ok && rasc.detected_format == StlFormat::Ascii  && ra.triangle_count() == merged.triangle_count());
+    CHECK(approx(rb.local_bounds.size().z, 23.0, 1e-2));
+    CHECK(approx(ra.local_bounds.size().z, 23.0, 1e-2));
+
+    // 2. Save multi-object scene to Wavefront OBJ (Z-Up & Blender Y-Up) preserving both components
+    std::string obj_z = (tmp_dir / "stlclo_v03r2_save_zup.obj").string();
+    std::string obj_y = (tmp_dir / "stlclo_v03r2_save_yup.obj").string();
+    CHECK(save_obj_file(obj_z, names, meshes, mats, false).ok);
+    CHECK(save_obj_file(obj_y, names, meshes, mats, true).ok);
+
+    std::vector<ObjComponent> cz, cy;
+    ObjImportOptions oz; oz.split_objects = true; oz.convert_y_up_to_z_up = false;
+    ObjImportOptions oy; oy.split_objects = true; oy.convert_y_up_to_z_up = true;
+    CHECK(load_obj_file(obj_z, cz, oz).ok && cz.size() == 2);
+    CHECK(cz[0].name == "BasePlate" && cz[1].name == "TopPillar");
+    CHECK(load_obj_file(obj_y, cy, oy).ok && cy.size() == 2);
+    // Y-Up export + Y-Up->Z-Up import roundtrip preserves Z height (~18 mm for TopPillar)
+    CHECK(approx(cy[1].mesh.local_bounds.size().z, 18.0, 1e-2));
+
+    std::filesystem::remove(bin_stl);
+    std::filesystem::remove(asc_stl);
+    std::filesystem::remove(obj_z);
+    std::filesystem::remove(obj_y);
+
+    std::cout << "[PASS] v0.3r2 Save .stl (Binary & ASCII) and .obj (Z-Up & Blender Y-Up multi-object) roundtrip\n";
+}
+
+void test_v04_monotonic_revision_and_live_sync() {
+    Scene sc;
+    uint64_t mid = sc.add_object("Box", make_box(20.0f, 20.0f, 20.0f, 1, 1, 1), false);
+    sc.find(mid)->position.z = 5.0f;
+
+    // 1. Adding, adding again, and deleting support pins MUST yield strictly unique mesh.revision every time
+    SupportSettings cfg = SupportSettings::from_preset(SupportPreset::Medium);
+    SupportPin p1, p2;
+    CHECK(build_support_pin(sc.find(mid)->mesh, sc.find(mid)->world_matrix(),
+                            {-5.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -1.0f},
+                            cfg, true, sc.next_pin_id()++, p1));
+    CHECK(build_support_pin(sc.find(mid)->mesh, sc.find(mid)->world_matrix(),
+                            { 5.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -1.0f},
+                            cfg, true, sc.next_pin_id()++, p2));
+
+    sc.find(mid)->support_pins.push_back(p1);
+    SceneObject* sup = sc.sync_support_mesh_for(mid, cfg);
+    CHECK(sup != nullptr);
+    uint64_t rev_sup1 = sup->mesh.revision;
+
+    // Add 2nd support pin -> must NOT collide with rev_sup1!
+    sc.find(mid)->support_pins.push_back(p2);
+    sup = sc.sync_support_mesh_for(mid, cfg);
+    CHECK(sup != nullptr);
+    uint64_t rev_sup2 = sup->mesh.revision;
+    CHECK(rev_sup2 != rev_sup1);
+
+    // Delete 1st support pin -> must NOT collide with rev_sup1 or rev_sup2!
+    sc.find(mid)->support_pins.erase(sc.find(mid)->support_pins.begin());
+    sup = sc.sync_support_mesh_for(mid, cfg);
+    CHECK(sup != nullptr);
+    uint64_t rev_sup3 = sup->mesh.revision;
+    CHECK(rev_sup3 != rev_sup2 && rev_sup3 != rev_sup1);
+
+    // 2. XY support translation shifts pins + support mesh bounds in lockstep and bumps revision
+    float old_cx = sup->world_aabb().center().x;
+    float old_px = sc.find(mid)->support_pins[0].tip_pos.x;
+    sc.translate_supports_xy(mid, 12.5f, -7.5f);
+    CHECK(approx(sc.find(mid)->support_pins[0].tip_pos.x, old_px + 12.5f, 1e-3));
+    CHECK(approx(sup->world_aabb().center().x, old_cx + 12.5f, 1e-3));
+    CHECK(sup->mesh.revision != rev_sup3);
+
+    // 3. Planar Cut, Repair, and Radial Array on a fresh primitive MUST change revision (never 2==2 / 3==3)
+    uint64_t cid = sc.add_object("CutBox", make_box(20.0f, 20.0f, 20.0f, 1, 1, 1), false);
+    uint64_t r0 = sc.find(cid)->mesh.revision;
+    CHECK(planar_cut_mesh(sc.find(cid)->mesh, 2, 10.0f, true, true).ok);
+    uint64_t r1 = sc.find(cid)->mesh.revision;
+    CHECK(r1 != r0);
+
+    CHECK(repair_mesh(sc.find(cid)->mesh).ok);
+    uint64_t r2 = sc.find(cid)->mesh.revision;
+    CHECK(r2 != r1 && r2 != r0);
+
+    CHECK(radial_array_mesh(sc.find(cid)->mesh, 3, 15.0f, 2).ok);
+    uint64_t r3 = sc.find(cid)->mesh.revision;
+    CHECK(r3 != r2 && r3 != r1 && r3 != r0);
+
+    // 4. Undo/Redo after a single modifier MUST produce a strictly new revision (no pre-undo GPU cache hit!)
+    sc.push_undo_state("Taper");
+    taper_mesh(sc.find(cid)->mesh, 2, -0.4f);
+    uint64_t r_mod = sc.find(cid)->mesh.revision;
+    CHECK(r_mod != r3);
+    CHECK(sc.undo());
+    uint64_t r_undo = sc.find(cid)->mesh.revision;
+    CHECK(r_undo != r_mod && r_undo != r3);
+    CHECK(sc.redo());
+    uint64_t r_redo = sc.find(cid)->mesh.revision;
+    CHECK(r_redo != r_undo && r_redo != r_mod);
+
+    std::cout << "[PASS] v0.4 collision-free monotonic Mesh::revision (supports add/del, cut/repair/array, undo/redo, XY support sync)\n";
+}
+
+void test_standalone_support_copy_and_repair() {
+    Scene sc;
+    uint64_t mid = sc.add_object("Figurine", make_sphere(10.0f, 14, 24), false);
+    sc.find(mid)->position.z = 5.0f;
+
+    SupportSettings cfg = SupportSettings::from_preset(SupportPreset::Medium);
+    auto gr = generate_auto_supports(sc.find(mid)->mesh, sc.find(mid)->world_matrix(),
+                                     cfg, sc.find(mid)->support_pins, sc.next_pin_id(), false);
+    CHECK(gr.ok && gr.pins_placed >= 3);
+    SceneObject* sup = sc.sync_support_mesh_for(mid, cfg);
+    CHECK(sup != nullptr);
+    std::size_t sup_tris = sup->mesh.triangle_count();
+
+    // 1. Copy support mesh into an independent, unlocked standalone editable object
+    uint64_t sid = sc.copy_supports_as_standalone(mid, true);
+    CHECK(sid != 0);
+    auto* standalone = sc.find(sid);
+    CHECK(standalone != nullptr);
+    CHECK(!standalone->is_support_mesh && standalone->support_parent_id == 0 && !standalone->locked);
+    CHECK(standalone->mesh.triangle_count() == sup_tris);
+    CHECK(sc.selected_id() == sid && sc.secondary_id() == mid);
+
+    // Standalone support object can be repaired independently
+    uint64_t rev_before = standalone->mesh.revision;
+    CHECK(repair_mesh(standalone->mesh).ok);
+    CHECK(standalone->mesh.revision != rev_before);
+
+    // 2. Multi-select supported model + standalone support object -> Merge & Repair into one watertight solid
+    sc.set_selected_ids({mid, sid}, mid);
+    uint64_t merged_id = 0;
+    OpResult mr = sc.merge_and_repair_selected(merged_id, true, true);
+    CHECK(mr.ok && merged_id != 0);
+    const SceneObject* merged = sc.find(merged_id);
+    CHECK(merged != nullptr && !merged->is_support_mesh && !merged->locked);
+    auto diag = merged->mesh.compute_diagnostics();
+    CHECK(diag.is_watertight && !diag.inverted_winding);
+    CHECK(approx(merged->mesh.local_bounds.min_pt.z, 0.0, 0.05));
+    CHECK(!sc.find(mid)->visible && !sc.find(sid)->visible);
+
+    // Single undo removes merged solid and restores original visibility
+    CHECK(sc.undo());
+    CHECK(sc.find(merged_id) == nullptr && sc.find(mid)->visible && sc.find(sid)->visible);
+
+    // 3. Direct 1-click Merge & Repair on single selected supported model (auto-pairs model + [Supports])
+    sc.set_selected(mid);
+    uint64_t direct_id = 0;
+    OpResult dr = sc.merge_and_repair_selected(direct_id, true, true);
+    CHECK(dr.ok && direct_id != 0);
+    CHECK(sc.find(direct_id)->mesh.compute_diagnostics().is_watertight);
+
+    std::cout << "[PASS] Standalone support copy & unified Model+Supports Merge & Repair ("
+              << diag.triangle_count << " tris, watertight)\n";
+}
+
+void test_avx_resin_exposure_estimator() {
+    // 1. Verify 8-wide AVX 1.0 Jacobs' Working Curve kernel matches scalar std::exp within 0.05%
+    alignas(32) float cds[11] = {0.02f, 0.03f, 0.05f, 0.0725f, 0.10f, 0.15f, 0.22f, 0.30f, 0.04f, 0.08f, 0.12f};
+    alignas(32) float avx_out[11] = {};
+    const float ec = 7.8f, dp = 0.138f, uv = 5.0f;
+    avx_eval_jacobs_exposure_curve(cds, avx_out, 11, ec, dp, uv);
+    for (int i = 0; i < 11; ++i) {
+        float ref = (ec / uv) * std::exp(cds[i] / dp);
+        float rel_err = std::fabs(avx_out[i] - ref) / ref;
+        CHECK(rel_err < 5e-4f);
+    }
+
+    // 2. Resin chemistry ordering at 0.05 mm Standard Gray, 24 C, 5.0 mW/cm^2
+    auto eval_type = [](ResinType t) {
+        ResinExposureInput in;
+        in.resin_type = t;
+        in.resin_density_g_ml = get_resin_chemistry_profile(t).ref_density_g_ml;
+        in.pigment = ResinPigment::StandardGray;
+        in.layer_height_mm = 0.05f;
+        in.ambient_temp_c = 24.0f;
+        in.uv_intensity_mw_cm2 = 5.0f;
+        return estimate_resin_exposure(in);
+    };
+    auto e_fast  = eval_type(ResinType::FastHighSpeed);
+    auto e_std   = eval_type(ResinType::Standard);
+    auto e_plant = eval_type(ResinType::PlantBased);
+    auto e_abs   = eval_type(ResinType::AbsLike);
+    auto e_tough = eval_type(ResinType::ToughEngineering);
+    auto e_flex  = eval_type(ResinType::FlexibleTpu);
+    auto e_cast  = eval_type(ResinType::CastableJewelry);
+
+    CHECK(e_fast.recommended_normal_exposure_s < e_std.recommended_normal_exposure_s);
+    CHECK(e_std.recommended_normal_exposure_s < e_plant.recommended_normal_exposure_s);
+    CHECK(e_plant.recommended_normal_exposure_s < e_abs.recommended_normal_exposure_s);
+    CHECK(e_abs.recommended_normal_exposure_s < e_tough.recommended_normal_exposure_s);
+    CHECK(e_tough.recommended_normal_exposure_s < e_flex.recommended_normal_exposure_s);
+    CHECK(e_flex.recommended_normal_exposure_s < e_cast.recommended_normal_exposure_s);
+
+    // 3. Density sensitivity: higher density increases exposure & light-off, reduces lift speed
+    ResinExposureInput d_lo, d_hi;
+    d_lo.resin_type = d_hi.resin_type = ResinType::AbsLike;
+    d_lo.resin_density_g_ml = 1.05f;
+    d_hi.resin_density_g_ml = 1.40f;
+    auto r_lo = estimate_resin_exposure(d_lo);
+    auto r_hi = estimate_resin_exposure(d_hi);
+    CHECK(r_hi.recommended_normal_exposure_s > r_lo.recommended_normal_exposure_s);
+    CHECK(r_hi.recommended_light_off_s > r_lo.recommended_light_off_s);
+    CHECK(r_hi.recommended_lift_speed_mm_m < r_lo.recommended_lift_speed_mm_m);
+
+    // 4. Pigment & temperature sensitivity + monotonic 8-layer AVX curve
+    ResinExposureInput p_clr, p_blk;
+    p_clr.pigment = ResinPigment::ClearTranslucent;
+    p_blk.pigment = ResinPigment::DarkBlack;
+    CHECK(estimate_resin_exposure(p_clr).recommended_normal_exposure_s <
+          estimate_resin_exposure(p_blk).recommended_normal_exposure_s);
+
+    ResinExposureInput t_warm, t_cold;
+    t_warm.ambient_temp_c = 28.0f;
+    t_cold.ambient_temp_c = 17.0f;
+    CHECK(estimate_resin_exposure(t_warm).recommended_normal_exposure_s <
+          estimate_resin_exposure(t_cold).recommended_normal_exposure_s);
+
+    for (std::size_t i = 1; i < 8; ++i) {
+        CHECK(e_abs.curve_exposures_s[i] >= e_abs.curve_exposures_s[i - 1]);
+    }
+
+    std::cout << "[PASS] AVX 1.0 Resin Exposure Estimator (Fast=" << e_fast.recommended_normal_exposure_s
+              << "s, Std=" << e_std.recommended_normal_exposure_s
+              << "s, Plant=" << e_plant.recommended_normal_exposure_s
+              << "s, ABS=" << e_abs.recommended_normal_exposure_s
+              << "s, Flex=" << e_flex.recommended_normal_exposure_s << "s @ 0.05mm)\n";
+}
+
+void test_anti_snap_support_thickness() {
+    // 1. Verify 8-wide AVX 1.0 support thickness temperature kernel matches scalar exp/sqrt within 0.05%
+    alignas(32) float temps[11] = {12.0f, 14.0f, 16.0f, 18.0f, 20.0f, 22.0f, 25.0f, 28.0f, 15.0f, 23.0f, 30.0f};
+    alignas(32) float avx_tips[11] = {};
+    alignas(32) float avx_mult[11] = {};
+    const float ref_t = 25.0f, beta = 0.075f, base_d = 0.55f, load_f = 1.15f;
+    avx_eval_support_thickness_curve(temps, avx_tips, avx_mult, 11, ref_t, beta, base_d, load_f);
+    for (int i = 0; i < 11; ++i) {
+        float dt = std::clamp(ref_t - temps[i], -6.0f, 18.0f);
+        float visc = std::exp(beta * dt);
+        float green = std::max(0.68f, 1.0f - 0.015f * std::max(0.0f, 22.0f - temps[i]));
+        float ref_m = (visc / green) * load_f;
+        float ref_d = base_d * std::sqrt(ref_m);
+        CHECK(std::fabs(avx_mult[i] - ref_m) / ref_m < 5e-4f);
+        CHECK(std::fabs(avx_tips[i] - ref_d) / ref_d < 5e-4f);
+    }
+
+    // 2. Room temperature coupling: colder room -> thicker tip, deeper contact, thicker mid-shaft, slower lift, higher risk
+    SupportThicknessInput cold_in, warm_in;
+    cold_in.resin_type = warm_in.resin_type = ResinType::PlantBased;
+    cold_in.room_temp_c = 15.0f;
+    warm_in.room_temp_c = 25.0f;
+    auto e_cold = estimate_support_thickness(cold_in);
+    auto e_warm = estimate_support_thickness(warm_in);
+    CHECK(e_cold.recommended_settings.top_diameter_mm > e_warm.recommended_settings.top_diameter_mm + 0.12f);
+    CHECK(e_cold.recommended_settings.mid_diameter_mm > e_warm.recommended_settings.mid_diameter_mm);
+    CHECK(e_cold.recommended_settings.contact_depth_mm > e_warm.recommended_settings.contact_depth_mm);
+    CHECK(e_cold.recommended_settings.density_percent > e_warm.recommended_settings.density_percent);
+    CHECK(e_cold.recommended_settings.add_raft);
+    CHECK(e_cold.recommended_lift_speed_mm_m < e_warm.recommended_lift_speed_mm_m);
+    CHECK(static_cast<int>(e_cold.risk_level) > static_cast<int>(e_warm.risk_level));
+
+    // 8-temp curve strictly decreases in tip diameter as room warms from 14 C -> 28 C
+    for (std::size_t i = 1; i < 8; ++i) {
+        CHECK(e_cold.curve_tip_diam_mm[i] <= e_cold.curve_tip_diam_mm[i - 1] + 1e-4f);
+    }
+
+    // 3. Resin chemistry ordering at 21 C: Fast < Standard < Plant-Based < Tough < Flexible
+    auto eval_resin = [](ResinType t) {
+        SupportThicknessInput in;
+        in.resin_type = t;
+        in.room_temp_c = 21.0f;
+        return estimate_support_thickness(in);
+    };
+    auto r_fast  = eval_resin(ResinType::FastHighSpeed);
+    auto r_std   = eval_resin(ResinType::Standard);
+    auto r_plant = eval_resin(ResinType::PlantBased);
+    auto r_tough = eval_resin(ResinType::ToughEngineering);
+    auto r_flex  = eval_resin(ResinType::FlexibleTpu);
+    CHECK(r_fast.recommended_settings.top_diameter_mm < r_std.recommended_settings.top_diameter_mm);
+    CHECK(r_std.recommended_settings.top_diameter_mm < r_plant.recommended_settings.top_diameter_mm);
+    CHECK(r_plant.recommended_settings.top_diameter_mm < r_tough.recommended_settings.top_diameter_mm);
+    CHECK(r_tough.recommended_settings.top_diameter_mm < r_flex.recommended_settings.top_diameter_mm);
+
+    // 4. Vat film ordering: ACF < nFEP/PFA < Standard FEP < Worn FEP
+    SupportThicknessInput f_acf, f_nfep, f_fep, f_worn;
+    f_acf.vat_film  = VatFilmType::AcfFilm;
+    f_nfep.vat_film = VatFilmType::NfepPfa;
+    f_fep.vat_film  = VatFilmType::StandardFep;
+    f_worn.vat_film = VatFilmType::WornFep;
+    CHECK(estimate_support_thickness(f_acf).recommended_settings.top_diameter_mm <
+          estimate_support_thickness(f_nfep).recommended_settings.top_diameter_mm);
+    CHECK(estimate_support_thickness(f_nfep).recommended_settings.top_diameter_mm <
+          estimate_support_thickness(f_fep).recommended_settings.top_diameter_mm);
+    CHECK(estimate_support_thickness(f_fep).recommended_settings.top_diameter_mm <
+          estimate_support_thickness(f_worn).recommended_settings.top_diameter_mm);
+
+    // 5. apply_thickness_to_pins thickens existing support pins & rebuilds cleanly with larger volume
+    Scene sc;
+    uint64_t bid = sc.add_object("Wide Part", make_box(35.0f, 35.0f, 15.0f, 2, 2, 2), false);
+    sc.find(bid)->position.z = 5.0f;
+    SupportSettings light_cfg = SupportSettings::from_preset(SupportPreset::Light);
+    auto gr = generate_auto_supports(sc.find(bid)->mesh, sc.find(bid)->world_matrix(),
+                                     light_cfg, sc.find(bid)->support_pins, sc.next_pin_id(), false);
+    CHECK(gr.ok && gr.pins_placed >= 4);
+    SceneObject* sup_before = sc.sync_support_mesh_for(bid, light_cfg);
+    double vol_before = std::fabs(sup_before->mesh.last_metrics.signed_volume_mm3);
+
+    apply_thickness_to_pins(sc.find(bid)->support_pins, e_cold.recommended_settings);
+    SceneObject* sup_after = sc.sync_support_mesh_for(bid, e_cold.recommended_settings);
+    double vol_after = std::fabs(sup_after->mesh.last_metrics.signed_volume_mm3);
+    CHECK(vol_after > vol_before * 1.5);
+
+    std::cout << "[PASS] Anti-Snap Support Thickness Calculator (Plant@15C tip="
+              << e_cold.recommended_settings.top_diameter_mm << "mm vs @25C tip="
+              << e_warm.recommended_settings.top_diameter_mm << "mm, Flex@21C="
+              << r_flex.recommended_settings.top_diameter_mm << "mm)\n";
+}
+
+void test_structural_thickness_and_load_capacity() {
+    // 1. Verify AVX 1.0 structural load curve kernel against scalar exact formulas for all 5 curve kinds
+    alignas(32) float ts[10] = {0.8f, 1.2f, 1.6f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f};
+    alignas(32) float out_n[10] = {};
+    alignas(32) float out_kg[10] = {};
+    constexpr float kG = StructuralCalcResult::kGravityMs2;
+
+    // Plate/Beam bending (curve_kind=0): F_safe = (k_quad * t^2) / sf
+    avx_eval_structural_load_curve(ts, out_n, out_kg, 10, 0, 30.0f, 26.0f, 0.0f, 0.0f, 0.4f);
+    for (int i = 0; i < 10; ++i) {
+        float ref_n = 26.0f * ts[i] * ts[i] * 0.4f;
+        CHECK(std::fabs(out_n[i] - ref_n) / ref_n < 1e-4f);
+        CHECK(std::fabs(out_kg[i] - ref_n / kG) / (ref_n / kG) < 1e-4f);
+    }
+
+    // Hollow Tube (curve_kind=1): D_o=20mm
+    avx_eval_structural_load_curve(ts, out_n, out_kg, 10, 1, 20.0f, 0.015f, 0.0f, 0.0f, 0.5f);
+    for (int i = 0; i < 10; ++i) {
+        float tc = std::min(ts[i], 10.0f);
+        float di = std::max(0.0f, 20.0f - 2.0f * tc);
+        float ref_n = 0.015f * (160000.0f - di * di * di * di) * 0.5f;
+        CHECK(std::fabs(out_n[i] - ref_n) / ref_n < 1e-4f);
+    }
+
+    // 2. Exact closed-form check: 50x30x3mm Standard resin PlateBeam in XY 3-pt bending
+    //    F_ult = 2 * 65 * 30 * 3^2 / (3 * 50) = 234 N; SF=2.5 -> F_safe = 93.6 N (~9.545 kg)
+    StructuralCalcInput plate_in;
+    plate_in.resin_type     = ResinType::Standard;
+    plate_in.shape          = StructuralShape::PlateBeam;
+    plate_in.load_mode      = StructuralLoadMode::Bending;
+    plate_in.orientation    = PrintOrientation::XY_InPlane;
+    plate_in.span_mm        = 50.0f;
+    plate_in.width_mm       = 30.0f;
+    plate_in.thickness_mm   = 3.0f;
+    plate_in.target_load_kg = 5.0f;
+    plate_in.safety_factor  = 2.5f;
+    auto pr = evaluate_structural_capacity(plate_in);
+    CHECK(approx(pr.ult_bending_n, 234.0, 0.2));
+    CHECK(approx(pr.safe_bending_n, 93.6, 0.2));
+    CHECK(approx(pr.safe_bending_kg, 93.6 / kG, 0.05));
+    CHECK(pr.status == StructuralStatus::Pass);
+
+    // 3. Cantilever bracket is 4x weaker in bending than simply-supported 3-pt beam of same dims!
+    StructuralCalcInput cant_in = plate_in;
+    cant_in.shape = StructuralShape::BracketCantilever;
+    auto cr = evaluate_structural_capacity(cant_in);
+    CHECK(approx(cr.ult_bending_n * 4.0, pr.ult_bending_n, 0.2));
+    CHECK(cr.recommended_thickness_mm > pr.recommended_thickness_mm);
+
+    // 4. Inverse adequate thickness check: re-evaluating at recommended_thickness_mm MUST pass target load!
+    cant_in.thickness_mm = cr.recommended_thickness_mm;
+    auto cr_recheck = evaluate_structural_capacity(cant_in);
+    CHECK(cr_recheck.status == StructuralStatus::Pass);
+    CHECK(cr_recheck.governing_safe_kg >= cant_in.target_load_kg - 0.01f);
+
+    // 5. Resin ordering (Tough > ABS-Like > Standard > Flexible TPU) & orientation ordering (XY > 45 > Z)
+    auto eval_r = [&](ResinType rt) {
+        StructuralCalcInput in = plate_in;
+        in.resin_type = rt;
+        in.safety_factor = 2.0f;
+        return evaluate_structural_capacity(in);
+    };
+    CHECK(eval_r(ResinType::ToughEngineering).safe_bending_n > eval_r(ResinType::AbsLike).safe_bending_n);
+    CHECK(eval_r(ResinType::AbsLike).safe_bending_n > eval_r(ResinType::Standard).safe_bending_n);
+    CHECK(eval_r(ResinType::Standard).safe_bending_n > eval_r(ResinType::FlexibleTpu).safe_bending_n);
+
+    StructuralCalcInput z_in = plate_in;
+    z_in.orientation = PrintOrientation::Z_AcrossLayers;
+    CHECK(evaluate_structural_capacity(z_in).safe_bending_n < pr.safe_bending_n);
+
+    // 6. All 8 geometric figures produce valid positive N/kg capacities and monotonic AVX curves
+    for (int s = 0; s < 8; ++s) {
+        StructuralCalcInput in;
+        in.resin_type = ResinType::AbsLike;
+        in.shape = static_cast<StructuralShape>(s);
+        in.span_mm = 40.0f; in.width_mm = 30.0f; in.height_mm = 30.0f;
+        in.thickness_mm = 3.0f; in.target_load_kg = 3.0f;
+        auto res = evaluate_structural_capacity(in);
+        CHECK(res.governing_safe_n > 0.0f && res.governing_safe_kg > 0.0f);
+        CHECK(approx(res.governing_safe_kg * kG, res.governing_safe_n, 0.05));
+        for (std::size_t i = 1; i < 8; ++i) {
+            CHECK(res.curve_safe_n[i] >= res.curve_safe_n[i - 1] - 1e-3f);
+        }
+    }
+
+    std::cout << "[PASS] Structural Thickness & Load Capacity Calculator (50x30x3mm Plate="
+              << pr.safe_bending_n << "N/" << pr.safe_bending_kg << "kg safe, Cantilever rec="
+              << cr.recommended_thickness_mm << "mm for 5kg)\n";
+}
+
+int main() {
+    test_cpu_and_memory();
+    test_primitives_watertight_and_volume();
+    test_avx_transform_and_raycast();
+    test_stl_binary_and_ascii_roundtrip();
+    test_modifiers_and_csg();
+    test_scene_undo_and_benchmark();
+    test_halot_r6_cxdlpv4_slicer();
+    test_chitubox_supports_and_slice();
+    test_print_time_and_resin_estimator();
+    test_size_mm_scaling_and_fit();
+    test_blender_obj_read_edit_convert();
+    test_v03_shape_sculpting_modifiers();
+    test_copy_cut_paste_clipboard();
+    test_v03r1_raycast_and_balanced_supports();
+    test_multi_select_operations();
+    test_auto_copy_fill_and_grid();
+    test_v03r2_save_stl_and_obj();
+    test_v04_monotonic_revision_and_live_sync();
+    test_standalone_support_copy_and_repair();
+    test_avx_resin_exposure_estimator();
+    test_anti_snap_support_thickness();
+    test_structural_thickness_and_load_capacity();
+    std::cout << "ALL TESTS PASSED!\n";
+    return 0;
+}

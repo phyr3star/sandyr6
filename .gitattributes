@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.stl binary
+*.cxdlpv4 binary
+*.png binary
+*.jpg binary
+*.apk binary
