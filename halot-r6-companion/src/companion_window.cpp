@@ -153,6 +153,7 @@ CompanionWindow::CompanionWindow(QWidget* parent)
 
     connect(play_timer_, &QTimer::timeout, this, &CompanionWindow::on_play_tick);
     connect(wifi_, &HalotWifiClient::connection_changed, this, &CompanionWindow::on_connection_changed);
+    connect(wifi_, &HalotWifiClient::token_error_received, this, &CompanionWindow::on_token_error);
     connect(wifi_, &HalotWifiClient::status_updated, this, &CompanionWindow::on_status_updated);
     connect(wifi_, &HalotWifiClient::telemetry_sample_recorded, this, [this](const TelemetrySample&) {
         if (telemetry_graph_) telemetry_graph_->set_samples(wifi_->telemetry_history());
@@ -266,8 +267,12 @@ void CompanionWindow::setup_ui() {
 
     pass_edit_ = new QLineEdit();
     pass_edit_->setEchoMode(QLineEdit::Password);
-    pass_edit_->setPlaceholderText("PIN / Password (optional)");
-    pass_edit_->setMaximumWidth(145);
+    pass_edit_->setPlaceholderText("Halot Box PIN (1-8 chars)");
+    pass_edit_->setToolTip(
+        "Enter the 1-8 character Password from your Halot R6 touchscreen:\n"
+        "Settings -> Print Settings -> HALOT BOX -> Password\n"
+        "(Creality firmware always returns TOKEN_ERROR if password > 8 chars or does not match.)");
+    pass_edit_->setMaximumWidth(155);
 
     connect_btn_ = new QPushButton("Connect");
     connect_btn_->setStyleSheet("background-color: #2b7a4b; font-weight: bold; padding: 5px 14px;");
@@ -442,6 +447,14 @@ void CompanionWindow::setup_ui() {
     printer_state_badge_->setStyleSheet("padding: 8px; border-radius: 5px; background: #2c3340; font-size: 14px; font-weight: bold;");
     ctrl_lay->addWidget(printer_state_badge_);
 
+    token_error_banner_ = new QLabel();
+    token_error_banner_->setWordWrap(true);
+    token_error_banner_->setStyleSheet(
+        "padding: 8px; border-radius: 5px; background: #6b1d1d; border: 1px solid #e55353; "
+        "color: #ffd6d6; font-weight: bold;");
+    token_error_banner_->setVisible(false);
+    ctrl_lay->addWidget(token_error_banner_);
+
     auto* tel_box = new QGroupBox("Live Back-and-Forth Telemetry (No Upload Needed)");
     auto* tel_v = new QVBoxLayout(tel_box);
 
@@ -512,7 +525,8 @@ void CompanionWindow::setup_ui() {
     live_bot_exp_spin_  = make_dspin(5.0, 120.0, 1.0, 1, " s"); live_bot_exp_spin_->setValue(26.0);
     live_loff_spin_     = make_dspin(0.5, 20.0, 0.5, 1, " s"); live_loff_spin_->setValue(1.5);
     live_lift_h_spin_   = make_dspin(2.0, 20.0, 0.5, 1, " mm"); live_lift_h_spin_->setValue(5.5);
-    live_lift_spd_spin_ = make_dspin(20.0, 300.0, 5.0, 0, " mm/m"); live_lift_spd_spin_->setValue(100.0);
+    live_lift_spd_spin_ = make_dspin(20.0, 600.0, 10.0, 0, " mm/m"); live_lift_spd_spin_->setValue(120.0);
+    live_bot_layers_spin_ = new QSpinBox(); live_bot_layers_spin_->setRange(1, 20); live_bot_layers_spin_->setValue(4);
     live_pwm_spin_      = new QSpinBox(); live_pwm_spin_->setRange(0, 255); live_pwm_spin_->setValue(255);
 
     lp_grid->addWidget(new QLabel("Normal Exp:"), 0, 0); lp_grid->addWidget(live_exp_spin_, 0, 1);
@@ -520,15 +534,16 @@ void CompanionWindow::setup_ui() {
     lp_grid->addWidget(new QLabel("Light-Off:"),  1, 0); lp_grid->addWidget(live_loff_spin_, 1, 1);
     lp_grid->addWidget(new QLabel("Lift Height:"),1, 2); lp_grid->addWidget(live_lift_h_spin_, 1, 3);
     lp_grid->addWidget(new QLabel("Lift Speed:"), 2, 0); lp_grid->addWidget(live_lift_spd_spin_, 2, 1);
-    lp_grid->addWidget(new QLabel("UV PWM:"),     2, 2); lp_grid->addWidget(live_pwm_spin_, 2, 3);
+    lp_grid->addWidget(new QLabel("Bot Layers:"), 2, 2); lp_grid->addWidget(live_bot_layers_spin_, 2, 3);
+    lp_grid->addWidget(new QLabel("UV PWM:"),     3, 0); lp_grid->addWidget(live_pwm_spin_, 3, 1);
 
     btn_live_read_ = new QPushButton("Read From Printer");
     btn_live_push_ = new QPushButton("Push Live to Printer");
     btn_live_push_->setStyleSheet("background-color: #2f5d8c; font-weight: bold;");
     connect(btn_live_read_, &QPushButton::clicked, this, &CompanionWindow::on_sync_live_params_from_printer);
     connect(btn_live_push_, &QPushButton::clicked, this, &CompanionWindow::on_push_live_params_to_printer);
-    lp_grid->addWidget(btn_live_read_, 3, 0, 1, 2);
-    lp_grid->addWidget(btn_live_push_, 3, 2, 1, 2);
+    lp_grid->addWidget(btn_live_read_, 4, 0, 1, 2);
+    lp_grid->addWidget(btn_live_push_, 4, 2, 1, 2);
     ctrl_lay->addWidget(live_param_box);
 
     // Job Controls
@@ -646,7 +661,7 @@ void CompanionWindow::setup_ui() {
     console_log_->setReadOnly(true);
     console_log_->setMaximumBlockCount(400);
     auto* raw_row = new QHBoxLayout();
-    raw_json_edit_ = new QLineEdit(R"({"cmd":"CMD_GET_STATUS"})");
+    raw_json_edit_ = new QLineEdit(R"({"cmd":"VERSION_CHECK"})");
     raw_send_btn_ = new QPushButton("Send JSON");
     connect(raw_send_btn_, &QPushButton::clicked, this, &CompanionWindow::on_send_raw_json);
     connect(raw_json_edit_, &QLineEdit::returnPressed, this, &CompanionWindow::on_send_raw_json);
@@ -985,10 +1000,17 @@ void CompanionWindow::on_connect_toggle() {
         wifi_->disconnect_printer();
         return;
     }
+    const QString pw = pass_edit_->text();
+    if (pw.size() > 8) {
+        statusBar()->showMessage(
+            "Warning: Creality Halot firmware returns TOKEN_ERROR for passwords longer than 8 characters!", 7000);
+    }
+    token_error_banner_->setVisible(false);
+    pass_edit_->setStyleSheet("");
     save_settings();
     wifi_->connect_to_printer(ip_edit_->text().trimmed(),
                               static_cast<quint16>(port_spin_->value()),
-                              pass_edit_->text());
+                              pw);
 }
 
 void CompanionWindow::on_simulator_toggle(bool checked) {
@@ -1056,6 +1078,7 @@ void CompanionWindow::on_sync_live_params_from_printer() {
     if (st.light_off_s > 0.0)        live_loff_spin_->setValue(st.light_off_s);
     if (st.lift_height_mm > 0.0)     live_lift_h_spin_->setValue(st.lift_height_mm);
     if (st.lift_speed_mm_m > 0.0)    live_lift_spd_spin_->setValue(st.lift_speed_mm_m);
+    if (st.bottom_layers > 0)        live_bot_layers_spin_->setValue(static_cast<int>(st.bottom_layers));
     live_pwm_spin_->setValue(static_cast<int>(st.uv_pwm));
     statusBar()->showMessage("Synced live print parameters from Halot R6 telemetry.", 4000);
 }
@@ -1067,15 +1090,24 @@ void CompanionWindow::on_push_live_params_to_printer() {
     p.light_off_s       = live_loff_spin_->value();
     p.lift_height_mm    = live_lift_h_spin_->value();
     p.lift_speed_mm_m   = live_lift_spd_spin_->value();
+    p.bottom_layers     = static_cast<uint32_t>(live_bot_layers_spin_->value());
     p.uv_pwm            = static_cast<uint32_t>(live_pwm_spin_->value());
     wifi_->push_live_print_params(p);
     statusBar()->showMessage(
-        QString("Pushed live params to Halot R6 (Exp %1 s, Lift %2 mm @ %3 mm/m, PWM %4).")
+        QString("Pushed live params to Halot R6 (Exp %1 s, Bot %2 s x%3, Lift %4 mm @ %5 mm/m).")
             .arg(p.normal_exposure_s, 0, 'f', 2)
+            .arg(p.bottom_exposure_s, 0, 'f', 1)
+            .arg(p.bottom_layers)
             .arg(p.lift_height_mm, 0, 'f', 1)
-            .arg(p.lift_speed_mm_m, 0, 'f', 0)
-            .arg(p.uv_pwm),
+            .arg(p.lift_speed_mm_m, 0, 'f', 0),
         4500);
+}
+
+void CompanionWindow::on_token_error(const QString& detail) {
+    token_error_banner_->setText("TOKEN ERROR: " + detail);
+    token_error_banner_->setVisible(true);
+    pass_edit_->setStyleSheet("background-color: #2b1414; border: 2px solid #e55353; color: #ffd6d6;");
+    statusBar()->showMessage("Halot R6 TOKEN_ERROR — check your 1-8 char HALOT BOX Password on the printer.", 8000);
 }
 
 void CompanionWindow::on_connection_changed(bool connected, const QString& msg) {
@@ -1113,13 +1145,18 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
     printer_state_badge_->setText(st.connected ? (st.machine_name + " — " + upper) : upper);
 
     QString bg = "#2c3340", fg = "#dde4ef";
-    if (st.state == "Printing") { bg = "#1e5631"; fg = "#b9f6ca"; }
+    if (st.token_error || st.state == "TOKEN_ERROR" || st.state == "Error") { bg = "#7a1f1f"; fg = "#ffcdd2"; }
+    else if (st.state == "Printing") { bg = "#1e5631"; fg = "#b9f6ca"; }
     else if (st.state == "Paused" || st.state == "VatClean" || st.state == "UvTest") { bg = "#6b4b18"; fg = "#ffe082"; }
-    else if (st.state == "Error") { bg = "#7a1f1f"; fg = "#ffcdd2"; }
     else if (st.connected) { bg = "#1e4466"; fg = "#c4e2ff"; }
     printer_state_badge_->setStyleSheet(
         QString("padding: 8px; border-radius: 5px; background: %1; color: %2; font-size: 13px; font-weight: bold;")
             .arg(bg, fg));
+
+    if (st.connected && !st.token_error && st.authenticated && st.rx_packets > 0 && token_error_banner_->isVisible()) {
+        token_error_banner_->setVisible(false);
+        pass_edit_->setStyleSheet("");
+    }
 
     if (link_telemetry_badge_) {
         const QString rtt_str = (st.rtt_ms >= 0.0) ? QString("%1 ms").arg(st.rtt_ms, 0, 'f', 1) : "-- ms";
@@ -1136,13 +1173,14 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
                 : "background: #172b22; color: #8ef0b4; padding: 4px 6px; border-radius: 3px; font-weight: bold;");
     }
 
-    if (st.connected && !live_params_synced_once_ && st.current_exposure_s > 0.0) {
+    if (st.connected && !st.token_error && !live_params_synced_once_ && st.current_exposure_s > 0.0) {
         live_params_synced_once_ = true;
         live_exp_spin_->setValue(st.current_exposure_s);
         if (st.bottom_exposure_s > 0.0) live_bot_exp_spin_->setValue(st.bottom_exposure_s);
         if (st.light_off_s > 0.0)       live_loff_spin_->setValue(st.light_off_s);
         if (st.lift_height_mm > 0.0)    live_lift_h_spin_->setValue(st.lift_height_mm);
         if (st.lift_speed_mm_m > 0.0)   live_lift_spd_spin_->setValue(st.lift_speed_mm_m);
+        if (st.bottom_layers > 0)       live_bot_layers_spin_->setValue(static_cast<int>(st.bottom_layers));
         live_pwm_spin_->setValue(static_cast<int>(st.uv_pwm));
     }
 
@@ -1151,14 +1189,16 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
         .arg(st.progress_percent, 0, 'f', 1).arg(st.current_layer).arg(st.total_layers));
 
     telemetry_label_->setText(QString(
-        "Printer: %1  (Firmware: %2)\n"
-        "Active File: %3\n"
-        "Layer Progress: %4 / %5 (%6%)  |  Elapsed: %7  |  Rem: %8\n"
-        "Z Position: %9 mm  |  LED Temp: %10 C  |  Vat Temp: %11 C\n"
-        "UV Light: %12 (PWM %13/255)  |  Fan: %14 RPM\n"
-        "Storage Free: %15 / %16 MB  |  Active Exp: %17 s (Bot %18 s, Lift %19 mm @ %20 mm/m)\n"
-        "Last RX: %21")
-        .arg(st.machine_name, st.firmware, st.active_file.isEmpty() ? "--" : st.active_file)
+        "Printer: %1  (Firmware: %2)  |  Resin: %3\n"
+        "Active File: %4  |  Layer Height: %5 mm\n"
+        "Layer Progress: %6 / %7 (%8%)  |  Elapsed: %9  |  Rem: %10\n"
+        "Z Position: %11 mm  |  LED Temp: %12 C  |  Vat Temp: %13 C\n"
+        "UV Light: %14 (PWM %15/255)  |  Fan: %16 RPM\n"
+        "Storage Free: %17 / %18 MB  |  Exp: %19 s (Bot %20 s x%21, Lift %22 mm @ %23 mm/m)\n"
+        "Last RX: %24")
+        .arg(st.machine_name, st.firmware, st.resin_name.isEmpty() ? "--" : st.resin_name)
+        .arg(st.active_file.isEmpty() ? "--" : st.active_file)
+        .arg(st.layer_thickness_mm, 0, 'f', 3)
         .arg(st.current_layer).arg(st.total_layers).arg(st.progress_percent, 0, 'f', 1)
         .arg(fmt_duration(st.elapsed_s), fmt_duration(st.remaining_s))
         .arg(st.z_pos_mm, 0, 'f', 2)
@@ -1167,6 +1207,7 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
         .arg(st.uv_light_on ? "ON (405 nm)" : "OFF").arg(st.uv_pwm).arg(st.fan_rpm)
         .arg(st.storage_free_mb, 0, 'f', 0).arg(st.storage_total_mb, 0, 'f', 0)
         .arg(st.current_exposure_s, 0, 'f', 2).arg(st.bottom_exposure_s, 0, 'f', 1)
+        .arg(st.bottom_layers)
         .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0)
         .arg(st.last_rx_preview.isEmpty() ? "--" : st.last_rx_preview));
 }
@@ -1205,6 +1246,7 @@ void CompanionWindow::load_settings() {
     QSettings s("stl-clo", "halot-r6-companion");
     ip_edit_->setText(s.value("wifi/ip", "192.168.1.100").toString());
     port_spin_->setValue(s.value("wifi/port", 18188).toInt());
+    pass_edit_->setText(s.value("wifi/password", "").toString());
     last_dir_ = s.value("ui/last_dir", "").toString();
 }
 
@@ -1212,6 +1254,7 @@ void CompanionWindow::save_settings() const {
     QSettings s("stl-clo", "halot-r6-companion");
     s.setValue("wifi/ip", ip_edit_->text().trimmed());
     s.setValue("wifi/port", port_spin_->value());
+    s.setValue("wifi/password", pass_edit_->text());
     s.setValue("ui/last_dir", last_dir_);
 }
 

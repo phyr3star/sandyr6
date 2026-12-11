@@ -72,6 +72,7 @@ private slots:
 
     // Client signals
     void on_connection_changed(bool connected, const QString& msg);
+    void on_token_error(const QString& detail);
     void on_status_updated(const HalotPrinterStatus& st);
     void on_file_list_updated(const QVector<PrinterFileEntry>& files);
     void on_printer_discovered(const DiscoveredPrinter& p);
@@ -136,6 +137,7 @@ private:
 
     // Right panel: Printer telemetry & control
     QLabel* printer_state_badge_ = nullptr;
+    QLabel* token_error_banner_ = nullptr;
     QLabel* link_telemetry_badge_ = nullptr;
     QCheckBox* live_telemetry_cb_ = nullptr;
     QCheckBox* auto_reconnect_cb_ = nullptr;
@@ -150,6 +152,7 @@ private:
     QDoubleSpinBox* live_loff_spin_ = nullptr;
     QDoubleSpinBox* live_lift_h_spin_ = nullptr;
     QDoubleSpinBox* live_lift_spd_spin_ = nullptr;
+    QSpinBox* live_bot_layers_spin_ = nullptr;
     QSpinBox* live_pwm_spin_ = nullptr;
     QPushButton* btn_live_read_ = nullptr;
     QPushButton* btn_live_push_ = nullptr;

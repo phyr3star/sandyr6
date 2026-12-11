@@ -118,7 +118,7 @@ void test_cxdlpv4_open_decode_peak_and_patch() {
 
 void test_local_wifi_websocket_and_upload_loopback() {
     HalotR6SimulatorServer sim;
-    CHECK(sim.start(0 /*ephemeral loopback port*/, "halot1234"));
+    CHECK(sim.start(0 /*ephemeral loopback port*/, "halot123"));
     const quint16 port = sim.listening_port();
     CHECK(port > 0);
 
@@ -129,10 +129,11 @@ void test_local_wifi_websocket_and_upload_loopback() {
         upload_ok = ok;
     });
 
-    // 1. Connect over local loopback RFC 6455 WebSocket with password auth
-    CHECK(cli.connect_to_printer("127.0.0.1", port, "halot1234"));
+    // 1. Connect over local loopback RFC 6455 WebSocket with 8-char Halot Box DES token auth
+    CHECK(cli.connect_to_printer("127.0.0.1", port, "halot123"));
     CHECK(wait_until([&]() { return cli.is_connected() && cli.status().state == "Idle"; }));
     CHECK(cli.status().authenticated);
+    cli.request_file_list();
     CHECK(wait_until([&]() { return !cli.remote_files().isEmpty(); }));
 
     // 2. Upload real .cxdlpv4 file via WebSocket chunked binary frames
@@ -214,13 +215,14 @@ void test_bidirectional_telemetry_without_upload() {
     CHECK(cli.status().storage_total_mb > 1000.0);
     CHECK(!cli.status().link_stale);
 
-    // Push live print parameter changes Host -> Printer -> Host WITHOUT uploading any file!
+    // Push live print parameter changes Host -> Printer -> Host WITHOUT uploading any file! (Native PRINT_PARA_SET)
     LivePrintParams live;
     live.normal_exposure_s = 3.15;
     live.bottom_exposure_s = 34.0;
-    live.light_off_s       = 2.5;
-    live.lift_height_mm    = 7.5;
-    live.lift_speed_mm_m   = 65.0;
+    live.light_off_s       = 3.0;
+    live.lift_height_mm    = 8.0;
+    live.lift_speed_mm_m   = 120.0; // 2 mm/s native eleSpeed
+    live.bottom_layers     = 6;
     live.uv_pwm            = 230;
     cli.push_live_print_params(live);
 
@@ -228,9 +230,10 @@ void test_bidirectional_telemetry_without_upload() {
         const auto& st = cli.status();
         return std::fabs(st.current_exposure_s - 3.15) < 1e-2 &&
                std::fabs(st.bottom_exposure_s - 34.0) < 1e-2 &&
-               std::fabs(st.lift_height_mm - 7.5) < 1e-2 &&
-               std::fabs(st.lift_speed_mm_m - 65.0) < 1e-1 &&
-               st.uv_pwm == 230;
+               std::fabs(st.light_off_s - 3.0) < 1e-2 &&
+               std::fabs(st.lift_height_mm - 8.0) < 1e-2 &&
+               std::fabs(st.lift_speed_mm_m - 120.0) < 1e-1 &&
+               st.bottom_layers == 6;
     }, 3000));
 
     // Trigger manual immediate Ping/Sync heartbeat and verify seq increments
@@ -248,13 +251,47 @@ void test_bidirectional_telemetry_without_upload() {
 }
 
 void test_real_halot_firmware_quirks() {
-    // 1. Verify Creality Halot Box DES-ECB ("61383830") + PKCS7 + Base64 token generation
-    const QString tok = compute_halot_des_token("000000");
-    CHECK(!tok.isEmpty() && tok.size() == 12); // 8-byte encrypted DES block -> 12-char Base64
-    CHECK(tok == compute_halot_des_token("000000"));
-    CHECK(tok != compute_halot_des_token("123456"));
+    // 1. NIST FIPS 46-3 DES Known-Answer Test (proves DES S-boxes, permutations & key schedule are bit-exact!)
+    CHECK(halot_des_encrypt_block_u64(0x0123456789ABCDEFULL, 0x133457799BBCDFF1ULL) == 0x85E813540F0AB405ULL);
 
-    // 2. Stand up a strict mock real Halot R6 server that ONLY replies to GET_PRINT_STATUS,
+    // 2. Verify Creality Halot Box exact DES-CBC ("a85e9d68") + LowerKey (when len > 4) + Base64 token algorithm
+    const QString tok4 = compute_halot_des_token("1234");
+    const QString tok6 = compute_halot_des_token("000000");
+    CHECK(tok4.size() == 12); // len <= 4 -> 8 bytes -> 12-char Base64
+    CHECK(tok6.size() == 24); // len > 4  -> 8 bytes DES + 8 bytes LowerKey = 16 bytes -> 24-char Base64
+    CHECK(tok6 == compute_halot_des_token("000000"));
+    CHECK(tok6 != compute_halot_des_token("123456"));
+    const QByteArray raw6 = QByteArray::fromBase64(tok6.toLatin1());
+    CHECK(raw6.size() == 16);
+    const unsigned char expected_lower[8] = { 0xAC, 0x47, 0xB0, 0x02, 0x88, 0x15, 0x6E, 0x5C };
+    for (int i = 0; i < 8; ++i) {
+        CHECK(static_cast<unsigned char>(raw6[8 + i]) == expected_lower[i]);
+    }
+
+    // 3. Verify TOKEN_ERROR detection on wrong password vs valid auth on matching password
+    {
+        HalotR6SimulatorServer auth_sim;
+        CHECK(auth_sim.start(0, "123456"));
+        const quint16 aport = auth_sim.listening_port();
+
+        HalotWifiClient bad_cli;
+        bool saw_tok_err = false;
+        QObject::connect(&bad_cli, &HalotWifiClient::token_error_received, [&](const QString&) { saw_tok_err = true; });
+        CHECK(bad_cli.connect_to_printer("127.0.0.1", aport, "000000"));
+        CHECK(wait_until([&]() { return saw_tok_err && bad_cli.status().token_error && !bad_cli.status().authenticated; }, 3000));
+        bad_cli.disconnect_printer();
+
+        HalotWifiClient ok_cli;
+        bool saw_err_good = false;
+        QObject::connect(&ok_cli, &HalotWifiClient::token_error_received, [&](const QString&) { saw_err_good = true; });
+        CHECK(ok_cli.connect_to_printer("127.0.0.1", aport, "123456"));
+        CHECK(wait_until([&]() { return ok_cli.status().authenticated && !ok_cli.status().token_error && ok_cli.status().state == "Idle"; }, 3000));
+        CHECK(!saw_err_good);
+        ok_cli.disconnect_printer();
+        auth_sim.stop();
+    }
+
+    // 4. Stand up a strict mock real Halot R6 server that ONLY replies to GET_PRINT_STATUS,
     //    ignores RFC 6455 Ping frames, and replies using BINARY WebSocket frames (opcode 0x02)
     //    with trailing NUL bytes, integer printStatus=1, stringified numbers & lowercase filename!
     QTcpServer raw_srv;

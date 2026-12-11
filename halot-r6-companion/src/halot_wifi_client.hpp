@@ -58,6 +58,10 @@ struct HalotPrinterStatus {
     double light_off_s        = 1.5;
     double lift_height_mm     = 5.0;
     double lift_speed_mm_m    = 120.0;
+    uint32_t bottom_layers    = 4;
+    double layer_thickness_mm = 0.05;
+    QString resin_name;
+    bool token_error          = false;
 
     // Bidirectional link telemetry (Host <-> Printer)
     uint64_t tx_packets = 0;
@@ -73,8 +77,9 @@ struct LivePrintParams {
     double normal_exposure_s = 2.0;
     double bottom_exposure_s = 25.0;
     double light_off_s       = 1.5;
-    double lift_height_mm    = 5.0;
-    double lift_speed_mm_m   = 120.0;
+    double lift_height_mm    = 8.0;
+    double lift_speed_mm_m   = 120.0; // Mapped to Halot eleSpeed (1..10 mm/s) in PRINT_PARA_SET
+    uint32_t bottom_layers   = 4;
     uint32_t uv_pwm          = 255;
 };
 
@@ -101,8 +106,12 @@ enum class HalotProtocolDialect {
 // Strictly checks if a host/IP belongs to RFC-1918 private LAN, link-local, or loopback (100% offline guard)
 bool is_local_lan_address(const QString& host_or_ip);
 
-// Creality Halot Box password token encoder: DES-ECB (key "61383830") + PKCS7 padding + Base64
+// Creality Halot Box exact password token encoder:
+// DES-CBC (key "a85e9d68", IV=0, PKCS7) -> first 8 bytes (+ LowerKey if len > 4) -> Base64
 QString compute_halot_des_token(const QString& password);
+
+// Exposed for NIST FIPS 46-3 DES Known-Answer Test verification
+uint64_t halot_des_encrypt_block_u64(uint64_t block, uint64_t key64);
 
 // Offline Creality Halot R6 Local WiFi Client (ws://<lan-ip>:18188 + UDP/LAN discovery + local uploader)
 class HalotWifiClient : public QObject {
@@ -164,6 +173,7 @@ public:
 
 signals:
     void connection_changed(bool connected, const QString& message);
+    void token_error_received(const QString& detail);
     void status_updated(const HalotPrinterStatus& status);
     void telemetry_sample_recorded(const TelemetrySample& sample);
     void file_list_updated(const QVector<PrinterFileEntry>& files);
@@ -290,6 +300,7 @@ private:
 
     // Active upload receiver state
     bool rx_uploading_ = false;
+    bool rx_upload_native_ = false;
     QString rx_upload_name_;
     quint64 rx_upload_expected_ = 0;
     QByteArray rx_upload_buf_;
