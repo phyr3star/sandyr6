@@ -199,31 +199,74 @@ enum class ResinPigment : int {
     DarkBlack = 3
 };
 
+enum class VatFilmType : int {
+    StandardFep = 0, // Standard FEP film (baseline peel suction & UV transmittance)
+    WornFep     = 1, // Cloudy / aged FEP film (+24% peel suction, -8% UV transmittance)
+    NfepPfa     = 2, // nFEP / PFA release film (-18% peel force, crisp UV transmittance)
+    AcfFilm     = 3  // ACF fast-release matte film (-28% peel force, -5% UV transmittance)
+};
+
+enum class CrealityResinPreset : int {
+    GenericFromResinType      = 0,  // Uses generic ResinType enum
+    CrealityStandard          = 1,  // Creality Standard UV Resin (~280 mPa.s)
+    CrealityStandardPlus      = 2,  // Creality Standard Resin Plus Rigid (~350 mPa.s, high tensile)
+    CrealityPlantBasedPla     = 3,  // Creality Plant-Based / PLA-Like Eco (~320 mPa.s)
+    CrealityWaterWashable     = 4,  // Creality Water-Washable (~260 mPa.s, brittle green state)
+    CrealityWaterWashablePlus = 5,  // Creality Water-Washable Plus (~280 mPa.s, +20% tougher)
+    CrealityAbsLike           = 6,  // Creality ABS-Like (~420 mPa.s, ductile)
+    CrealityAbsLike2          = 7,  // Creality ABS-Like 2.0 Tough (~500 mPa.s, strong & viscous)
+    CrealityHighPrecision8K   = 8,  // Creality 8K High-Precision (~250 mPa.s, crisp detail)
+    CrealityFast              = 9,  // Creality Fast / High-Speed (~85 mPa.s, low peel drag)
+    CrealityToughRigid        = 10, // Creality Tough / Engineering (~480 mPa.s, high adhesion)
+    CrealityFlexible          = 11  // Creality Flexible / Elastomeric (~550 mPa.s, soft green tips)
+};
+
+constexpr int kCrealityResinPresetCount = 12;
+
+struct ResinBlendComponent {
+    CrealityResinPreset preset = CrealityResinPreset::CrealityStandard;
+    float percent              = 100.0f; // Arbitrary positive weight; normalized to 100%
+};
+
 struct ResinChemistryProfile {
-    ResinType type = ResinType::Standard;
-    const char* name = "Standard Photopolymer";
-    float ref_density_g_ml = 1.10f; // Typical liquid density (g/mL)
-    float ec_mj_cm2        = 6.8f;  // Critical exposure energy Ec (mJ/cm^2)
-    float dp_mm            = 0.145f;// Optical penetration depth Dp (mm)
-    float overcure_factor  = 1.45f; // Inter-layer bonding multiplier (Cd = layer_h * overcure)
-    float bottom_cd_factor = 4.2f;  // Bottom burn-in cure-depth multiplier vs normal layer
-    float base_light_off_s = 1.0f;  // Base resin settle / rest time (s)
-    float lift_speed_mm_m  = 120.0f;// Recommended normal lift speed (mm/min)
-    float bot_lift_spd_m   = 60.0f; // Recommended bottom lift speed (mm/min)
-    float lift_height_mm   = 5.0f;  // Recommended normal lift height (mm)
-    uint32_t bot_layers    = 4;     // Recommended bottom burn-in layers
+    ResinType type                = ResinType::Standard;
+    CrealityResinPreset preset    = CrealityResinPreset::GenericFromResinType;
+    const char* name              = "Standard Photopolymer";
+    float ref_density_g_ml        = 1.12f;  // Typical liquid density at 25 C (g/mL)
+    float ref_viscosity_mpa_s     = 280.0f; // Liquid viscosity at 25 C (mPa.s / cP)
+    float viscosity_beta_per_c    = 0.068f; // Arrhenius viscosity temperature slope (1/C)
+    float hygroscopic_sensitivity = 0.08f;  // Moisture/humidity cure inhibition factor
+    float ec_mj_cm2               = 6.8f;   // Critical exposure energy Ec (mJ/cm^2)
+    float dp_mm                   = 0.145f; // Optical penetration depth Dp (mm)
+    float overcure_factor         = 1.45f;  // Inter-layer bonding multiplier (Cd = layer_h * overcure)
+    float bottom_cd_factor        = 4.2f;   // Bottom burn-in cure-depth multiplier vs normal layer
+    float base_light_off_s        = 1.0f;   // Base resin settle / rest time (s)
+    float lift_speed_mm_m         = 120.0f; // Recommended normal lift speed (mm/min)
+    float bot_lift_spd_m          = 60.0f;  // Recommended bottom lift speed (mm/min)
+    float lift_height_mm          = 5.0f;   // Recommended normal lift height (mm)
+    uint32_t bot_layers           = 4;      // Recommended bottom burn-in layers
 };
 
 ResinChemistryProfile get_resin_chemistry_profile(ResinType type);
+ResinChemistryProfile get_creality_resin_chemistry_profile(CrealityResinPreset preset);
+ResinChemistryProfile blend_resin_chemistry_profiles(const std::vector<ResinBlendComponent>& components,
+                                                     std::string* out_summary = nullptr);
 
 struct ResinExposureInput {
-    ResinType resin_type       = ResinType::Standard;
+    ResinType resin_type                = ResinType::Standard;
+    CrealityResinPreset creality_preset = CrealityResinPreset::GenericFromResinType;
+    std::vector<ResinBlendComponent> resin_blend; // If non-empty (sum > 0), overrides single preset!
+
     ResinPigment pigment       = ResinPigment::StandardGray;
-    float resin_density_g_ml   = 1.10f; // Measured / bottle density (0.80 .. 2.50 g/mL)
-    float layer_height_mm      = 0.05f; // Target slice layer thickness (0.01 .. 0.20 mm)
-    float ambient_temp_c       = 24.0f; // Resin vat temperature (15 .. 35 C)
-    float uv_intensity_mw_cm2  = 5.0f;  // 405 nm UV irradiance (Halot R6 ~5.0 mW/cm^2)
-    float model_footprint_mm2  = 0.0f;  // Optional XY cross-section area for peel safety tuning
+    float resin_density_g_ml   = 0.0f;   // <= 0 uses preset/blend reference density (0.80 .. 2.50 g/mL)
+    float layer_height_mm      = 0.05f;  // Target slice layer thickness (0.01 .. 0.20 mm)
+    float ambient_temp_c       = 24.0f;  // Resin vat temperature (10 .. 38 C)
+    float room_humidity_pct    = 45.0f;  // Ambient relative humidity (20 .. 90 %)
+    float uv_intensity_mw_cm2  = 5.0f;   // Nominal 405 nm UV irradiance (Halot R6 ~5.0 mW/cm^2)
+    VatFilmType vat_film       = VatFilmType::StandardFep;
+    int fep_age_prints         = 10;     // Prints on current FEP sheet (UV micro-haze + slack)
+    int lcd_age_hours          = 0;      // Printing hours on mono LCD / UV LED (0 .. 3000 hrs)
+    float model_footprint_mm2  = 0.0f;   // Optional XY cross-section area for peel safety tuning
 };
 
 struct ResinExposureEstimate {
@@ -237,10 +280,14 @@ struct ResinExposureEstimate {
     float recommended_bot_lift_speed_m   = 60.0f;
     float recommended_retract_speed_mm_m = 120.0f;
 
-    // Effective photopolymerization parameters used by the AVX Jacobs' Working Curve kernel
-    float effective_ec_mj_cm2 = 6.8f;
-    float effective_dp_mm     = 0.145f;
-    float target_cure_depth_mm = 0.0725f;
+    // Effective photopolymerization & fluid parameters used by the AVX Jacobs' Working Curve kernel
+    std::string effective_blend_summary;
+    float effective_ec_mj_cm2       = 6.8f;
+    float effective_dp_mm           = 0.145f;
+    float effective_uv_mw_cm2       = 5.0f;   // After FEP haze & LCD aging attenuation
+    float effective_viscosity_mpa_s = 280.0f; // Temp-adjusted viscosity at ambient_temp_c (mPa.s)
+    float effective_density_g_ml    = 1.12f;  // Blended/active density (g/mL)
+    float target_cure_depth_mm      = 0.0725f;
 
     // 8-point AVX calibration curve at [0.02, 0.03, 0.04, 0.05, 0.06, 0.075, 0.08, 0.10] mm
     static constexpr std::array<float, 8> kCurveLayerHeightsMm = {

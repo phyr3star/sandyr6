@@ -841,8 +841,16 @@ void MainWindow::setup_docks() {
         row->addWidget(cb, 1);
         row->addWidget(sp);
         blend_v->addLayout(row);
-        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::update_support_thickness_estimate);
-        connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, &MainWindow::update_support_thickness_estimate);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
+            update_support_thickness_estimate();
+            update_exposure_estimate();
+            update_structural_estimate();
+        });
+        connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
+            update_support_thickness_estimate();
+            update_exposure_estimate();
+            update_structural_estimate();
+        });
     };
     // Default blend ready to test: 30% Creality Plant-Based PLA + 70% Creality Standard
     make_blend_row(sup_blend1_combo_, sup_blend1_pct_, 2, 30); // Creality Plant-Based PLA
@@ -859,6 +867,8 @@ void MainWindow::setup_docks() {
             sup_blend2_combo_->setCurrentIndex(p2); sup_blend2_pct_->setValue(pct2);
             sup_blend3_combo_->setCurrentIndex(p3); sup_blend3_pct_->setValue(pct3);
             update_support_thickness_estimate();
+            update_exposure_estimate();
+            update_structural_estimate();
         });
         qmix_row->addWidget(b);
     };
@@ -870,22 +880,10 @@ void MainWindow::setup_docks() {
     sup_blend_container_->setVisible(false);
 
     connect(sup_blend_enable_cb_, &QCheckBox::toggled, this, [this](bool on) {
-        sup_blend_container_->setVisible(on);
-        sup_creality_preset_combo_->setEnabled(!on);
-        sup_resin_type_combo_->setEnabled(!on && sup_creality_preset_combo_->currentIndex() == 0);
-        update_support_thickness_estimate();
+        sync_blend_enabled_across_tabs(on);
     });
     connect(sup_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        sup_resin_type_combo_->setEnabled(!sup_blend_enable_cb_->isChecked() && idx == 0);
-        if (idx > 0) {
-            const auto p = get_creality_resin_support_profile(static_cast<CrealityResinPreset>(idx));
-            if (est_density_spin_) {
-                est_density_spin_->blockSignals(true);
-                est_density_spin_->setValue(p.ref_density_g_ml);
-                est_density_spin_->blockSignals(false);
-            }
-        }
-        update_support_thickness_estimate();
+        sync_creality_preset_across_tabs(idx);
     });
     sup_resin_type_combo_->setEnabled(false); // Creality preset selected by default
 
@@ -969,14 +967,28 @@ void MainWindow::setup_docks() {
             this, &MainWindow::on_sup_resin_type_changed);
     connect(sup_room_temp_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, &MainWindow::on_sup_room_temp_changed);
-    connect(sup_humidity_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
-            this, &MainWindow::update_support_thickness_estimate);
-    connect(sup_vat_film_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &MainWindow::update_support_thickness_estimate);
-    connect(sup_fep_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
-            this, &MainWindow::update_support_thickness_estimate);
-    connect(sup_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_humidity_spin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+        update_structural_estimate();
+    });
+    connect(sup_vat_film_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+    });
+    connect(sup_fep_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+    });
+    connect(sup_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (est_pigment_combo_ && est_pigment_combo_->currentIndex() != idx) {
+            est_pigment_combo_->blockSignals(true);
+            est_pigment_combo_->setCurrentIndex(idx);
+            est_pigment_combo_->blockSignals(false);
+        }
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+    });
     connect(sup_cavity_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::update_support_thickness_estimate);
     connect(sup_tilt_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
@@ -1256,8 +1268,28 @@ void MainWindow::setup_docks() {
     resin_v->addWidget(est_bottle_bar_);
     est_lay->addWidget(resin_box);
 
-    auto* mat_box = new QGroupBox("Resin Chemistry, Density & Exposure Estimator (AVX)");
+    auto* mat_box = new QGroupBox("Resin Chemistry, Viscosity & Exposure Estimator v2 (AVX)");
     auto* mat_form = new QFormLayout(mat_box);
+
+    const QStringList kEstCrealityItems = {
+        "Generic Chemistry (Use Resin Type Below)",
+        "Creality Standard UV (~280 mPa.s)",
+        "Creality Standard Plus Rigid (~350 mPa.s)",
+        "Creality Plant-Based PLA (~320 mPa.s)",
+        "Creality Water-Washable (~260 mPa.s)",
+        "Creality Water-Washable Plus (~280 mPa.s)",
+        "Creality ABS-Like (~420 mPa.s)",
+        "Creality ABS-Like 2.0 Tough (~500 mPa.s)",
+        "Creality 8K High-Precision (~250 mPa.s)",
+        "Creality Fast / High-Speed (~85 mPa.s)",
+        "Creality Tough / Engineering (~480 mPa.s)",
+        "Creality Flexible / Elastomeric (~550 mPa.s)"
+    };
+    est_creality_preset_combo_ = new QComboBox();
+    est_creality_preset_combo_->addItems(kEstCrealityItems);
+    est_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
+    est_use_blend_cb_ = new QCheckBox("Use Active Custom Mix (% Blend from Supports Tab)");
+    est_use_blend_cb_->setChecked(false);
 
     est_resin_type_combo_ = new QComboBox();
     est_resin_type_combo_->addItems({
@@ -1271,6 +1303,7 @@ void MainWindow::setup_docks() {
         "Ceramic-Filled / High-Density",
         "Castable / Jewelry Wax-Resin"
     });
+    est_resin_type_combo_->setEnabled(false);
     est_pigment_combo_ = new QComboBox();
     est_pigment_combo_->addItems({
         "Clear / Translucent",
@@ -1281,11 +1314,17 @@ void MainWindow::setup_docks() {
     est_pigment_combo_->setCurrentIndex(2); // Standard Gray
 
     est_density_spin_ = make_spin(0.80, 2.50, 0.02, 2, " g/mL");
-    est_density_spin_->setValue(1.10);
+    est_density_spin_->setValue(1.12);
     est_temp_spin_ = make_spin(10.0, 38.0, 1.0, 0, " C");
     est_temp_spin_->setValue(22.0);
     est_uv_mw_spin_ = make_spin(1.0, 20.0, 0.5, 1, " mW/cm^2");
     est_uv_mw_spin_->setValue(5.0);
+    est_lcd_age_spin_ = new QSpinBox();
+    est_lcd_age_spin_->setRange(0, 3000);
+    est_lcd_age_spin_->setSingleStep(100);
+    est_lcd_age_spin_->setValue(0);
+    est_lcd_age_spin_->setSuffix(" hrs");
+    est_lcd_age_spin_->setToolTip("Mono LCD / 405 nm UV LED printing hours (~10% UV decay per 1000 hrs)");
     est_price_spin_ = make_spin(0.0, 500.0, 1.0, 2, " /L");
     est_price_spin_->setValue(30.0);
     est_bottle_ml_spin_ = make_spin(100.0, 5000.0, 100.0, 0, " mL");
@@ -1293,10 +1332,23 @@ void MainWindow::setup_docks() {
     est_wash_loss_spin_ = make_spin(0.0, 30.0, 1.0, 1, " %");
     est_wash_loss_spin_->setValue(5.0);
 
+    connect(est_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        sync_creality_preset_across_tabs(idx);
+    });
+    connect(est_use_blend_cb_, &QCheckBox::toggled, this, [this](bool on) {
+        sync_blend_enabled_across_tabs(on);
+    });
     connect(est_resin_type_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::on_resin_type_changed);
-    connect(est_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &MainWindow::update_exposure_estimate);
+    connect(est_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (sup_pigment_combo_ && sup_pigment_combo_->currentIndex() != idx) {
+            sup_pigment_combo_->blockSignals(true);
+            sup_pigment_combo_->setCurrentIndex(idx);
+            sup_pigment_combo_->blockSignals(false);
+        }
+        update_exposure_estimate();
+        update_support_thickness_estimate();
+    });
     connect(est_temp_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, [this](double temp_c) {
         if (sup_room_temp_spin_) {
@@ -1306,19 +1358,25 @@ void MainWindow::setup_docks() {
         }
         update_exposure_estimate();
         update_support_thickness_estimate();
+        update_structural_estimate();
     });
     connect(est_uv_mw_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, &MainWindow::update_exposure_estimate);
+    connect(est_lcd_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
             this, &MainWindow::update_exposure_estimate);
     for (auto* sp : {est_density_spin_, est_price_spin_, est_bottle_ml_spin_, est_wash_loss_spin_}) {
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                 this, &MainWindow::update_print_estimate);
     }
 
-    mat_form->addRow("Resin Type:", est_resin_type_combo_);
+    mat_form->addRow("Creality Resin:", est_creality_preset_combo_);
+    mat_form->addRow(est_use_blend_cb_);
+    mat_form->addRow("Generic Type:", est_resin_type_combo_);
     mat_form->addRow("Pigment / Color:", est_pigment_combo_);
     mat_form->addRow("Resin Density:", est_density_spin_);
     mat_form->addRow("Resin Temp:", est_temp_spin_);
     mat_form->addRow("UV Intensity:", est_uv_mw_spin_);
+    mat_form->addRow("LCD / UV Age:", est_lcd_age_spin_);
     mat_form->addRow("Resin Price:", est_price_spin_);
     mat_form->addRow("Bottle Size:", est_bottle_ml_spin_);
     mat_form->addRow("Wash/Coat Loss:", est_wash_loss_spin_);
@@ -1364,8 +1422,14 @@ void MainWindow::setup_docks() {
     str_headline_label_->setStyleSheet("background: #232b38; color: #8ec5fc; padding: 8px; border-radius: 4px; font-size: 13px; font-weight: bold;");
     str_lay->addWidget(str_headline_label_);
 
-    auto* str_in_box = new QGroupBox("Geometric Figure, Resin & Target Load");
+    auto* str_in_box = new QGroupBox("Geometric Figure, Resin Blend & Real-World Load Factors");
     auto* str_form = new QFormLayout(str_in_box);
+
+    str_creality_preset_combo_ = new QComboBox();
+    str_creality_preset_combo_->addItems(kEstCrealityItems);
+    str_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
+    str_use_blend_cb_ = new QCheckBox("Use Active Custom Mix (% Blend from Supports Tab)");
+    str_use_blend_cb_->setChecked(false);
 
     str_resin_combo_ = new QComboBox();
     str_resin_combo_->addItems({
@@ -1379,6 +1443,31 @@ void MainWindow::setup_docks() {
         "Ceramic-Filled / High-Density",
         "Castable / Jewelry Wax-Resin"
     });
+    str_resin_combo_->setEnabled(false);
+
+    str_post_cure_combo_ = new QComboBox();
+    str_post_cure_combo_->addItems({
+        "Green / Uncured (~40% strength)",
+        "Standard UV Post-Cure (100%)",
+        "Optimal UV + Heat 50 C (+12%)",
+        "Over-Cured / Brittle (-10%, +SF)"
+    });
+    str_post_cure_combo_->setCurrentIndex(1);
+
+    str_load_dur_combo_ = new QComboBox();
+    str_load_dur_combo_->addItems({
+        "Short-Term / Momentary (100%)",
+        "Sustained Static Creep (-38%)",
+        "Cyclic / Repeated Flex (-42%)",
+        "Impact / Drop Shock (Ductility)"
+    });
+
+    str_svc_temp_spin_ = new QSpinBox();
+    str_svc_temp_spin_->setRange(0, 75);
+    str_svc_temp_spin_->setSingleStep(5);
+    str_svc_temp_spin_->setValue(22);
+    str_svc_temp_spin_->setSuffix(" C");
+    str_svc_temp_spin_->setToolTip("Part operating temperature (softens rapidly near resin HDT ~52-72 C)");
     str_shape_combo_ = new QComboBox();
     str_shape_combo_->addItems({
         "Flat Plate / Beam / Shelf",
@@ -1425,8 +1514,20 @@ void MainWindow::setup_docks() {
     b_str_read->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 5px;");
     connect(b_str_read, &QPushButton::clicked, this, &MainWindow::on_str_read_from_selected);
 
+    connect(str_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        sync_creality_preset_across_tabs(idx);
+    });
+    connect(str_use_blend_cb_, &QCheckBox::toggled, this, [this](bool on) {
+        sync_blend_enabled_across_tabs(on);
+    });
     connect(str_resin_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::on_str_resin_type_changed);
+    connect(str_post_cure_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::update_structural_estimate);
+    connect(str_load_dur_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::update_structural_estimate);
+    connect(str_svc_temp_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_structural_estimate);
     connect(str_shape_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::update_structural_estimate);
     connect(str_load_mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -1442,7 +1543,12 @@ void MainWindow::setup_docks() {
     connect(str_target_n_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, &MainWindow::on_str_load_n_changed);
 
-    str_form->addRow("Resin Type:", str_resin_combo_);
+    str_form->addRow("Creality Resin:", str_creality_preset_combo_);
+    str_form->addRow(str_use_blend_cb_);
+    str_form->addRow("Generic Type:", str_resin_combo_);
+    str_form->addRow("Post-Cure State:", str_post_cure_combo_);
+    str_form->addRow("Load Duration:", str_load_dur_combo_);
+    str_form->addRow("Service Temp:", str_svc_temp_spin_);
     str_form->addRow("Geometric Figure:", str_shape_combo_);
     str_form->addRow("Load Mode:", str_load_mode_combo_);
     str_form->addRow("Print Orientation:", str_orient_combo_);
@@ -3745,11 +3851,91 @@ void MainWindow::on_str_apply_wall_to_hollow() {
         5500);
 }
 
+std::vector<ResinBlendComponent> MainWindow::active_resin_blend() const {
+    std::vector<ResinBlendComponent> blend;
+    if (!sup_blend_enable_cb_ || !sup_blend_enable_cb_->isChecked()) return blend;
+    auto add_comp = [&](QComboBox* cb, QSpinBox* sp) {
+        if (!cb || !sp || sp->value() <= 0) return;
+        blend.push_back({
+            static_cast<CrealityResinPreset>(std::clamp(cb->currentIndex() + 1, 1, kCrealityResinPresetCount - 1)),
+            static_cast<float>(sp->value())
+        });
+    };
+    add_comp(sup_blend1_combo_, sup_blend1_pct_);
+    add_comp(sup_blend2_combo_, sup_blend2_pct_);
+    add_comp(sup_blend3_combo_, sup_blend3_pct_);
+    return blend;
+}
+
+void MainWindow::sync_creality_preset_across_tabs(int preset_idx) {
+    const int idx = std::clamp(preset_idx, 0, kCrealityResinPresetCount - 1);
+    const bool blending = (sup_blend_enable_cb_ && sup_blend_enable_cb_->isChecked());
+    for (QComboBox* cb : {sup_creality_preset_combo_, est_creality_preset_combo_, str_creality_preset_combo_}) {
+        if (cb && cb->currentIndex() != idx) {
+            cb->blockSignals(true);
+            cb->setCurrentIndex(idx);
+            cb->blockSignals(false);
+        }
+    }
+    for (QComboBox* gcb : {sup_resin_type_combo_, est_resin_type_combo_, str_resin_combo_}) {
+        if (gcb) gcb->setEnabled(!blending && idx == 0);
+    }
+    if (idx > 0 && !blending) {
+        const auto chem = get_creality_resin_chemistry_profile(static_cast<CrealityResinPreset>(idx));
+        const auto sprof = get_creality_resin_structural_profile(static_cast<CrealityResinPreset>(idx));
+        if (est_density_spin_) {
+            est_density_spin_->blockSignals(true);
+            est_density_spin_->setValue(chem.ref_density_g_ml);
+            est_density_spin_->blockSignals(false);
+        }
+        if (str_sf_spin_) {
+            str_sf_spin_->blockSignals(true);
+            str_sf_spin_->setValue(sprof.recommended_sf);
+            str_sf_spin_->blockSignals(false);
+        }
+    }
+    update_support_thickness_estimate();
+    update_exposure_estimate();
+    update_structural_estimate();
+}
+
+void MainWindow::sync_blend_enabled_across_tabs(bool enabled) {
+    for (QCheckBox* cb : {sup_blend_enable_cb_, est_use_blend_cb_, str_use_blend_cb_}) {
+        if (cb && cb->isChecked() != enabled) {
+            cb->blockSignals(true);
+            cb->setChecked(enabled);
+            cb->blockSignals(false);
+        }
+    }
+    if (sup_blend_container_) sup_blend_container_->setVisible(enabled);
+    const int p_idx = sup_creality_preset_combo_ ? sup_creality_preset_combo_->currentIndex() : 0;
+    for (QComboBox* cb : {sup_creality_preset_combo_, est_creality_preset_combo_, str_creality_preset_combo_}) {
+        if (cb) cb->setEnabled(!enabled);
+    }
+    for (QComboBox* gcb : {sup_resin_type_combo_, est_resin_type_combo_, str_resin_combo_}) {
+        if (gcb) gcb->setEnabled(!enabled && p_idx == 0);
+    }
+    update_support_thickness_estimate();
+    update_exposure_estimate();
+    update_structural_estimate();
+}
+
 void MainWindow::update_structural_estimate() {
     if (!str_detail_label_ || !str_resin_combo_ || !str_shape_combo_) return;
 
     StructuralCalcInput in;
-    in.resin_type     = static_cast<ResinType>(std::clamp(str_resin_combo_->currentIndex(), 0, 8));
+    in.resin_type      = static_cast<ResinType>(std::clamp(str_resin_combo_->currentIndex(), 0, 8));
+    if (str_creality_preset_combo_) {
+        in.creality_preset = static_cast<CrealityResinPreset>(
+            std::clamp(str_creality_preset_combo_->currentIndex(), 0, kCrealityResinPresetCount - 1));
+    }
+    in.resin_blend     = active_resin_blend();
+    if (str_post_cure_combo_) in.post_cure = static_cast<PostCureState>(std::clamp(str_post_cure_combo_->currentIndex(), 0, 3));
+    if (str_load_dur_combo_)  in.load_duration = static_cast<LoadDuration>(std::clamp(str_load_dur_combo_->currentIndex(), 0, 3));
+    if (str_svc_temp_spin_)   in.service_temp_c = static_cast<float>(str_svc_temp_spin_->value());
+    if (sup_room_temp_spin_)  in.print_temp_c = static_cast<float>(sup_room_temp_spin_->value());
+    if (sup_humidity_spin_)   in.humidity_pct = static_cast<float>(sup_humidity_spin_->value());
+    if (slice_lh_spin_)       in.layer_height_mm = static_cast<float>(slice_lh_spin_->value());
     in.shape          = static_cast<StructuralShape>(std::clamp(str_shape_combo_->currentIndex(), 0, 7));
     in.load_mode      = static_cast<StructuralLoadMode>(std::clamp(str_load_mode_combo_->currentIndex(), 0, 3));
     in.orientation    = static_cast<PrintOrientation>(std::clamp(str_orient_combo_->currentIndex(), 0, 2));
@@ -3762,7 +3948,6 @@ void MainWindow::update_structural_estimate() {
 
     last_struct_res_ = evaluate_structural_capacity(in);
     const auto& r = last_struct_res_;
-    const auto prof = get_resin_structural_profile(in.resin_type);
 
     if (str_status_badge_) {
         switch (r.status) {
@@ -3798,20 +3983,26 @@ void MainWindow::update_structural_estimate() {
     }
 
     str_detail_label_->setText(QString(
-        "Resin Props: Flex %1 MPa | Tens %2 MPa | Comp %3 MPa | E %4 MPa\n"
-        "Governing Mode: %5  |  Achieved SF: %6x  |  Deflection: %7 mm\n"
-        "\nCapacity @ %8 mm thickness (Safe / Breaking):\n"
-        "  Bending:     %9 N (%10 kg)  /  %11 N (%12 kg)\n"
-        "  Compression: %13 N (%14 kg)  /  %15 N (%16 kg)\n"
-        "  Tension:     %17 N (%18 kg)  /  %19 N (%20 kg)\n"
+        "Resin: %1\n"
+        "Effective Props: Flex %2 MPa | Tens %3 MPa | E %4 MPa | HDT %5 C\n"
+        "Print Visc: ~%6 mPa.s | Real-World Derating: %7% | Mode: %8\n"
+        "Achieved SF: %9x (Target %10x)  |  Deflection: %11 mm\n"
+        "\nCapacity @ %12 mm thickness (Safe / Breaking):\n"
+        "  Bending:     %13 N (%14 kg)  /  %15 N (%16 kg)\n"
+        "  Compression: %17 N (%18 kg)  /  %19 N (%20 kg)\n"
+        "  Tension:     %21 N (%22 kg)  /  %23 N (%24 kg)\n"
         "\nAVX Thickness Curve (Safe Load):\n"
-        "  %21mm: %22N (%23kg) | %24mm: %25N (%26kg)\n"
-        "  %27mm: %28N (%29kg) | %30mm: %31N (%32kg)\n"
-        "\nNote: %33")
-        .arg(prof.flexural_mpa, 0, 'f', 0).arg(prof.tensile_mpa, 0, 'f', 0)
-        .arg(prof.compressive_mpa, 0, 'f', 0).arg(prof.modulus_e_mpa, 0, 'f', 0)
+        "  %25mm: %26N (%27kg) | %28mm: %29N (%30kg)\n"
+        "  %31mm: %32N (%33kg) | %34mm: %35N (%36kg)\n"
+        "\nNote: %37")
+        .arg(QString::fromStdString(r.effective_blend_summary))
+        .arg(r.effective_flexural_mpa, 0, 'f', 1).arg(r.effective_tensile_mpa, 0, 'f', 1)
+        .arg(r.effective_modulus_mpa, 0, 'f', 0).arg(r.effective_hdt_c, 0, 'f', 0)
+        .arg(r.effective_viscosity_mpa_s, 0, 'f', 0)
+        .arg(r.combined_derating_factor * 100.0f, 0, 'f', 0)
         .arg(QString::fromStdString(r.governing_mode_label))
-        .arg(r.achieved_sf, 0, 'f', 2).arg(r.deflection_at_safe_mm, 0, 'f', 2)
+        .arg(r.achieved_sf, 0, 'f', 2).arg(r.safety_factor_used, 0, 'f', 1)
+        .arg(r.deflection_at_safe_mm, 0, 'f', 2)
         .arg(in.thickness_mm, 0, 'f', 1)
         .arg(r.safe_bending_n, 0, 'f', 1).arg(r.safe_bending_kg, 0, 'f', 2)
         .arg(r.ult_bending_n, 0, 'f', 1).arg(r.ult_bending_kg, 0, 'f', 2)
@@ -4034,11 +4225,22 @@ void MainWindow::update_exposure_estimate() {
 
     ResinExposureInput in;
     in.resin_type          = static_cast<ResinType>(std::clamp(est_resin_type_combo_->currentIndex(), 0, 8));
+    if (est_creality_preset_combo_) {
+        in.creality_preset = static_cast<CrealityResinPreset>(
+            std::clamp(est_creality_preset_combo_->currentIndex(), 0, kCrealityResinPresetCount - 1));
+    }
+    in.resin_blend         = active_resin_blend();
     in.pigment             = static_cast<ResinPigment>(std::clamp(est_pigment_combo_->currentIndex(), 0, 3));
-    in.resin_density_g_ml  = static_cast<float>(est_density_spin_->value());
+    if (in.resin_blend.empty() && in.creality_preset == CrealityResinPreset::GenericFromResinType) {
+        in.resin_density_g_ml = static_cast<float>(est_density_spin_->value());
+    }
     in.layer_height_mm     = slice_lh_spin_ ? static_cast<float>(slice_lh_spin_->value()) : 0.05f;
     in.ambient_temp_c      = static_cast<float>(est_temp_spin_->value());
+    if (sup_humidity_spin_)   in.room_humidity_pct = static_cast<float>(sup_humidity_spin_->value());
     in.uv_intensity_mw_cm2 = static_cast<float>(est_uv_mw_spin_->value());
+    if (sup_vat_film_combo_)  in.vat_film = static_cast<VatFilmType>(std::clamp(sup_vat_film_combo_->currentIndex(), 0, 3));
+    if (sup_fep_age_spin_)    in.fep_age_prints = sup_fep_age_spin_->value();
+    if (est_lcd_age_spin_)    in.lcd_age_hours = est_lcd_age_spin_->value();
 
     AABB sb = scene_.scene_bounds();
     if (sb.valid()) {
@@ -4050,12 +4252,19 @@ void MainWindow::update_exposure_estimate() {
     const auto& e = last_exposure_est_;
 
     est_exposure_result_label_->setText(QString(
-        "Recommended @ %1 mm layer:\n"
-        "  Normal Exposure: %2 s  |  Bottom: %3 s (%4 layers)\n"
-        "  Light-Off Delay: %5 s  |  Lift: %6 mm @ %7 mm/min\n"
-        "Jacobs Curve (AVX): Ec=%8 mJ/cm^2, Dp=%9 mm, Cd=%10 mm\n"
-        "Curve [0.02/0.03/0.05/0.08/0.10mm]: %11 / %12 / %13 / %14 / %15 s\n"
-        "Note: %16")
+        "Resin: %1\n"
+        "Fluid @ %2 C: ~%3 mPa.s | Density %4 g/mL | Eff UV %5 mW/cm^2\n"
+        "Recommended @ %6 mm layer:\n"
+        "  Normal Exposure: %7 s  |  Bottom: %8 s (%9 layers)\n"
+        "  Light-Off Delay: %10 s  |  Lift: %11 mm @ %12 mm/min\n"
+        "Jacobs Curve (AVX): Ec=%13 mJ/cm^2, Dp=%14 mm, Cd=%15 mm\n"
+        "Curve [0.02/0.03/0.05/0.08/0.10mm]: %16 / %17 / %18 / %19 / %20 s\n"
+        "Note: %21")
+        .arg(QString::fromStdString(e.effective_blend_summary))
+        .arg(in.ambient_temp_c, 0, 'f', 0)
+        .arg(e.effective_viscosity_mpa_s, 0, 'f', 0)
+        .arg(e.effective_density_g_ml, 0, 'f', 2)
+        .arg(e.effective_uv_mw_cm2, 0, 'f', 2)
         .arg(in.layer_height_mm, 0, 'f', 3)
         .arg(e.recommended_normal_exposure_s, 0, 'f', 1)
         .arg(e.recommended_bottom_exposure_s, 0, 'f', 1)

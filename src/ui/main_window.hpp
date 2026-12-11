@@ -148,6 +148,9 @@ private:
     HalotR6SliceSettings read_slicer_settings() const;
     SupportSettings read_support_settings() const;
     void apply_support_settings_to_ui(const SupportSettings& s);
+    std::vector<ResinBlendComponent> active_resin_blend() const;
+    void sync_creality_preset_across_tabs(int preset_idx);
+    void sync_blend_enabled_across_tabs(bool enabled);
     bool run_halot_r6_slicer(SlicedJob& out_job);
     void show_slice_preview_dialog(const SlicedJob& job);
     void save_sliced_job_dialog(const SlicedJob& job);
@@ -274,15 +277,23 @@ private:
     QDoubleSpinBox* est_price_spin_ = nullptr;
     QDoubleSpinBox* est_bottle_ml_spin_ = nullptr;
     QDoubleSpinBox* est_wash_loss_spin_ = nullptr;
+    QComboBox* est_creality_preset_combo_ = nullptr;
+    QCheckBox* est_use_blend_cb_ = nullptr;
     QComboBox* est_resin_type_combo_ = nullptr;
     QComboBox* est_pigment_combo_ = nullptr;
     QDoubleSpinBox* est_temp_spin_ = nullptr;
     QDoubleSpinBox* est_uv_mw_spin_ = nullptr;
+    QSpinBox* est_lcd_age_spin_ = nullptr;
     QLabel* est_exposure_result_label_ = nullptr;
     ResinExposureEstimate last_exposure_est_{};
 
     // Structural Thickness & Load Capacity (N / kg) tab widgets
+    QComboBox* str_creality_preset_combo_ = nullptr;
+    QCheckBox* str_use_blend_cb_ = nullptr;
     QComboBox* str_resin_combo_ = nullptr;
+    QComboBox* str_post_cure_combo_ = nullptr;
+    QComboBox* str_load_dur_combo_ = nullptr;
+    QSpinBox* str_svc_temp_spin_ = nullptr;
     QComboBox* str_shape_combo_ = nullptr;
     QComboBox* str_load_mode_combo_ = nullptr;
     QComboBox* str_orient_combo_ = nullptr;

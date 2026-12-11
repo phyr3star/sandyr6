@@ -79,6 +79,17 @@ object NativeEngine {
         layerH: Float, expS: Float, botExpS: Float, botLayers: Int,
         lightOffS: Float, liftH: Float, liftSpd: Float, densityGml: Float, costPerLiter: Float
     ): String
+    @JvmStatic external fun nativeEstimateResinExposureV2Json(
+        crealityPreset: Int, resinType: Int,
+        blendEnabled: Boolean,
+        b1Preset: Int, b1Pct: Float,
+        b2Preset: Int, b2Pct: Float,
+        b3Preset: Int, b3Pct: Float,
+        densityGml: Float, pigment: Int, layerH: Float,
+        tempC: Float, humidityPct: Float, uvMw: Float,
+        vatFilm: Int, fepAgePrints: Int, lcdAgeHours: Int,
+        applyToSlicer: Boolean
+    ): String
     @JvmStatic external fun nativeEstimateResinExposureJson(
         resinType: Int, densityGml: Float, pigment: Int, layerH: Float,
         tempC: Float, uvMw: Float, applyToSlicer: Boolean
@@ -103,6 +114,17 @@ object NativeEngine {
     ): String
     @JvmStatic external fun nativeEstimateSupportThickness(
         resinType: Int, roomTempC: Float, vatFilm: Int, applyToSelected: Boolean
+    ): String
+    @JvmStatic external fun nativeEvaluateStructuralStrengthV2Json(
+        crealityPreset: Int, resinType: Int,
+        blendEnabled: Boolean,
+        b1Preset: Int, b1Pct: Float,
+        b2Preset: Int, b2Pct: Float,
+        b3Preset: Int, b3Pct: Float,
+        postCure: Int, loadDuration: Int,
+        svcTempC: Float, printTempC: Float, humidityPct: Float,
+        shapeType: Int, loadMode: Int, orientMode: Int,
+        spanMm: Float, widthMm: Float, heightMm: Float, wallMm: Float, targetKg: Float, fromSelected: Boolean
     ): String
     @JvmStatic external fun nativeEvaluateStructuralStrengthJson(
         resinType: Int, shapeType: Int, loadMode: Int, orientMode: Int,

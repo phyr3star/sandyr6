@@ -39,30 +39,63 @@ enum class StructuralStatus : int {
     Fail     = 2  // Would break or warp/fail to print reliably under target load
 };
 
+enum class PostCureState : int {
+    GreenUncured      = 0, // Straight off printer (~40% tensile, ~50% stiffness)
+    StandardUvCure    = 1, // Standard wash + 5-10 min 405 nm UV cure (1.00x baseline)
+    OptimalUvHeatCure = 2, // Heated 45-60 C UV post-cure (+12% strength, +8% stiffness)
+    OverCuredBrittle  = 3  // Over-cured / UV-yellowed (-10% tensile, +0.4 brittle SF)
+};
+
+enum class LoadDuration : int {
+    ShortTermMomentary   = 0, // Brief / momentary load (1.00x)
+    SustainedStaticCreep = 1, // Constant shelf/bracket load (polymer creep: 0.62x strength, 0.55x E)
+    CyclicFatigue        = 2, // Repeated loading / flexing (0.58x endurance strength)
+    ImpactShock          = 3  // Drops / sudden knocks (scales sharply with elongation/ductility)
+};
+
 // Post-cured mechanical properties for 405 nm MSLA photopolymer resins
 struct ResinStructuralProfile {
-    ResinType type             = ResinType::Standard;
-    const char* name           = "Standard Photopolymer";
-    float tensile_mpa          = 42.0f;   // Post-cured ultimate tensile strength (MPa)
-    float flexural_mpa         = 65.0f;   // Post-cured flexural strength (MPa)
-    float compressive_mpa      = 70.0f;   // Post-cured compressive yield/crush strength (MPa)
-    float modulus_e_mpa        = 1850.0f; // Young's / flexural modulus E (MPa)
-    float elongation_pct       = 5.0f;    // Elongation at break (%)
-    float min_wall_mm          = 1.2f;    // Minimum reliable printable MSLA wall thickness (mm)
-    float recommended_sf       = 2.5f;    // Recommended safety factor (higher for brittle resins)
+    ResinType type                = ResinType::Standard;
+    CrealityResinPreset preset    = CrealityResinPreset::GenericFromResinType;
+    const char* name              = "Standard Photopolymer";
+    float tensile_mpa             = 42.0f;   // Post-cured ultimate tensile strength (MPa)
+    float flexural_mpa            = 65.0f;   // Post-cured flexural strength (MPa)
+    float compressive_mpa         = 70.0f;   // Post-cured compressive yield/crush strength (MPa)
+    float modulus_e_mpa           = 1850.0f; // Young's / flexural modulus E (MPa)
+    float elongation_pct          = 5.0f;    // Elongation at break (%)
+    float ref_viscosity_mpa_s     = 280.0f;  // Liquid viscosity @ 25 C (mPa.s) -> micro-void & wall printability
+    float viscosity_beta_per_c    = 0.068f;  // Arrhenius viscosity slope (1/C)
+    float hdt_c                   = 58.0f;   // Heat Deflection Temperature (C) @ 0.45 MPa
+    float hygroscopic_sensitivity = 0.08f;   // Moisture absorption softening factor
+    float min_wall_mm             = 1.2f;    // Minimum reliable printable MSLA wall thickness (mm)
+    float recommended_sf          = 2.5f;    // Recommended safety factor (higher for brittle resins)
 };
 
 ResinStructuralProfile get_resin_structural_profile(ResinType type);
+ResinStructuralProfile get_creality_resin_structural_profile(CrealityResinPreset preset);
+ResinStructuralProfile blend_resin_structural_profiles(const std::vector<ResinBlendComponent>& components,
+                                                       std::string* out_summary = nullptr);
 const char* structural_shape_name(StructuralShape shape);
 
 // Helper to guess the closest StructuralShape from an object name & bounding box
 StructuralShape guess_structural_shape(const std::string& name, const Vec3& size_mm);
 
 struct StructuralCalcInput {
-    ResinType resin_type         = ResinType::Standard;
+    ResinType resin_type                = ResinType::Standard;
+    CrealityResinPreset creality_preset = CrealityResinPreset::GenericFromResinType;
+    std::vector<ResinBlendComponent> resin_blend; // If non-empty (sum > 0), overrides single preset!
+
     StructuralShape shape        = StructuralShape::PlateBeam;
     StructuralLoadMode load_mode = StructuralLoadMode::Bending;
     PrintOrientation orientation = PrintOrientation::Angled45;
+
+    // Real-world cure, thermal, creep, print-viscosity & moisture factors
+    PostCureState post_cure      = PostCureState::StandardUvCure;
+    LoadDuration load_duration   = LoadDuration::ShortTermMomentary;
+    float service_temp_c         = 22.0f; // Part operating / ambient service temperature (0 .. 75 C)
+    float print_temp_c           = 25.0f; // Vat temperature during printing (10 .. 38 C -> viscosity void risk)
+    float layer_height_mm        = 0.05f; // Slice layer thickness (0.02 .. 0.10 mm -> surface notch factor)
+    float humidity_pct           = 45.0f; // Service humidity (20 .. 95 %RH -> hygroscopic softening)
 
     // Outer geometry dimensions (mm)
     float span_mm        = 50.0f; // Span / Length / Height (L)
@@ -82,6 +115,15 @@ struct StructuralCalcResult {
     float safety_factor_used = 2.5f;
     float target_load_n      = 19.6133f;
     float target_load_kg     = 2.0f;
+
+    // Effective blended & environment-derated material properties
+    std::string effective_blend_summary;
+    float effective_tensile_mpa     = 42.0f;
+    float effective_flexural_mpa    = 65.0f;
+    float effective_modulus_mpa     = 1850.0f;
+    float effective_viscosity_mpa_s = 280.0f; // Vat viscosity at print_temp_c (mPa.s)
+    float effective_hdt_c           = 58.0f;
+    float combined_derating_factor  = 1.0f;   // Total multiplier vs 22 C Standard UV Cure baseline
 
     // Adequate thickness recommendations (mm)
     float min_printable_wall_mm    = 1.2f; // Minimum anti-warp MSLA wall thickness (unloaded)

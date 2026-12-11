@@ -102,35 +102,11 @@ int find_closest_support_pin(const std::vector<SupportPin>& pins,
 
 // --- Anti-Snap Support Thickness Calculator (Resin Type & Room Temperature, AVX 1.0) ---
 
-enum class VatFilmType : int {
-    StandardFep = 0, // Standard FEP film (baseline peel suction)
-    WornFep     = 1, // Cloudy / aged FEP film (+24% higher vat sticking force)
-    NfepPfa     = 2, // nFEP / PFA release film (-18% lower peel force)
-    AcfFilm     = 3  // ACF fast-release matte film (-28% lower peel force)
-};
-
 enum class ModelCavityType : int {
     Solid                    = 0, // Solid model (baseline cross-section & weight)
     HollowVented             = 1, // Hollowed with drain/vent holes (-25% peel suction & weight)
     HollowUnventedSuctionCup = 2  // Hollow without vent holes (+55% vacuum suction cup shock!)
 };
-
-enum class CrealityResinPreset : int {
-    GenericFromResinType      = 0,  // Uses generic ResinType enum
-    CrealityStandard          = 1,  // Creality Standard UV Resin (~280 mPa.s)
-    CrealityStandardPlus      = 2,  // Creality Standard Resin Plus Rigid (~350 mPa.s, high tensile)
-    CrealityPlantBasedPla     = 3,  // Creality Plant-Based / PLA-Like Eco (~320 mPa.s)
-    CrealityWaterWashable     = 4,  // Creality Water-Washable (~260 mPa.s, brittle green state)
-    CrealityWaterWashablePlus = 5,  // Creality Water-Washable Plus (~280 mPa.s, +20% tougher)
-    CrealityAbsLike           = 6,  // Creality ABS-Like (~420 mPa.s, ductile)
-    CrealityAbsLike2          = 7,  // Creality ABS-Like 2.0 Tough (~500 mPa.s, strong & viscous)
-    CrealityHighPrecision8K   = 8,  // Creality 8K High-Precision (~250 mPa.s, crisp detail)
-    CrealityFast              = 9,  // Creality Fast / High-Speed (~85 mPa.s, low peel drag)
-    CrealityToughRigid        = 10, // Creality Tough / Engineering (~480 mPa.s, high adhesion)
-    CrealityFlexible          = 11  // Creality Flexible / Elastomeric (~550 mPa.s, soft green tips)
-};
-
-constexpr int kCrealityResinPresetCount = 12;
 
 enum class SupportRiskLevel : int {
     Low      = 0,
@@ -158,11 +134,6 @@ struct ResinSupportMechanicalProfile {
     float base_bot_lift_spd_m     = 55.0f;  // Baseline Halot R6 bottom lift speed (mm/min)
     float base_lift_height_mm     = 5.5f;   // Baseline Halot R6 lift height (mm)
     float base_light_off_s        = 1.5f;   // Baseline Halot R6 light-off settle delay (s)
-};
-
-struct ResinBlendComponent {
-    CrealityResinPreset preset = CrealityResinPreset::CrealityStandard;
-    float percent              = 100.0f; // Arbitrary positive weight; normalized to 100%
 };
 
 ResinSupportMechanicalProfile get_resin_support_profile(ResinType type);

@@ -78,6 +78,18 @@ object UiKit {
 
     val LOAD_MODES = arrayOf("Bending", "Compression", "Tension", "Combined Worst-Case")
     val ORIENTATIONS = arrayOf("XY In-Plane (1.00x)", "Angled 45° (0.92x)", "Z Across Layers (0.82x)")
+    val POST_CURE_STATES = arrayOf(
+        "Green / Uncured (~40%)",
+        "Standard UV Cure (100%)",
+        "Optimal UV + Heat 50°C (+12%)",
+        "Over-Cured Brittle (-10%, +SF)"
+    )
+    val LOAD_DURATIONS = arrayOf(
+        "Short-Term Momentary (100%)",
+        "Sustained Static Creep (-38%)",
+        "Cyclic Fatigue (-42%)",
+        "Impact / Drop Shock (Ductility)"
+    )
     val AXIS_NAMES = arrayOf("X Axis", "Y Axis", "Z Axis")
 
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()

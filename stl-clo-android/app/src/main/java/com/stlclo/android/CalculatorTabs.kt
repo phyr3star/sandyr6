@@ -11,6 +11,19 @@ import android.widget.TextView
 import org.json.JSONObject
 import java.util.Locale
 
+data class ResinBlendSnapshot(
+    val crealityPreset: Int,
+    val resinType: Int,
+    val blendEnabled: Boolean,
+    val b1Preset: Int, val b1Pct: Float,
+    val b2Preset: Int, val b2Pct: Float,
+    val b3Preset: Int, val b3Pct: Float,
+    val roomTempC: Float,
+    val humidityPct: Float,
+    val vatFilm: Int,
+    val fepAgePrints: Int
+)
+
 class SupportsTabController(
     private val ctx: Context,
     private val onRunAsync: (() -> String) -> Unit,
@@ -158,6 +171,22 @@ class SupportsTabController(
         return scroll
     }
 
+    fun blendSnapshot(): ResinBlendSnapshot = ResinBlendSnapshot(
+        crealityPreset = crealitySp.selectedItemPosition,
+        resinType = resinSp.selectedItemPosition,
+        blendEnabled = blendCb.isChecked,
+        b1Preset = b1Sp.selectedItemPosition + 1,
+        b1Pct = b1PctEd.text.toString().toFloatOrNull() ?: 0f,
+        b2Preset = b2Sp.selectedItemPosition + 1,
+        b2Pct = b2PctEd.text.toString().toFloatOrNull() ?: 0f,
+        b3Preset = b3Sp.selectedItemPosition + 1,
+        b3Pct = b3PctEd.text.toString().toFloatOrNull() ?: 0f,
+        roomTempC = tempEd.text.toString().toFloatOrNull() ?: 22f,
+        humidityPct = humEd.text.toString().toFloatOrNull() ?: 45f,
+        vatFilm = vatSp.selectedItemPosition,
+        fepAgePrints = fepAgeEd.text.toString().toIntOrNull() ?: 10
+    )
+
     private fun setQuickMix(p1: Int, pct1: Int, p2: Int, pct2: Int, p3: Int, pct3: Int) {
         b1Sp.setSelection(p1); b1PctEd.setText(pct1.toString())
         b2Sp.setSelection(p2); b2PctEd.setText(pct2.toString())
@@ -234,6 +263,7 @@ class SupportsTabController(
 class EstimateTabController(
     private val ctx: Context,
     private val onRunAsync: (() -> String) -> Unit,
+    private val getActiveBlend: () -> ResinBlendSnapshot,
     private val onApplyExposureToSlicer: (layerH: Float, expS: Float, botExpS: Float, botLayers: Int, loffS: Float, liftH: Float, liftSpd: Float) -> Unit
 ) {
     val layerHEd = UiKit.makeNumEdit(ctx, "0.05")
@@ -243,15 +273,18 @@ class EstimateTabController(
     val loffEd = UiKit.makeNumEdit(ctx, "1.5")
     val liftHEd = UiKit.makeNumEdit(ctx, "5.5")
     val liftSpdEd = UiKit.makeNumEdit(ctx, "110")
-    val densityEd = UiKit.makeNumEdit(ctx, "1.10")
+    val densityEd = UiKit.makeNumEdit(ctx, "1.12")
     val costEd = UiKit.makeNumEdit(ctx, "30.0")
     private val printResult = UiKit.makeResultBox(ctx, "Tap Refresh Print Estimate to calculate Halot R6 time, resin & cost.")
 
+    private val crealitySp = UiKit.makeSpinner(ctx, UiKit.CREALITY_PRESETS_WITH_GENERIC, 1)
+    private val useMixCb = UiKit.makeCheck(ctx, "Use Active Blend from Supports Tab", false)
     private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 0)
     private val pigmentSp = UiKit.makeSpinner(ctx, UiKit.PIGMENT_NAMES, 2)
-    private val tempEd = UiKit.makeNumEdit(ctx, "24")
+    private val tempEd = UiKit.makeNumEdit(ctx, "22")
     private val uvEd = UiKit.makeNumEdit(ctx, "5.0")
-    private val expResult = UiKit.makeResultBox(ctx, "NEON Jacobs' Working Curve: select resin, density & pigment.")
+    private val lcdHrsEd = UiKit.makeNumEdit(ctx, "0", decimal = false)
+    private val expResult = UiKit.makeResultBox(ctx, "NEON Jacobs' Exposure v2: choose Creality resin or active blend + vat/LCD state.")
 
     fun buildView(): View {
         val scroll = ScrollView(ctx)
@@ -281,14 +314,17 @@ class EstimateTabController(
         ).apply { topMargin = UiKit.dp(ctx, 6) })
         col.addView(estCard)
 
-        val jacobsCard = UiKit.makeCard(ctx, "NEON Resin Exposure Estimator (Jacobs' Working Curve)")
-        jacobsCard.addView(UiKit.makeRow(ctx, 0,
-            UiKit.makeLabeled(ctx, "Resin Chemistry", resinSp),
+        val jacobsCard = UiKit.makeCard(ctx, "NEON Resin Exposure v2 (Creality Presets, Blends & Viscosity)")
+        jacobsCard.addView(UiKit.makeLabeled(ctx, "Creality Resin Preset", crealitySp))
+        jacobsCard.addView(useMixCb)
+        jacobsCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Generic Chemistry", resinSp),
             UiKit.makeLabeled(ctx, "Pigment / Color", pigmentSp)
         ))
         jacobsCard.addView(UiKit.makeRow(ctx, 4,
             UiKit.makeLabeled(ctx, "Vat Temp (°C)", tempEd),
-            UiKit.makeLabeled(ctx, "UV (mW/cm²)", uvEd)
+            UiKit.makeLabeled(ctx, "UV (mW/cm²)", uvEd),
+            UiKit.makeLabeled(ctx, "LCD Age (hrs)", lcdHrsEd)
         ))
         jacobsCard.addView(UiKit.makeRow(ctx, 6,
             UiKit.makeBtn(ctx, "Estimate Exposure", "#5C4B7A") { runExposure(false) },
@@ -347,15 +383,23 @@ class EstimateTabController(
     }
 
     private fun runExposure(applyNow: Boolean) {
+        val snap = getActiveBlend()
+        val cIdx = crealitySp.selectedItemPosition
         val rIdx = resinSp.selectedItemPosition
+        val useBlend = useMixCb.isChecked || snap.blendEnabled
         val pIdx = pigmentSp.selectedItemPosition
         val dens = densityEd.text.toString().toFloatOrNull() ?: 0f
         val lh = layerHEd.text.toString().toFloatOrNull() ?: 0.05f
-        val temp = tempEd.text.toString().toFloatOrNull() ?: 24f
+        val temp = tempEd.text.toString().toFloatOrNull() ?: snap.roomTempC
         val uv = uvEd.text.toString().toFloatOrNull() ?: 5.0f
+        val lcdHrs = lcdHrsEd.text.toString().toIntOrNull() ?: 0
 
         onRunAsync {
-            val j = JSONObject(NativeEngine.nativeEstimateResinExposureJson(rIdx, dens, pIdx, lh, temp, uv, applyNow))
+            val j = JSONObject(NativeEngine.nativeEstimateResinExposureV2Json(
+                cIdx, rIdx, useBlend,
+                snap.b1Preset, snap.b1Pct, snap.b2Preset, snap.b2Pct, snap.b3Preset, snap.b3Pct,
+                dens, pIdx, lh, temp, snap.humidityPct, uv, snap.vatFilm, snap.fepAgePrints, lcdHrs, applyNow
+            ))
             val nExp = j.optDouble("normalExpS", 2.0).toFloat()
             val bExp = j.optDouble("bottomExpS", 25.0).toFloat()
             val bL = j.optInt("bottomLayers", 4)
@@ -364,10 +408,13 @@ class EstimateTabController(
             val lS = j.optDouble("liftSpeedMmM", 110.0).toFloat()
             val txt = String.format(
                 Locale.US,
-                "%s (%.2f g/mL | Ec=%.1f, Dp=%.3f)\n" +
-                "Normal: %.2f s | Bottom: %.1f s (%d layers)\n" +
+                "%s\n" +
+                "Fluid: ~%.0f mPa·s | %.2f g/mL | Eff UV %.2f mW/cm²\n" +
+                "Jacobs: Ec=%.1f, Dp=%.3f | Normal: %.2f s | Bot: %.1f s (%d)\n" +
                 "Light-Off: %.1f s | Lift: %.1f mm @ %.0f mm/m\n%s",
-                j.optString("resinName"), j.optDouble("density"), j.optDouble("ec"), j.optDouble("dp"),
+                j.optString("resinName"),
+                j.optDouble("viscMpaS"), j.optDouble("density"), j.optDouble("effUvMw"),
+                j.optDouble("ec"), j.optDouble("dp"),
                 nExp, bExp, bL, loff, lH, lS, j.optString("advice")
             )
             expResult.post {
@@ -390,9 +437,15 @@ class EstimateTabController(
 
 class StrengthTabController(
     private val ctx: Context,
-    private val onRunAsync: (() -> String) -> Unit
+    private val onRunAsync: (() -> String) -> Unit,
+    private val getActiveBlend: () -> ResinBlendSnapshot
 ) {
+    private val crealitySp = UiKit.makeSpinner(ctx, UiKit.CREALITY_PRESETS_WITH_GENERIC, 1)
+    private val useMixCb = UiKit.makeCheck(ctx, "Use Active Blend from Supports Tab", false)
     private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 2)
+    private val postCureSp = UiKit.makeSpinner(ctx, UiKit.POST_CURE_STATES, 1)
+    private val loadDurSp = UiKit.makeSpinner(ctx, UiKit.LOAD_DURATIONS, 0)
+    private val svcTempEd = UiKit.makeNumEdit(ctx, "22", decimal = false)
     private val shapeSp = UiKit.makeSpinner(ctx, UiKit.SHAPE_NAMES, 0)
     private val loadSp = UiKit.makeSpinner(ctx, UiKit.LOAD_MODES, 0)
     private val orientSp = UiKit.makeSpinner(ctx, UiKit.ORIENTATIONS, 1)
@@ -417,14 +470,21 @@ class StrengthTabController(
         val scroll = ScrollView(ctx)
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        val card = UiKit.makeCard(ctx, "Structural Thickness & Load Capacity (Newtons & Kilograms)")
-        card.addView(UiKit.makeRow(ctx, 0,
-            UiKit.makeLabeled(ctx, "Post-Cured Resin", resinSp),
+        val card = UiKit.makeCard(ctx, "Structural Strength v2 (Creality Presets, Blends, Cure & Creep)")
+        card.addView(UiKit.makeLabeled(ctx, "Creality Resin Preset", crealitySp))
+        card.addView(useMixCb)
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Generic Resin", resinSp),
             UiKit.makeLabeled(ctx, "Geometric Figure", shapeSp)
         ))
         card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Post-Cure State", postCureSp),
+            UiKit.makeLabeled(ctx, "Load Duration / Creep", loadDurSp)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
             UiKit.makeLabeled(ctx, "Load Mode", loadSp),
-            UiKit.makeLabeled(ctx, "Layer Orientation", orientSp)
+            UiKit.makeLabeled(ctx, "Layer Orientation", orientSp),
+            UiKit.makeLabeled(ctx, "Service (°C)", svcTempEd)
         ))
         card.addView(UiKit.makeRow(ctx, 4,
             UiKit.makeLabeled(ctx, "Span L (mm)", spanEd),
@@ -457,7 +517,13 @@ class StrengthTabController(
     }
 
     private fun evaluate(readFromSelected: Boolean) {
+        val snap = getActiveBlend()
+        val cIdx = crealitySp.selectedItemPosition
         val rIdx = resinSp.selectedItemPosition
+        val useBlend = useMixCb.isChecked || snap.blendEnabled
+        val pcIdx = postCureSp.selectedItemPosition
+        val ldIdx = loadDurSp.selectedItemPosition
+        val svcT = svcTempEd.text.toString().toFloatOrNull() ?: 22f
         val sIdx = if (readFromSelected) -1 else shapeSp.selectedItemPosition
         val lIdx = loadSp.selectedItemPosition
         val oIdx = orientSp.selectedItemPosition
@@ -469,8 +535,11 @@ class StrengthTabController(
 
         onRunAsync {
             val j = JSONObject(
-                NativeEngine.nativeEvaluateStructuralStrengthJson(
-                    rIdx, sIdx, lIdx, oIdx, span, w, h, wall, tKg, readFromSelected
+                NativeEngine.nativeEvaluateStructuralStrengthV2Json(
+                    cIdx, rIdx, useBlend,
+                    snap.b1Preset, snap.b1Pct, snap.b2Preset, snap.b2Pct, snap.b3Preset, snap.b3Pct,
+                    pcIdx, ldIdx, svcT, snap.roomTempC, snap.humidityPct,
+                    sIdx, lIdx, oIdx, span, w, h, wall, tKg, readFromSelected
                 )
             )
             val status = j.optString("status", "PASS")
@@ -488,12 +557,16 @@ class StrengthTabController(
             }
             val txt = String.format(
                 Locale.US,
+                "Resin: %s (Derating %.0f%% | HDT %.0f°C | Print ~%.0f mPa·s)\n" +
+                "Eff Props: Flex %.1f MPa | Tens %.1f MPa | E %.0f MPa\n" +
                 "Figure: %s (%.1f x %.1f x %.1f mm)\n" +
                 "Recommended Wall: %.2f mm (Min Printable: %.2f mm)\n" +
                 "Governing (%s): Safe %.1f N (%.2f kg) | Break %.1f N (%.2f kg)\n" +
                 "Achieved SF: %.2fx (Target %.1fx) | Deflection: %.2f mm\n" +
                 "Bend: %.1f N (%.2f kg) | Comp: %.1f N (%.2f kg) | Tens: %.1f N (%.2f kg)\n" +
                 "%s%s",
+                j.optString("resinName"), j.optDouble("deratingPct"), j.optDouble("hdtC"), j.optDouble("viscMpaS"),
+                j.optDouble("effFlexMpa"), j.optDouble("effTensMpa"), j.optDouble("effModMpa"),
                 j.optString("shapeName"), j.optDouble("spanMm"), j.optDouble("widthMm"), j.optDouble("heightMm"),
                 lastRecWallMm, j.optDouble("minWallMm"),
                 j.optString("govLabel"),

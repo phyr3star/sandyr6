@@ -1114,45 +1114,205 @@ PrintEstimate estimate_halot_r6_print(
     return est;
 }
 
-// --- AVX-Accelerated Resin Exposure Estimator (Jacobs' Working Curve) ---
+// --- AVX-Accelerated Resin Exposure Estimator v2 (Creality Presets, Blends, Viscosity & Optical Factors) ---
 
 ResinChemistryProfile get_resin_chemistry_profile(ResinType type) {
+    // Fields: type, preset, name, ref_dens, ref_visc_mPa_s, beta, hygro, Ec, Dp, overcure, bot_cd, loff, lift_spd, bot_spd, lift_h, bot_layers
     switch (type) {
     case ResinType::FastHighSpeed:
-        return {type, "Fast / High-Speed (8K Rapid)", 1.09f, 5.4f, 0.165f, 1.42f, 4.1f, 0.5f, 160.0f, 75.0f, 4.5f, 4};
+        return {type, CrealityResinPreset::GenericFromResinType, "Fast / High-Speed (8K Rapid)",
+                1.09f,  95.0f, 0.055f, 0.06f,  5.4f, 0.165f, 1.42f, 4.1f, 0.5f, 160.0f, 75.0f, 4.5f, 4};
     case ResinType::Standard:
-        return {type, "Standard Photopolymer",        1.10f, 6.8f, 0.145f, 1.45f, 4.2f, 1.0f, 120.0f, 60.0f, 5.0f, 4};
+        return {type, CrealityResinPreset::GenericFromResinType, "Standard Photopolymer",
+                1.10f, 280.0f, 0.068f, 0.08f,  6.8f, 0.145f, 1.45f, 4.2f, 1.0f, 120.0f, 60.0f, 5.0f, 4};
     case ResinType::WaterWashable:
-        return {type, "Water-Washable",               1.11f, 7.4f, 0.140f, 1.46f, 4.2f, 1.2f, 110.0f, 55.0f, 5.0f, 4};
+        return {type, CrealityResinPreset::GenericFromResinType, "Water-Washable",
+                1.11f, 260.0f, 0.070f, 0.45f,  7.4f, 0.140f, 1.46f, 4.2f, 1.2f, 110.0f, 55.0f, 5.0f, 4};
     case ResinType::PlantBased:
-        return {type, "Plant-Based / Eco (Soybean)",  1.08f, 7.8f, 0.138f, 1.48f, 4.3f, 1.5f, 100.0f, 50.0f, 5.5f, 5};
+        return {type, CrealityResinPreset::GenericFromResinType, "Plant-Based / Eco (Soybean)",
+                1.08f, 320.0f, 0.076f, 0.38f,  7.8f, 0.138f, 1.48f, 4.3f, 1.5f, 100.0f, 50.0f, 5.5f, 5};
     case ResinType::AbsLike:
-        return {type, "ABS-Like (Tough Rigid)",       1.12f, 8.4f, 0.135f, 1.48f, 4.3f, 1.5f, 100.0f, 50.0f, 5.5f, 5};
+        return {type, CrealityResinPreset::GenericFromResinType, "ABS-Like (Tough Rigid)",
+                1.12f, 420.0f, 0.072f, 0.06f,  8.4f, 0.135f, 1.48f, 4.3f, 1.5f, 100.0f, 50.0f, 5.5f, 5};
     case ResinType::ToughEngineering:
-        return {type, "Tough / Engineering (Nylon)",  1.15f, 9.8f, 0.128f, 1.52f, 4.4f, 2.5f,  80.0f, 45.0f, 6.0f, 5};
+        return {type, CrealityResinPreset::GenericFromResinType, "Tough / Engineering (Nylon)",
+                1.15f, 480.0f, 0.085f, 0.10f,  9.8f, 0.128f, 1.52f, 4.4f, 2.5f,  80.0f, 45.0f, 6.0f, 5};
     case ResinType::CeramicFilled:
-        return {type, "Ceramic-Filled / High-Density",1.45f, 10.2f, 0.118f, 1.52f, 4.4f, 3.0f, 75.0f, 40.0f, 6.5f, 6};
+        return {type, CrealityResinPreset::GenericFromResinType, "Ceramic-Filled / High-Density",
+                1.45f, 620.0f, 0.090f, 0.05f, 10.2f, 0.118f, 1.52f, 4.4f, 3.0f,  75.0f, 40.0f, 6.5f, 6};
     case ResinType::FlexibleTpu:
-        return {type, "Flexible / Elastomeric (TPU)", 1.14f, 11.2f, 0.122f, 1.55f, 4.5f, 3.0f, 65.0f, 35.0f, 7.0f, 6};
+        return {type, CrealityResinPreset::GenericFromResinType, "Flexible / Elastomeric (TPU)",
+                1.14f, 550.0f, 0.092f, 0.08f, 11.2f, 0.122f, 1.55f, 4.5f, 3.0f,  65.0f, 35.0f, 7.0f, 6};
     case ResinType::CastableJewelry:
-        return {type, "Castable / Jewelry Wax-Resin", 1.13f, 12.6f, 0.115f, 1.58f, 4.6f, 3.0f, 65.0f, 35.0f, 6.5f, 6};
+        return {type, CrealityResinPreset::GenericFromResinType, "Castable / Jewelry Wax-Resin",
+                1.13f, 390.0f, 0.082f, 0.10f, 12.6f, 0.115f, 1.58f, 4.6f, 3.0f,  65.0f, 35.0f, 6.5f, 6};
     }
     return get_resin_chemistry_profile(ResinType::Standard);
 }
 
-ResinExposureEstimate estimate_resin_exposure(const ResinExposureInput& input) {
-    const ResinChemistryProfile prof = get_resin_chemistry_profile(input.resin_type);
-    const float density = std::clamp(input.resin_density_g_ml, 0.80f, 2.50f);
-    const float lh      = std::clamp(input.layer_height_mm, 0.01f, 0.25f);
-    const float temp_c  = std::clamp(input.ambient_temp_c, 12.0f, 40.0f);
-    const float uv_mw   = std::clamp(input.uv_intensity_mw_cm2, 1.0f, 20.0f);
+ResinChemistryProfile get_creality_resin_chemistry_profile(CrealityResinPreset preset) {
+    switch (preset) {
+    case CrealityResinPreset::GenericFromResinType:
+        return get_resin_chemistry_profile(ResinType::Standard);
+    case CrealityResinPreset::CrealityStandard:
+        return {ResinType::Standard, preset, "Creality Standard UV",
+                1.12f, 280.0f, 0.068f, 0.08f,  6.8f, 0.145f, 1.45f, 4.2f, 1.0f, 120.0f, 55.0f, 5.5f, 4};
+    case CrealityResinPreset::CrealityStandardPlus:
+        return {ResinType::Standard, preset, "Creality Standard Plus (Rigid)",
+                1.14f, 350.0f, 0.071f, 0.08f,  7.2f, 0.142f, 1.46f, 4.2f, 1.2f, 110.0f, 55.0f, 5.5f, 4};
+    case CrealityResinPreset::CrealityPlantBasedPla:
+        return {ResinType::PlantBased, preset, "Creality Plant-Based PLA",
+                1.12f, 320.0f, 0.078f, 0.38f,  7.9f, 0.136f, 1.49f, 4.3f, 1.6f,  95.0f, 48.0f, 6.0f, 5};
+    case CrealityResinPreset::CrealityWaterWashable:
+        return {ResinType::WaterWashable, preset, "Creality Water-Washable",
+                1.12f, 260.0f, 0.070f, 0.48f,  7.4f, 0.140f, 1.47f, 4.2f, 1.2f, 100.0f, 50.0f, 5.5f, 4};
+    case CrealityResinPreset::CrealityWaterWashablePlus:
+        return {ResinType::WaterWashable, preset, "Creality Water-Washable Plus",
+                1.14f, 280.0f, 0.070f, 0.40f,  7.6f, 0.140f, 1.46f, 4.2f, 1.2f, 110.0f, 52.0f, 5.5f, 4};
+    case CrealityResinPreset::CrealityAbsLike:
+        return {ResinType::AbsLike, preset, "Creality ABS-Like",
+                1.14f, 420.0f, 0.074f, 0.06f,  8.4f, 0.135f, 1.48f, 4.3f, 1.6f, 100.0f, 48.0f, 6.0f, 5};
+    case CrealityResinPreset::CrealityAbsLike2:
+        return {ResinType::AbsLike, preset, "Creality ABS-Like 2.0",
+                1.15f, 500.0f, 0.079f, 0.06f,  8.9f, 0.132f, 1.50f, 4.4f, 2.0f,  90.0f, 45.0f, 6.0f, 5};
+    case CrealityResinPreset::CrealityHighPrecision8K:
+        return {ResinType::Standard, preset, "Creality 8K High-Precision",
+                1.15f, 250.0f, 0.065f, 0.07f,  7.1f, 0.134f, 1.43f, 4.2f, 1.0f, 120.0f, 55.0f, 5.0f, 4};
+    case CrealityResinPreset::CrealityFast:
+        return {ResinType::FastHighSpeed, preset, "Creality Fast / High-Speed",
+                1.13f,  85.0f, 0.054f, 0.06f,  5.2f, 0.168f, 1.42f, 4.1f, 0.5f, 155.0f, 65.0f, 5.0f, 4};
+    case CrealityResinPreset::CrealityToughRigid:
+        return {ResinType::ToughEngineering, preset, "Creality Tough / Engineering",
+                1.16f, 480.0f, 0.084f, 0.10f,  9.6f, 0.128f, 1.52f, 4.4f, 2.2f,  85.0f, 45.0f, 6.5f, 5};
+    case CrealityResinPreset::CrealityFlexible:
+        return {ResinType::FlexibleTpu, preset, "Creality Flexible / Elastomeric",
+                1.12f, 550.0f, 0.092f, 0.08f, 11.0f, 0.122f, 1.55f, 4.5f, 2.8f,  70.0f, 35.0f, 7.5f, 6};
+    }
+    return get_creality_resin_chemistry_profile(CrealityResinPreset::CrealityStandard);
+}
 
-    // 1. Density coupling: denser resin (higher oligomer/mineral load) raises Ec & shortens optical depth Dp
+ResinChemistryProfile blend_resin_chemistry_profiles(const std::vector<ResinBlendComponent>& components,
+                                                     std::string* out_summary) {
+    struct Entry {
+        ResinChemistryProfile prof;
+        float weight = 0.0f;
+    };
+    std::vector<Entry> valid;
+    float sum_pct = 0.0f;
+    for (const auto& c : components) {
+        if (c.percent <= 0.001f) continue;
+        bool merged = false;
+        for (auto& e : valid) {
+            if (e.prof.preset == c.preset) {
+                e.weight += c.percent;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) valid.push_back({get_creality_resin_chemistry_profile(c.preset), c.percent});
+        sum_pct += c.percent;
+    }
+
+    if (valid.empty() || sum_pct <= 0.001f) {
+        auto p = get_creality_resin_chemistry_profile(CrealityResinPreset::CrealityStandard);
+        if (out_summary) *out_summary = p.name;
+        return p;
+    }
+    for (auto& e : valid) e.weight /= sum_pct;
+    if (valid.size() == 1) {
+        if (out_summary) *out_summary = std::string("100% ") + valid[0].prof.name;
+        return valid[0].prof;
+    }
+
+    ResinChemistryProfile out{};
+    out.type = valid[0].prof.type;
+    out.preset = valid[0].prof.preset;
+    out.name = "Custom Resin Blend";
+    out.ref_density_g_ml = 0.0f;
+    out.viscosity_beta_per_c = 0.0f;
+    out.hygroscopic_sensitivity = 0.0f;
+    out.ec_mj_cm2 = 0.0f;
+    out.overcure_factor = 0.0f;
+    out.bottom_cd_factor = 0.0f;
+    out.base_light_off_s = 0.0f;
+    out.lift_speed_mm_m = 0.0f;
+    out.bot_lift_spd_m = 0.0f;
+    out.lift_height_mm = 0.0f;
+
+    float log_visc = 0.0f;
+    float inv_dp   = 0.0f; // Beer-Lambert attenuation coefficient alpha = 1/Dp mixes linearly!
+    float bot_l_f  = 0.0f;
+    float max_w    = -1.0f;
+    std::string summary;
+    for (const auto& e : valid) {
+        const auto& p = e.prof;
+        const float w = e.weight;
+        if (w > max_w) { max_w = w; out.type = p.type; }
+        log_visc                    += w * std::log(std::max(30.0f, p.ref_viscosity_mpa_s));
+        inv_dp                      += w / std::max(0.04f, p.dp_mm);
+        out.ref_density_g_ml        += w * p.ref_density_g_ml;
+        out.viscosity_beta_per_c    += w * p.viscosity_beta_per_c;
+        out.hygroscopic_sensitivity += w * p.hygroscopic_sensitivity;
+        out.ec_mj_cm2               += w * p.ec_mj_cm2;
+        out.overcure_factor         += w * p.overcure_factor;
+        out.bottom_cd_factor        += w * p.bottom_cd_factor;
+        out.base_light_off_s        += w * p.base_light_off_s;
+        out.lift_speed_mm_m         += w * p.lift_speed_mm_m;
+        out.bot_lift_spd_m          += w * p.bot_lift_spd_m;
+        out.lift_height_mm          += w * p.lift_height_mm;
+        bot_l_f                     += w * static_cast<float>(p.bot_layers);
+
+        if (!summary.empty()) summary += " + ";
+        summary += std::to_string(static_cast<int>(std::round(w * 100.0f))) + "% " + p.name;
+    }
+    out.ref_viscosity_mpa_s = std::exp(log_visc);
+    out.dp_mm = (inv_dp > 1e-6f) ? (1.0f / inv_dp) : 0.145f;
+    out.bot_layers = static_cast<uint32_t>(std::max(3.0f, std::round(bot_l_f)));
+    if (out_summary) *out_summary = summary;
+    return out;
+}
+
+ResinExposureEstimate estimate_resin_exposure(const ResinExposureInput& input) {
+    // Resolve resin chemistry: Custom Blend > Creality Preset > Generic ResinType
+    std::string blend_summary;
+    ResinChemistryProfile prof{};
+    bool has_blend = false;
+    for (const auto& c : input.resin_blend) {
+        if (c.percent > 0.001f) { has_blend = true; break; }
+    }
+    if (has_blend) {
+        prof = blend_resin_chemistry_profiles(input.resin_blend, &blend_summary);
+    } else if (input.creality_preset != CrealityResinPreset::GenericFromResinType) {
+        prof = get_creality_resin_chemistry_profile(input.creality_preset);
+        blend_summary = prof.name;
+    } else {
+        prof = get_resin_chemistry_profile(input.resin_type);
+        blend_summary = prof.name;
+    }
+
+    const float density = (input.resin_density_g_ml > 0.5f)
+        ? std::clamp(input.resin_density_g_ml, 0.80f, 2.50f)
+        : prof.ref_density_g_ml;
+    const float lh       = std::clamp(input.layer_height_mm, 0.01f, 0.25f);
+    const float temp_c   = std::clamp(input.ambient_temp_c, 10.0f, 40.0f);
+    const float hum_pct  = std::clamp(input.room_humidity_pct, 20.0f, 90.0f);
+    const float uv_nom   = std::clamp(input.uv_intensity_mw_cm2, 1.0f, 20.0f);
+    const int   fep_age  = std::clamp(input.fep_age_prints, 0, 250);
+    const int   lcd_hrs  = std::clamp(input.lcd_age_hours, 0, 3000);
+
+    // 1. Arrhenius liquid viscosity at vat temperature (drives radical diffusion & squeeze-film settle time!)
+    const float temp_delta = std::clamp(25.0f - temp_c, -10.0f, 16.0f);
+    const float visc_temp_mult = std::exp(prof.viscosity_beta_per_c * temp_delta);
+    const float eff_visc_mpa_s = prof.ref_viscosity_mpa_s * visc_temp_mult;
+    // Higher viscosity slightly slows monomer radical mobility -> minor Ec boost vs 280 mPa.s reference
+    const float visc_ec_mul = std::clamp(std::pow(eff_visc_mpa_s / 280.0f, 0.075f), 0.90f, 1.24f);
+
+    // 2. Density coupling: denser resin (higher oligomer/mineral load) raises Ec & shortens optical depth Dp
     const float density_ratio = density / prof.ref_density_g_ml;
     const float ec_density_mul = std::pow(density_ratio, 0.85f);
     const float dp_density_mul = std::pow(1.0f / density_ratio, 0.55f);
 
-    // 2. Pigment optical absorption modifier
+    // 3. Pigment optical absorption modifier
     float dp_pigment = 1.0f;
     float ec_pigment = 1.0f;
     switch (input.pigment) {
@@ -1162,29 +1322,46 @@ ResinExposureEstimate estimate_resin_exposure(const ResinExposureInput& input) {
     case ResinPigment::DarkBlack:        dp_pigment = 0.80f; ec_pigment = 1.10f; break;
     }
 
-    // 3. Ambient temperature polymerization rate modifier (reference 25 C)
-    const float temp_delta = std::clamp(25.0f - temp_c, -8.0f, 15.0f);
-    const float temp_ec_mul = std::max(0.82f, 1.0f + temp_delta * 0.025f);
+    // 4. Vat film UV transmittance, FEP micro-haze age & mono LCD / 405 nm LED aging
+    float film_uv_trans = 1.00f;
+    float film_peel_mul = 1.00f;
+    switch (input.vat_film) {
+    case VatFilmType::StandardFep: film_uv_trans = 1.00f; film_peel_mul = 1.00f; break;
+    case VatFilmType::WornFep:     film_uv_trans = 0.92f; film_peel_mul = 1.24f; break;
+    case VatFilmType::NfepPfa:     film_uv_trans = 1.01f; film_peel_mul = 0.82f; break;
+    case VatFilmType::AcfFilm:     film_uv_trans = 0.95f; film_peel_mul = 0.72f; break;
+    }
+    const float fep_haze_trans = 1.0f - std::clamp(static_cast<float>(std::max(0, fep_age - 10)) / 200.0f, 0.0f, 1.0f) * 0.07f;
+    const float lcd_age_trans  = std::clamp(1.0f - (static_cast<float>(lcd_hrs) / 1000.0f) * 0.10f, 0.65f, 1.0f);
+    const float eff_uv_mw      = std::max(0.8f, uv_nom * film_uv_trans * fep_haze_trans * lcd_age_trans);
+
+    // 5. Ambient temperature polymerization rate + humidity inhibition (for hygroscopic PLA / Water-Washable)
+    const float temp_ec_mul = std::max(0.82f, 1.0f + temp_delta * 0.020f);
+    const float hum_excess  = std::max(0.0f, hum_pct - 55.0f) / 35.0f;
+    const float hum_ec_mul  = 1.0f + hum_excess * prof.hygroscopic_sensitivity * 0.12f;
 
     ResinExposureEstimate out;
-    out.effective_ec_mj_cm2 = prof.ec_mj_cm2 * ec_density_mul * ec_pigment * temp_ec_mul;
-    out.effective_dp_mm     = std::max(0.04f, prof.dp_mm * dp_density_mul * dp_pigment);
-    out.target_cure_depth_mm = lh * prof.overcure_factor;
+    out.effective_blend_summary   = blend_summary;
+    out.effective_viscosity_mpa_s = eff_visc_mpa_s;
+    out.effective_density_g_ml    = density;
+    out.effective_uv_mw_cm2       = eff_uv_mw;
+    out.effective_ec_mj_cm2       = prof.ec_mj_cm2 * ec_density_mul * ec_pigment * temp_ec_mul * visc_ec_mul * hum_ec_mul;
+    out.effective_dp_mm           = std::max(0.04f, prof.dp_mm * dp_density_mul * dp_pigment);
+    out.target_cure_depth_mm      = lh * prof.overcure_factor;
 
-    // 4. Pack 8 calibration layer heights + [target normal Cd, target bottom Cd] into a 16-float
-    //    32-byte-aligned batch and evaluate all at once using Sandy Bridge AVX 1.0 (8-wide __m256)!
+    // 6. Pack 8 calibration layer heights + [target normal Cd, target bottom Cd] into a 16-float
+    //    32-byte-aligned batch and evaluate all at once using Sandy Bridge AVX 1.0 / ARM NEON!
     alignas(32) float batch_cd[16] = {};
     alignas(32) float batch_exp[16] = {};
     for (std::size_t i = 0; i < 8; ++i) {
         batch_cd[i] = ResinExposureEstimate::kCurveLayerHeightsMm[i] * prof.overcure_factor;
     }
     batch_cd[8] = out.target_cure_depth_mm;
-    // Bottom burn-in target cure depth (bonded onto anodized plate, scaled softly with layer height)
     const float bot_ref_lh = std::max(0.05f, lh);
     batch_cd[9] = bot_ref_lh * prof.bottom_cd_factor + 0.14f;
 
     avx_eval_jacobs_exposure_curve(batch_cd, batch_exp, 16,
-                                   out.effective_ec_mj_cm2, out.effective_dp_mm, uv_mw);
+                                   out.effective_ec_mj_cm2, out.effective_dp_mm, eff_uv_mw);
 
     auto round_01 = [](float v) { return std::round(v * 10.0f) / 10.0f; };
     auto round_05 = [](float v) { return std::round(v * 2.0f) / 2.0f; };
@@ -1201,45 +1378,63 @@ ResinExposureEstimate estimate_resin_exposure(const ResinExposureInput& input) {
     float bot_blend      = 0.45f * bot_from_curve + 0.55f * bot_from_norm;
     out.recommended_bottom_exposure_s = std::clamp(round_05(bot_blend), 12.0f, 80.0f);
 
-    // 5. Viscosity / density / temperature / peel-area motion & light-off tuning
-    const float cold_extra_s = (temp_c < 22.0f) ? ((22.0f - temp_c) * 0.25f) : 0.0f;
-    const float dens_extra_s = std::max(0.0f, (density - 1.05f) * 3.0f);
-    out.recommended_light_off_s = std::clamp(round_05(prof.base_light_off_s + dens_extra_s + cold_extra_s), 0.5f, 8.0f);
+    // 7. Viscosity-driven squeeze-film light-off settle delay & lift motion tuning
+    //    Thick / cold resins require longer rest time so resin finishes flowing out before UV fires!
+    const float visc_settle_extra_s = std::max(0.0f, (eff_visc_mpa_s - 250.0f) / 260.0f) * 0.85f;
+    const float dens_extra_s        = std::max(0.0f, (density - 1.12f) * 2.5f);
+    out.recommended_light_off_s     = std::clamp(round_05(prof.base_light_off_s + visc_settle_extra_s + dens_extra_s), 0.5f, 8.0f);
 
-    // Higher density or colder resin needs gentler lift speed
-    float speed_scale = std::clamp((prof.ref_density_g_ml / density) * (temp_c < 22.0f ? 0.85f : 1.0f), 0.55f, 1.15f);
-    out.recommended_lift_speed_mm_m  = std::clamp(std::round((prof.lift_speed_mm_m * speed_scale) / 5.0f) * 5.0f, 40.0f, 200.0f);
-    out.recommended_bot_lift_speed_m = std::clamp(std::round((prof.bot_lift_spd_m * speed_scale) / 5.0f) * 5.0f, 30.0f, 100.0f);
-    out.recommended_retract_speed_mm_m = std::clamp(out.recommended_lift_speed_mm_m, 60.0f, 180.0f);
+    const float visc_speed_div = std::clamp(std::pow((eff_visc_mpa_s / std::max(80.0f, prof.ref_viscosity_mpa_s)) * film_peel_mul, 0.42f),
+                                            0.75f, 2.25f);
+    const float dens_speed_mul = std::clamp(prof.ref_density_g_ml / density, 0.70f, 1.15f);
+    const float speed_scale    = std::clamp(dens_speed_mul / visc_speed_div, 0.45f, 1.25f);
+    out.recommended_lift_speed_mm_m    = std::clamp(std::round((prof.lift_speed_mm_m * speed_scale) / 5.0f) * 5.0f, 35.0f, 200.0f);
+    out.recommended_bot_lift_speed_m   = std::clamp(std::round((prof.bot_lift_spd_m * std::sqrt(speed_scale)) / 5.0f) * 5.0f, 25.0f, 100.0f);
+    out.recommended_retract_speed_mm_m = std::clamp(out.recommended_lift_speed_mm_m, 55.0f, 180.0f);
 
-    float peel_lift_extra = (input.model_footprint_mm2 > 2500.0f) ? 1.5f
-                          : (input.model_footprint_mm2 > 1000.0f) ? 0.5f : 0.0f;
+    const float peel_lift_extra = (input.model_footprint_mm2 > 2500.0f ? 1.5f : (input.model_footprint_mm2 > 1000.0f ? 0.5f : 0.0f)) +
+                                  (eff_visc_mpa_s > 650.0f ? 1.0f : (eff_visc_mpa_s > 450.0f ? 0.5f : 0.0f)) +
+                                  (input.vat_film == VatFilmType::WornFep ? 1.5f : 0.0f) +
+                                  (fep_age >= 80 ? 1.0f : (fep_age >= 40 ? 0.5f : 0.0f));
     out.recommended_lift_height_mm     = std::clamp(round_05(prof.lift_height_mm + peel_lift_extra), 4.0f, 12.0f);
     out.recommended_bot_lift_height_mm = std::clamp(out.recommended_lift_height_mm + 1.0f, 5.0f, 14.0f);
     out.recommended_bottom_layers      = prof.bot_layers + ((input.model_footprint_mm2 > 2500.0f) ? 1u : 0u);
 
-    // Build concise actionable calibration notes
+    // 8. Actionable calibration notes
     std::string notes;
     if (temp_c < 20.0f) {
-        notes += "Cold vat (<20 C): warm resin to 24-26 C for faster, sharper cures. ";
+        notes += "Cold vat (<20 C, ~" + std::to_string(static_cast<int>(std::round(eff_visc_mpa_s))) +
+                 " mPa.s): warm resin bottle to 25-28 C for sharper cures and shorter light-off. ";
+    } else if (eff_visc_mpa_s >= 500.0f) {
+        notes += "High viscosity (~" + std::to_string(static_cast<int>(std::round(eff_visc_mpa_s))) +
+                 " mPa.s): extra light-off delay prevents blooming & Z-squish. ";
+    }
+    if (lcd_hrs >= 500) {
+        notes += "LCD aging (" + std::to_string(lcd_hrs) + " hrs, eff UV " +
+                 std::to_string(static_cast<int>(std::round(eff_uv_mw * 10.0f)) / 10) + "." +
+                 std::to_string(static_cast<int>(std::round(eff_uv_mw * 10.0f)) % 10) +
+                 " mW/cm^2): exposure boosted to compensate. ";
+    }
+    if (input.vat_film == VatFilmType::WornFep || fep_age >= 80) {
+        notes += "Cloudy/aged FEP attenuates UV (-8%) and adds slack: exposure & lift height bumped. ";
+    } else if (input.vat_film == VatFilmType::AcfFilm) {
+        notes += "ACF matte film: +5% exposure compensation with faster low-peel lift. ";
     }
     if (density >= 1.25f) {
-        notes += "High-density resin (>1.25 g/mL): shake well & keep extra light-off delay for settling. ";
+        notes += "High-density resin (>1.25 g/mL): stir/shake well & keep extra light-off delay. ";
     }
     if (input.pigment == ResinPigment::ClearTranslucent) {
         notes += "Clear resin: watch for Z light-bleed on overhangs. ";
     } else if (input.pigment == ResinPigment::DarkBlack) {
         notes += "Dark/Black pigment: boosted exposure to compensate for UV absorption. ";
     }
-    if (input.resin_type == ResinType::FlexibleTpu) {
-        notes += "Flexible resin: use heavier supports & gentle lift to prevent stretch. ";
-    } else if (input.resin_type == ResinType::PlantBased) {
-        notes += "Plant-based resin: slightly softer green state — avoid aggressive peel speeds. ";
-    } else if (input.resin_type == ResinType::AbsLike) {
-        notes += "ABS-like resin: ideal for functional parts & keycaps; verify with an exposure test. ";
+    if (has_blend) {
+        notes += "Custom blend (" + blend_summary + "): run a quick XP2/Cones exposure test (+/-0.2 s) after mixing. ";
     }
     if (notes.empty()) {
-        notes = "Balanced baseline for Halot R6 405 nm mono LCD; fine-tune +/-0.2 s with a calibration matrix.";
+        notes = "Balanced baseline for Halot R6 405 nm mono LCD (~" +
+                std::to_string(static_cast<int>(std::round(eff_visc_mpa_s))) +
+                " mPa.s); fine-tune +/-0.2 s with a calibration matrix.";
     }
     out.advice = notes;
     return out;

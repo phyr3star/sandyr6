@@ -706,6 +706,77 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateRes
     return env->NewStringUTF(ss.str().c_str());
 }
 
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateResinExposureV2Json(
+    JNIEnv* env, jclass,
+    jint crealityPreset, jint resinType,
+    jboolean blendEnabled,
+    jint b1Preset, jfloat b1Pct,
+    jint b2Preset, jfloat b2Pct,
+    jint b3Preset, jfloat b3Pct,
+    jfloat densityGml, jint pigment, jfloat layerH,
+    jfloat tempC, jfloat humidityPct, jfloat uvMw,
+    jint vatFilm, jint fepAgePrints, jint lcdAgeHours,
+    jboolean applyToSlicer)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    stlclo::ResinExposureInput in;
+    in.resin_type = static_cast<stlclo::ResinType>(std::clamp<int>(resinType, 0, 8));
+    in.creality_preset = static_cast<stlclo::CrealityResinPreset>(
+        std::clamp<int>(crealityPreset, 0, stlclo::kCrealityResinPresetCount - 1));
+    if (blendEnabled != JNI_FALSE) {
+        if (b1Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b1Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b1Pct});
+        if (b2Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b2Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b2Pct});
+        if (b3Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b3Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b3Pct});
+    }
+    in.pigment = static_cast<stlclo::ResinPigment>(std::clamp<int>(pigment, 0, 3));
+    if (in.resin_blend.empty() && in.creality_preset == stlclo::CrealityResinPreset::GenericFromResinType && densityGml > 0.5f) {
+        in.resin_density_g_ml = std::clamp(densityGml, 0.80f, 2.50f);
+    }
+    in.layer_height_mm = std::clamp(layerH, 0.01f, 0.20f);
+    in.ambient_temp_c = std::clamp(tempC, 10.0f, 40.0f);
+    in.room_humidity_pct = std::clamp(humidityPct, 20.0f, 90.0f);
+    in.uv_intensity_mw_cm2 = std::clamp(uvMw, 1.0f, 20.0f);
+    in.vat_film = static_cast<stlclo::VatFilmType>(std::clamp<int>(vatFilm, 0, 3));
+    in.fep_age_prints = std::clamp<int>(fepAgePrints, 0, 250);
+    in.lcd_age_hours = std::clamp<int>(lcdAgeHours, 0, 3000);
+    auto sb = eng().scene.scene_bounds();
+    if (sb.valid()) { auto sz = sb.size(); in.model_footprint_mm2 = sz.x * sz.y; }
+
+    auto e = stlclo::estimate_resin_exposure(in);
+    if (applyToSlicer != JNI_FALSE) {
+        eng().slice_settings.layer_height_mm        = in.layer_height_mm;
+        eng().slice_settings.normal_exposure_s      = e.recommended_normal_exposure_s;
+        eng().slice_settings.bottom_exposure_s      = e.recommended_bottom_exposure_s;
+        eng().slice_settings.bottom_layer_count     = e.recommended_bottom_layers;
+        eng().slice_settings.light_off_delay_s      = e.recommended_light_off_s;
+        eng().slice_settings.lift_height_mm         = e.recommended_lift_height_mm;
+        eng().slice_settings.bottom_lift_height_mm  = e.recommended_bot_lift_height_mm;
+        eng().slice_settings.lift_speed_mm_m        = e.recommended_lift_speed_mm_m;
+        eng().slice_settings.bottom_lift_speed_mm_m = e.recommended_bot_lift_speed_m;
+        eng().slice_settings.retract_speed_mm_m     = e.recommended_retract_speed_mm_m;
+        eng().slice_settings.resin_density_g_ml     = e.effective_density_g_ml;
+    }
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"resinName\":\"" << json_esc(e.effective_blend_summary) << "\","
+       << "\"density\":" << e.effective_density_g_ml << ","
+       << "\"viscMpaS\":" << e.effective_viscosity_mpa_s << ","
+       << "\"effUvMw\":" << e.effective_uv_mw_cm2 << ","
+       << "\"normalExpS\":" << e.recommended_normal_exposure_s << ","
+       << "\"bottomExpS\":" << e.recommended_bottom_exposure_s << ","
+       << "\"bottomLayers\":" << e.recommended_bottom_layers << ","
+       << "\"lightOffS\":" << e.recommended_light_off_s << ","
+       << "\"liftHeightMm\":" << e.recommended_lift_height_mm << ","
+       << "\"liftSpeedMmM\":" << e.recommended_lift_speed_mm_m << ","
+       << "\"ec\":" << e.effective_ec_mj_cm2 << ","
+       << "\"dp\":" << e.effective_dp_mm << ","
+       << "\"advice\":\"" << json_esc(e.advice) << "\""
+       << "}";
+    return env->NewStringUTF(ss.str().c_str());
+}
+
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateResinExposure(
     JNIEnv* env, jclass, jint resinType, jfloat densityGml, jint pigment, jfloat layerH)
 {
@@ -910,6 +981,96 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStr
     ss << std::fixed << std::setprecision(2);
     ss << "{"
        << "\"status\":\"" << status_str << "\","
+       << "\"shapeName\":\"" << json_esc(stlclo::structural_shape_name(in.shape)) << "\","
+       << "\"shapeIdx\":" << static_cast<int>(in.shape) << ","
+       << "\"spanMm\":" << in.span_mm << ",\"widthMm\":" << in.width_mm << ",\"heightMm\":" << in.height_mm << ","
+       << "\"minWallMm\":" << r.min_printable_wall_mm << ","
+       << "\"recWallMm\":" << r.recommended_thickness_mm << ","
+       << "\"sfUsed\":" << r.safety_factor_used << ","
+       << "\"achievedSf\":" << r.achieved_sf << ","
+       << "\"deflectionMm\":" << r.deflection_at_safe_mm << ","
+       << "\"govSafeN\":" << r.governing_safe_n << ",\"govSafeKg\":" << r.governing_safe_kg << ","
+       << "\"govUltN\":" << r.governing_ult_n << ",\"govUltKg\":" << r.governing_ult_kg << ","
+       << "\"bendSafeN\":" << r.safe_bending_n << ",\"bendSafeKg\":" << r.safe_bending_kg << ","
+       << "\"compSafeN\":" << r.safe_compression_n << ",\"compSafeKg\":" << r.safe_compression_kg << ","
+       << "\"tensSafeN\":" << r.safe_tension_n << ",\"tensSafeKg\":" << r.safe_tension_kg << ","
+       << "\"govLabel\":\"" << json_esc(r.governing_mode_label) << "\","
+       << "\"advice\":\"" << json_esc(r.advice) << "\","
+       << "\"curve\":[";
+    for (int i = 0; i < 8; ++i) {
+        if (i > 0) ss << ",";
+        ss << "{\"t\":" << r.curve_thickness_mm[i]
+           << ",\"n\":" << r.curve_safe_n[i]
+           << ",\"kg\":" << r.curve_safe_kg[i] << "}";
+    }
+    ss << "]}";
+    return env->NewStringUTF(ss.str().c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStructuralStrengthV2Json(
+    JNIEnv* env, jclass,
+    jint crealityPreset, jint resinType,
+    jboolean blendEnabled,
+    jint b1Preset, jfloat b1Pct,
+    jint b2Preset, jfloat b2Pct,
+    jint b3Preset, jfloat b3Pct,
+    jint postCure, jint loadDuration,
+    jfloat svcTempC, jfloat printTempC, jfloat humidityPct,
+    jint shapeType, jint loadMode, jint orientMode,
+    jfloat spanMm, jfloat widthMm, jfloat heightMm, jfloat wallMm, jfloat targetKg, jboolean fromSelected)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    stlclo::StructuralCalcInput in;
+    in.resin_type = static_cast<stlclo::ResinType>(std::clamp<int>(resinType, 0, 8));
+    in.creality_preset = static_cast<stlclo::CrealityResinPreset>(
+        std::clamp<int>(crealityPreset, 0, stlclo::kCrealityResinPresetCount - 1));
+    if (blendEnabled != JNI_FALSE) {
+        if (b1Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b1Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b1Pct});
+        if (b2Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b2Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b2Pct});
+        if (b3Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b3Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b3Pct});
+    }
+    in.post_cure       = static_cast<stlclo::PostCureState>(std::clamp<int>(postCure, 0, 3));
+    in.load_duration   = static_cast<stlclo::LoadDuration>(std::clamp<int>(loadDuration, 0, 3));
+    in.service_temp_c  = std::clamp(svcTempC, 0.0f, 75.0f);
+    in.print_temp_c    = std::clamp(printTempC, 10.0f, 38.0f);
+    in.humidity_pct    = std::clamp(humidityPct, 20.0f, 95.0f);
+    in.layer_height_mm = eng().slice_settings.layer_height_mm;
+    in.load_mode       = static_cast<stlclo::StructuralLoadMode>(std::clamp<int>(loadMode, 0, 3));
+    in.orientation     = static_cast<stlclo::PrintOrientation>(std::clamp<int>(orientMode, 0, 2));
+    in.span_mm         = std::max(2.0f, spanMm);
+    in.width_mm        = std::max(2.0f, widthMm);
+    in.height_mm       = std::max(2.0f, heightMm);
+    in.thickness_mm    = std::max(0.4f, wallMm);
+    in.target_load_kg  = std::max(0.05f, targetKg);
+
+    const auto* obj = eng().scene.selected();
+    if (fromSelected != JNI_FALSE && obj && !obj->mesh.empty()) {
+        auto sz = obj->world_aabb().size();
+        in.span_mm   = std::max(2.0f, sz.x);
+        in.width_mm  = std::max(2.0f, sz.y);
+        in.height_mm = std::max(2.0f, sz.z);
+        in.shape = (shapeType < 0)
+            ? stlclo::guess_structural_shape(obj->name, sz)
+            : static_cast<stlclo::StructuralShape>(std::clamp<int>(shapeType, 0, 7));
+    } else {
+        in.shape = static_cast<stlclo::StructuralShape>(std::clamp<int>(shapeType < 0 ? 0 : shapeType, 0, 7));
+    }
+
+    auto r = stlclo::evaluate_structural_capacity(in);
+    const char* status_str = (r.status == stlclo::StructuralStatus::Pass)     ? "PASS"
+                           : (r.status == stlclo::StructuralStatus::Marginal) ? "MARGINAL" : "FAIL";
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"status\":\"" << status_str << "\","
+       << "\"resinName\":\"" << json_esc(r.effective_blend_summary) << "\","
+       << "\"effFlexMpa\":" << r.effective_flexural_mpa << ","
+       << "\"effTensMpa\":" << r.effective_tensile_mpa << ","
+       << "\"effModMpa\":" << r.effective_modulus_mpa << ","
+       << "\"viscMpaS\":" << r.effective_viscosity_mpa_s << ","
+       << "\"hdtC\":" << r.effective_hdt_c << ","
+       << "\"deratingPct\":" << (r.combined_derating_factor * 100.0f) << ","
        << "\"shapeName\":\"" << json_esc(stlclo::structural_shape_name(in.shape)) << "\","
        << "\"shapeIdx\":" << static_cast<int>(in.shape) << ","
        << "\"spanMm\":" << in.span_mm << ",\"widthMm\":" << in.width_mm << ",\"heightMm\":" << in.height_mm << ","

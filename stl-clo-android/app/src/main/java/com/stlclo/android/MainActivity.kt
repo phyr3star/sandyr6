@@ -178,16 +178,7 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
 
-        // Instantiate modular tab controllers
-        estimateCtrl = EstimateTabController(this, ::runNativeMsg) { lh, exp, bExp, bL, loff, lH, lS ->
-            sliceLayerHEd.setText(String.format(Locale.US, "%.2f", lh))
-            sliceExpEd.setText(String.format(Locale.US, "%.2f", exp))
-            sliceBotExpEd.setText(String.format(Locale.US, "%.1f", bExp))
-            sliceBotLayersEd.setText(bL.toString())
-            sliceLoffEd.setText(String.format(Locale.US, "%.1f", loff))
-            sliceLiftHEd.setText(String.format(Locale.US, "%.1f", lH))
-            sliceLiftSpdEd.setText(String.format(Locale.US, "%.0f", lS))
-        }
+        // Instantiate modular tab controllers (Supports blend snapshot shared with Exposure & Strength!)
         supportsCtrl = SupportsTabController(
             ctx = this,
             onRunAsync = ::runNativeMsg,
@@ -200,7 +191,16 @@ class MainActivity : AppCompatActivity() {
                 sliceLoffEd.setText(String.format(Locale.US, "%.1f", loff))
             }
         )
-        strengthCtrl = StrengthTabController(this, ::runNativeMsg)
+        estimateCtrl = EstimateTabController(this, ::runNativeMsg, { supportsCtrl.blendSnapshot() }) { lh, exp, bExp, bL, loff, lH, lS ->
+            sliceLayerHEd.setText(String.format(Locale.US, "%.2f", lh))
+            sliceExpEd.setText(String.format(Locale.US, "%.2f", exp))
+            sliceBotExpEd.setText(String.format(Locale.US, "%.1f", bExp))
+            sliceBotLayersEd.setText(bL.toString())
+            sliceLoffEd.setText(String.format(Locale.US, "%.1f", loff))
+            sliceLiftHEd.setText(String.format(Locale.US, "%.1f", lH))
+            sliceLiftSpdEd.setText(String.format(Locale.US, "%.0f", lS))
+        }
+        strengthCtrl = StrengthTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
 
         tabViews.addAll(listOf(
             buildSceneTab(),

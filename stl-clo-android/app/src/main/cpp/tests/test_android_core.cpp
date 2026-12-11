@@ -127,6 +127,20 @@ int main() {
     auto sres = evaluate_structural_capacity(sin);
     CHECK(sres.governing_safe_n > 50.0f && sres.governing_safe_kg > 5.0f && sres.status == StructuralStatus::Pass);
 
+    // Exposure v2 & Structural Strength v2 Creality blend + viscosity/creep checks
+    ResinExposureInput eb;
+    eb.ambient_temp_c = 22.0f;
+    eb.lcd_age_hours = 800;
+    eb.resin_blend = {{CrealityResinPreset::CrealityPlantBasedPla, 30.0f}, {CrealityResinPreset::CrealityStandard, 70.0f}};
+    auto ebres = estimate_resin_exposure(eb);
+    CHECK(ebres.effective_viscosity_mpa_s > 280.0f && ebres.effective_uv_mw_cm2 < 5.0f);
+
+    StructuralCalcInput sb = sin;
+    sb.resin_blend = eb.resin_blend;
+    sb.load_duration = LoadDuration::SustainedStaticCreep;
+    auto sbres = evaluate_structural_capacity(sb);
+    CHECK(sbres.combined_derating_factor < 0.70f && sbres.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;
 }

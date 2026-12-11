@@ -1196,11 +1196,51 @@ void test_avx_resin_exposure_estimator() {
         CHECK(e_abs.curve_exposures_s[i] >= e_abs.curve_exposures_s[i - 1]);
     }
 
-    std::cout << "[PASS] AVX 1.0 Resin Exposure Estimator (Fast=" << e_fast.recommended_normal_exposure_s
-              << "s, Std=" << e_std.recommended_normal_exposure_s
-              << "s, Plant=" << e_plant.recommended_normal_exposure_s
-              << "s, ABS=" << e_abs.recommended_normal_exposure_s
-              << "s, Flex=" << e_flex.recommended_normal_exposure_s << "s @ 0.05mm)\n";
+    // Creality resin presets + Beer-Lambert & Grunberg-Nissan 30% PLA / 70% Standard blend
+    auto eval_cr_exp = [](CrealityResinPreset p) {
+        ResinExposureInput in;
+        in.creality_preset = p;
+        in.ambient_temp_c = 22.0f;
+        return estimate_resin_exposure(in);
+    };
+    auto ce_fast = eval_cr_exp(CrealityResinPreset::CrealityFast);
+    auto ce_std  = eval_cr_exp(CrealityResinPreset::CrealityStandard);
+    auto ce_pla  = eval_cr_exp(CrealityResinPreset::CrealityPlantBasedPla);
+    auto ce_abs2 = eval_cr_exp(CrealityResinPreset::CrealityAbsLike2);
+    auto ce_flex = eval_cr_exp(CrealityResinPreset::CrealityFlexible);
+    CHECK(ce_fast.recommended_normal_exposure_s < ce_std.recommended_normal_exposure_s);
+    CHECK(ce_std.recommended_normal_exposure_s < ce_pla.recommended_normal_exposure_s);
+    CHECK(ce_pla.recommended_normal_exposure_s < ce_abs2.recommended_normal_exposure_s);
+    CHECK(ce_abs2.recommended_normal_exposure_s < ce_flex.recommended_normal_exposure_s);
+    CHECK(ce_abs2.recommended_light_off_s > ce_fast.recommended_light_off_s);
+
+    ResinExposureInput exp_blend;
+    exp_blend.ambient_temp_c = 22.0f;
+    exp_blend.resin_blend = {
+        {CrealityResinPreset::CrealityPlantBasedPla, 30.0f},
+        {CrealityResinPreset::CrealityStandard,      70.0f}
+    };
+    auto ce_blend = estimate_resin_exposure(exp_blend);
+    CHECK(ce_blend.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+    CHECK(ce_blend.effective_viscosity_mpa_s > ce_std.effective_viscosity_mpa_s);
+    CHECK(ce_blend.effective_viscosity_mpa_s < ce_pla.effective_viscosity_mpa_s);
+    CHECK(ce_blend.effective_dp_mm < ce_std.effective_dp_mm);
+    CHECK(ce_blend.effective_dp_mm > ce_pla.effective_dp_mm);
+
+    // Worn FEP & aged LCD UV attenuation increase exposure time
+    ResinExposureInput aged = exp_blend;
+    aged.vat_film = VatFilmType::WornFep;
+    aged.fep_age_prints = 160;
+    aged.lcd_age_hours = 1200;
+    auto ce_aged = estimate_resin_exposure(aged);
+    CHECK(ce_aged.effective_uv_mw_cm2 < ce_blend.effective_uv_mw_cm2 * 0.85f);
+    CHECK(ce_aged.recommended_normal_exposure_s > ce_blend.recommended_normal_exposure_s);
+
+    std::cout << "[PASS] AVX 1.0 Resin Exposure Estimator v2 (Fast=" << ce_fast.recommended_normal_exposure_s
+              << "s, Std=" << ce_std.recommended_normal_exposure_s
+              << "s, 30PLA/70Std=" << ce_blend.recommended_normal_exposure_s
+              << "s @ " << ce_blend.effective_viscosity_mpa_s << " mPa.s, AgedLCD="
+              << ce_aged.recommended_normal_exposure_s << "s)\n";
 }
 
 void test_anti_snap_support_thickness() {
@@ -1473,9 +1513,73 @@ void test_structural_thickness_and_load_capacity() {
         }
     }
 
-    std::cout << "[PASS] Structural Thickness & Load Capacity Calculator (50x30x3mm Plate="
-              << pr.safe_bending_n << "N/" << pr.safe_bending_kg << "kg safe, Cantilever rec="
-              << cr.recommended_thickness_mm << "mm for 5kg)\n";
+    // Creality structural presets, custom 30% PLA / 70% Standard blend & real-world derating factors
+    auto eval_cr_str = [](CrealityResinPreset p) {
+        StructuralCalcInput in;
+        in.creality_preset = p;
+        in.shape = StructuralShape::PlateBeam;
+        in.span_mm = 50.0f; in.width_mm = 30.0f; in.thickness_mm = 3.0f;
+        in.target_load_kg = 2.0f;
+        return evaluate_structural_capacity(in);
+    };
+    auto cs_stdp = eval_cr_str(CrealityResinPreset::CrealityStandardPlus);
+    auto cs_std  = eval_cr_str(CrealityResinPreset::CrealityStandard);
+    auto cs_pla  = eval_cr_str(CrealityResinPreset::CrealityPlantBasedPla);
+    auto cs_ww   = eval_cr_str(CrealityResinPreset::CrealityWaterWashable);
+    auto cs_wwp  = eval_cr_str(CrealityResinPreset::CrealityWaterWashablePlus);
+    auto cs_abs2 = eval_cr_str(CrealityResinPreset::CrealityAbsLike2);
+    auto cs_flex = eval_cr_str(CrealityResinPreset::CrealityFlexible);
+    CHECK(cs_stdp.safe_bending_n > cs_std.safe_bending_n);
+    CHECK(cs_std.safe_bending_n > cs_pla.safe_bending_n);
+    CHECK(cs_pla.safe_bending_n > cs_flex.safe_bending_n);
+    CHECK(cs_wwp.safe_bending_n > cs_ww.safe_bending_n);
+
+    StructuralCalcInput sb;
+    sb.shape = StructuralShape::PlateBeam;
+    sb.span_mm = 50.0f; sb.width_mm = 30.0f; sb.thickness_mm = 3.0f;
+    sb.resin_blend = {
+        {CrealityResinPreset::CrealityPlantBasedPla, 30.0f},
+        {CrealityResinPreset::CrealityStandard,      70.0f}
+    };
+    auto cs_blend = evaluate_structural_capacity(sb);
+    CHECK(cs_blend.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+    CHECK(cs_blend.ult_bending_n < cs_std.ult_bending_n);
+    CHECK(cs_blend.ult_bending_n > cs_pla.ult_bending_n * 0.95f);
+
+    // Post-cure states: Green < Standard UV < Optimal UV+Heat; Over-cured raises SF
+    StructuralCalcInput sc_green = sb, sc_opt = sb, sc_over = sb;
+    sc_green.post_cure = PostCureState::GreenUncured;
+    sc_opt.post_cure   = PostCureState::OptimalUvHeatCure;
+    sc_over.post_cure  = PostCureState::OverCuredBrittle;
+    CHECK(evaluate_structural_capacity(sc_green).safe_bending_n < cs_blend.safe_bending_n * 0.5f);
+    CHECK(evaluate_structural_capacity(sc_opt).safe_bending_n > cs_blend.safe_bending_n * 1.1f);
+    CHECK(evaluate_structural_capacity(sc_over).safety_factor_used > cs_blend.safety_factor_used);
+
+    // Sustained creep & near-HDT service temperature derate capacity; cold viscous printing knocks down walls
+    StructuralCalcInput sc_creep = sb, sc_hot = sb, sc_cold_print = sb;
+    sc_creep.load_duration = LoadDuration::SustainedStaticCreep;
+    sc_hot.service_temp_c  = 50.0f;
+    sc_cold_print.print_temp_c = 12.0f;
+    CHECK(evaluate_structural_capacity(sc_creep).safe_bending_n < cs_blend.safe_bending_n * 0.70f);
+    CHECK(evaluate_structural_capacity(sc_hot).safe_bending_n < cs_blend.safe_bending_n * 0.70f);
+    auto r_cold_p = evaluate_structural_capacity(sc_cold_print);
+    CHECK(r_cold_p.effective_viscosity_mpa_s > 600.0f);
+    CHECK(r_cold_p.ult_bending_n < cs_blend.ult_bending_n);
+    CHECK(r_cold_p.min_printable_wall_mm >= cs_blend.min_printable_wall_mm);
+
+    // Impact shock favors ductile Creality ABS-Like 2.0 over brittle Water-Washable
+    StructuralCalcInput imp_abs, imp_ww;
+    imp_abs.creality_preset = CrealityResinPreset::CrealityAbsLike2;
+    imp_ww.creality_preset  = CrealityResinPreset::CrealityWaterWashable;
+    imp_abs.load_duration = imp_ww.load_duration = LoadDuration::ImpactShock;
+    CHECK(evaluate_structural_capacity(imp_abs).combined_derating_factor >
+          evaluate_structural_capacity(imp_ww).combined_derating_factor * 1.35f);
+    (void)cs_abs2;
+
+    std::cout << "[PASS] Structural Strength Engine v2 (StdPlus=" << cs_stdp.safe_bending_kg
+              << "kg, 30PLA/70Std=" << cs_blend.safe_bending_kg
+              << "kg, Creep=" << evaluate_structural_capacity(sc_creep).safe_bending_kg
+              << "kg, 50C=" << evaluate_structural_capacity(sc_hot).safe_bending_kg << "kg)\n";
 }
 
 int main() {

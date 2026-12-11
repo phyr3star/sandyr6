@@ -178,27 +178,165 @@ float pick_mode_ultimate(const ModeLoads& m, StructuralLoadMode mode) {
 } // namespace
 
 ResinStructuralProfile get_resin_structural_profile(ResinType type) {
+    // Fields: type, preset, name, tensile, flex, comp, E_mpa, elong%, visc25, beta, HDT_C, hygro, min_wall, rec_sf
     switch (type) {
     case ResinType::Standard:
-        return {type, "Standard Photopolymer",        42.0f, 65.0f,  70.0f, 1850.0f,  5.0f, 1.2f, 2.5f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Standard Photopolymer",
+                42.0f, 65.0f,  70.0f, 1850.0f,  5.0f, 280.0f, 0.068f, 58.0f, 0.08f, 1.2f, 2.5f};
     case ResinType::PlantBased:
-        return {type, "Plant-Based / Eco (Soybean)",  36.0f, 55.0f,  62.0f, 1500.0f,  7.0f, 1.4f, 2.5f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Plant-Based / Eco (Soybean)",
+                36.0f, 55.0f,  62.0f, 1500.0f,  7.0f, 320.0f, 0.076f, 52.0f, 0.38f, 1.4f, 2.5f};
     case ResinType::AbsLike:
-        return {type, "ABS-Like (Tough Rigid)",       48.0f, 72.0f,  78.0f, 1950.0f, 18.0f, 1.0f, 2.0f};
+        return {type, CrealityResinPreset::GenericFromResinType, "ABS-Like (Tough Rigid)",
+                48.0f, 72.0f,  78.0f, 1950.0f, 18.0f, 420.0f, 0.072f, 64.0f, 0.06f, 1.0f, 2.0f};
     case ResinType::WaterWashable:
-        return {type, "Water-Washable",               34.0f, 52.0f,  58.0f, 1650.0f,  4.0f, 1.5f, 2.8f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Water-Washable",
+                34.0f, 52.0f,  58.0f, 1650.0f,  4.0f, 260.0f, 0.070f, 54.0f, 0.45f, 1.5f, 2.8f};
     case ResinType::FastHighSpeed:
-        return {type, "Fast / High-Speed (8K Rapid)", 40.0f, 60.0f,  66.0f, 1750.0f,  6.0f, 1.2f, 2.5f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Fast / High-Speed (8K Rapid)",
+                40.0f, 60.0f,  66.0f, 1750.0f,  6.0f,  95.0f, 0.055f, 56.0f, 0.06f, 1.2f, 2.5f};
     case ResinType::ToughEngineering:
-        return {type, "Tough / Engineering (Nylon)",  56.0f, 82.0f,  88.0f, 2200.0f, 32.0f, 0.9f, 1.8f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Tough / Engineering (Nylon)",
+                56.0f, 82.0f,  88.0f, 2200.0f, 32.0f, 480.0f, 0.085f, 72.0f, 0.10f, 0.9f, 1.8f};
     case ResinType::FlexibleTpu:
-        return {type, "Flexible / Elastomeric (TPU)", 14.0f, 18.0f,  22.0f,   95.0f, 95.0f, 1.8f, 2.0f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Flexible / Elastomeric (TPU)",
+                14.0f, 18.0f,  22.0f,   95.0f, 95.0f, 550.0f, 0.092f, 45.0f, 0.08f, 1.8f, 2.0f};
     case ResinType::CeramicFilled:
-        return {type, "Ceramic-Filled / High-Density",52.0f, 88.0f, 115.0f, 3800.0f,  2.0f, 1.4f, 3.0f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Ceramic-Filled / High-Density",
+                52.0f, 88.0f, 115.0f, 3800.0f,  2.0f, 620.0f, 0.090f, 85.0f, 0.05f, 1.4f, 3.0f};
     case ResinType::CastableJewelry:
-        return {type, "Castable / Jewelry Wax-Resin", 20.0f, 32.0f,  36.0f,  850.0f,  3.0f, 1.0f, 3.0f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Castable / Jewelry Wax-Resin",
+                20.0f, 32.0f,  36.0f,  850.0f,  3.0f, 390.0f, 0.082f, 48.0f, 0.10f, 1.0f, 3.0f};
     }
     return get_resin_structural_profile(ResinType::Standard);
+}
+
+ResinStructuralProfile get_creality_resin_structural_profile(CrealityResinPreset preset) {
+    switch (preset) {
+    case CrealityResinPreset::GenericFromResinType:
+        return get_resin_structural_profile(ResinType::Standard);
+    case CrealityResinPreset::CrealityStandard:
+        return {ResinType::Standard, preset, "Creality Standard UV",
+                44.0f, 68.0f,  74.0f, 1900.0f,  6.0f, 280.0f, 0.068f, 58.0f, 0.08f, 1.2f, 2.4f};
+    case CrealityResinPreset::CrealityStandardPlus:
+        return {ResinType::Standard, preset, "Creality Standard Plus (Rigid)",
+                62.0f, 92.0f,  98.0f, 2250.0f,  7.0f, 350.0f, 0.071f, 64.0f, 0.08f, 1.1f, 2.2f};
+    case CrealityResinPreset::CrealityPlantBasedPla:
+        return {ResinType::PlantBased, preset, "Creality Plant-Based PLA",
+                40.0f, 58.0f,  64.0f, 1550.0f,  8.0f, 320.0f, 0.078f, 52.0f, 0.38f, 1.4f, 2.5f};
+    case CrealityResinPreset::CrealityWaterWashable:
+        return {ResinType::WaterWashable, preset, "Creality Water-Washable",
+                35.0f, 54.0f,  60.0f, 1650.0f,  4.5f, 260.0f, 0.070f, 54.0f, 0.48f, 1.5f, 2.8f};
+    case CrealityResinPreset::CrealityWaterWashablePlus:
+        return {ResinType::WaterWashable, preset, "Creality Water-Washable Plus",
+                44.0f, 65.0f,  72.0f, 1800.0f,  7.5f, 280.0f, 0.070f, 57.0f, 0.40f, 1.3f, 2.4f};
+    case CrealityResinPreset::CrealityAbsLike:
+        return {ResinType::AbsLike, preset, "Creality ABS-Like",
+                50.0f, 74.0f,  80.0f, 1950.0f, 18.0f, 420.0f, 0.074f, 64.0f, 0.06f, 1.0f, 2.0f};
+    case CrealityResinPreset::CrealityAbsLike2:
+        return {ResinType::AbsLike, preset, "Creality ABS-Like 2.0",
+                56.0f, 82.0f,  88.0f, 2080.0f, 24.0f, 500.0f, 0.079f, 68.0f, 0.06f, 1.0f, 1.9f};
+    case CrealityResinPreset::CrealityHighPrecision8K:
+        return {ResinType::Standard, preset, "Creality 8K High-Precision",
+                55.0f, 90.0f,  95.0f, 2150.0f,  6.5f, 250.0f, 0.065f, 62.0f, 0.07f, 1.0f, 2.3f};
+    case CrealityResinPreset::CrealityFast:
+        return {ResinType::FastHighSpeed, preset, "Creality Fast / High-Speed",
+                43.0f, 64.0f,  70.0f, 1780.0f,  7.0f,  85.0f, 0.054f, 56.0f, 0.06f, 1.2f, 2.4f};
+    case CrealityResinPreset::CrealityToughRigid:
+        return {ResinType::ToughEngineering, preset, "Creality Tough / Engineering",
+                58.0f, 84.0f,  90.0f, 2250.0f, 30.0f, 480.0f, 0.084f, 72.0f, 0.10f, 0.9f, 1.8f};
+    case CrealityResinPreset::CrealityFlexible:
+        return {ResinType::FlexibleTpu, preset, "Creality Flexible / Elastomeric",
+                15.0f, 20.0f,  24.0f,  110.0f, 90.0f, 550.0f, 0.092f, 45.0f, 0.08f, 1.8f, 2.0f};
+    }
+    return get_creality_resin_structural_profile(CrealityResinPreset::CrealityStandard);
+}
+
+ResinStructuralProfile blend_resin_structural_profiles(const std::vector<ResinBlendComponent>& components,
+                                                       std::string* out_summary) {
+    struct Entry {
+        ResinStructuralProfile prof;
+        float weight = 0.0f;
+    };
+    std::vector<Entry> valid;
+    float sum_pct = 0.0f;
+    for (const auto& c : components) {
+        if (c.percent <= 0.001f) continue;
+        bool merged = false;
+        for (auto& e : valid) {
+            if (e.prof.preset == c.preset) {
+                e.weight += c.percent;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) valid.push_back({get_creality_resin_structural_profile(c.preset), c.percent});
+        sum_pct += c.percent;
+    }
+
+    if (valid.empty() || sum_pct <= 0.001f) {
+        auto p = get_creality_resin_structural_profile(CrealityResinPreset::CrealityStandard);
+        if (out_summary) *out_summary = p.name;
+        return p;
+    }
+    for (auto& e : valid) e.weight /= sum_pct;
+    if (valid.size() == 1) {
+        if (out_summary) *out_summary = std::string("100% ") + valid[0].prof.name;
+        return valid[0].prof;
+    }
+
+    ResinStructuralProfile out{};
+    out.type   = valid[0].prof.type;
+    out.preset = valid[0].prof.preset;
+    out.name   = "Custom Resin Blend";
+
+    float lin_t = 0.0f, inv_t = 0.0f;
+    float lin_f = 0.0f, inv_f = 0.0f;
+    float lin_c = 0.0f, inv_c = 0.0f;
+    float lin_e = 0.0f, inv_e = 0.0f;
+    float log_visc = 0.0f;
+    out.elongation_pct = 0.0f;
+    out.viscosity_beta_per_c = 0.0f;
+    out.hdt_c = 0.0f;
+    out.hygroscopic_sensitivity = 0.0f;
+    out.min_wall_mm = 0.0f;
+    out.recommended_sf = 0.0f;
+
+    float max_w = -1.0f;
+    std::string summary;
+    for (const auto& e : valid) {
+        const auto& p = e.prof;
+        const float w = e.weight;
+        if (w > max_w) { max_w = w; out.type = p.type; }
+        lin_t += w * p.tensile_mpa;     inv_t += w / std::max(5.0f, p.tensile_mpa);
+        lin_f += w * p.flexural_mpa;    inv_f += w / std::max(5.0f, p.flexural_mpa);
+        lin_c += w * p.compressive_mpa; inv_c += w / std::max(5.0f, p.compressive_mpa);
+        lin_e += w * p.modulus_e_mpa;   inv_e += w / std::max(40.0f, p.modulus_e_mpa);
+        log_visc                    += w * std::log(std::max(30.0f, p.ref_viscosity_mpa_s));
+        out.elongation_pct          += w * p.elongation_pct;
+        out.viscosity_beta_per_c    += w * p.viscosity_beta_per_c;
+        out.hdt_c                   += w * p.hdt_c;
+        out.hygroscopic_sensitivity += w * p.hygroscopic_sensitivity;
+        out.min_wall_mm             += w * p.min_wall_mm;
+        out.recommended_sf          += w * p.recommended_sf;
+
+        if (!summary.empty()) summary += " + ";
+        summary += std::to_string(static_cast<int>(std::round(w * 100.0f))) + "% " + p.name;
+    }
+
+    // Halpin-Tsai / Voigt-Reuss composite blend (70% linear + 30% harmonic) with 0.97 phase-interface factor
+    auto blend_prop = [](float lin, float inv) {
+        const float harm = (inv > 1e-6f) ? (1.0f / inv) : lin;
+        return 0.97f * (0.70f * lin + 0.30f * harm);
+    };
+    out.tensile_mpa         = blend_prop(lin_t, inv_t);
+    out.flexural_mpa        = blend_prop(lin_f, inv_f);
+    out.compressive_mpa     = blend_prop(lin_c, inv_c);
+    out.modulus_e_mpa       = blend_prop(lin_e, inv_e);
+    out.ref_viscosity_mpa_s = std::exp(log_visc);
+
+    if (out_summary) *out_summary = summary;
+    return out;
 }
 
 const char* structural_shape_name(StructuralShape shape) {
@@ -244,7 +382,22 @@ StructuralShape guess_structural_shape(const std::string& name, const Vec3& size
 }
 
 StructuralCalcResult evaluate_structural_capacity(const StructuralCalcInput& input) {
-    const ResinStructuralProfile prof = get_resin_structural_profile(input.resin_type);
+    // Resolve resin mechanical profile: Custom Blend > Creality Preset > Generic ResinType
+    std::string blend_summary;
+    ResinStructuralProfile prof{};
+    bool has_blend = false;
+    for (const auto& c : input.resin_blend) {
+        if (c.percent > 0.001f) { has_blend = true; break; }
+    }
+    if (has_blend) {
+        prof = blend_resin_structural_profiles(input.resin_blend, &blend_summary);
+    } else if (input.creality_preset != CrealityResinPreset::GenericFromResinType) {
+        prof = get_creality_resin_structural_profile(input.creality_preset);
+        blend_summary = prof.name;
+    } else {
+        prof = get_resin_structural_profile(input.resin_type);
+        blend_summary = prof.name;
+    }
 
     // 1. Anisotropy orientation factor (Z-layer bonding vs continuous XY plane)
     float orient_mul = 1.00f;
@@ -254,17 +407,91 @@ StructuralCalcResult evaluate_structural_capacity(const StructuralCalcInput& inp
     case PrintOrientation::Z_AcrossLayers: orient_mul = 0.82f; break;
     }
 
-    const float sig_t = prof.tensile_mpa     * orient_mul;
-    const float sig_f = prof.flexural_mpa    * orient_mul;
-    const float sig_c = prof.compressive_mpa * (0.5f + 0.5f * orient_mul); // compression is less layer-sensitive
-    const float mod_e = prof.modulus_e_mpa;
+    // 2. Post-cure crosslink density modifier
+    float cure_str_mul = 1.00f;
+    float cure_mod_mul = 1.00f;
+    float cure_sf_add  = 0.00f;
+    switch (input.post_cure) {
+    case PostCureState::GreenUncured:
+        cure_str_mul = 0.40f; cure_mod_mul = 0.48f; cure_sf_add = 0.50f; break;
+    case PostCureState::StandardUvCure:
+        cure_str_mul = 1.00f; cure_mod_mul = 1.00f; cure_sf_add = 0.00f; break;
+    case PostCureState::OptimalUvHeatCure:
+        cure_str_mul = 1.12f; cure_mod_mul = 1.08f; cure_sf_add = -0.10f; break;
+    case PostCureState::OverCuredBrittle:
+        cure_str_mul = 0.90f; cure_mod_mul = 1.05f; cure_sf_add = 0.40f; break;
+    }
+
+    // 3. Load duration / polymer viscoelastic creep, fatigue & impact ductility factor
+    float dur_str_mul = 1.00f;
+    float dur_mod_mul = 1.00f;
+    switch (input.load_duration) {
+    case LoadDuration::ShortTermMomentary:
+        dur_str_mul = 1.00f; dur_mod_mul = 1.00f; break;
+    case LoadDuration::SustainedStaticCreep:
+        dur_str_mul = 0.62f; dur_mod_mul = 0.55f; break;
+    case LoadDuration::CyclicFatigue:
+        dur_str_mul = 0.58f; dur_mod_mul = 0.88f; break;
+    case LoadDuration::ImpactShock: {
+        // Ductile resins (ABS-Like 2.0, Tough, Flexible) survive impact far better than brittle standard/WW resins!
+        const float duct = std::clamp((prof.elongation_pct - 4.0f) / 26.0f, 0.0f, 1.0f);
+        dur_str_mul = 0.54f + duct * 0.38f; // 0.54x (brittle 4%) .. 0.92x (tough 30%+)
+        dur_mod_mul = 1.05f;
+        break;
+    }
+    }
+
+    // 4. Service operating temperature vs Resin HDT (softens sharply approaching HDT!)
+    const float svc_temp = std::clamp(input.service_temp_c, 0.0f, 75.0f);
+    float temp_str_mul = 1.00f;
+    float temp_mod_mul = 1.00f;
+    if (svc_temp > 25.0f) {
+        const float hdt_span = std::max(15.0f, prof.hdt_c - 25.0f);
+        const float frac = std::clamp((svc_temp - 25.0f) / hdt_span, 0.0f, 1.35f);
+        temp_str_mul = std::clamp(1.0f - 0.50f * std::pow(frac, 1.35f), 0.25f, 1.0f);
+        temp_mod_mul = std::clamp(1.0f - 0.62f * std::pow(frac, 1.30f), 0.18f, 1.0f);
+    } else if (svc_temp < 8.0f) {
+        // Cold embrittlement slightly stiffens modulus while lowering notched tensile tolerance
+        temp_str_mul = std::clamp(1.0f - (8.0f - svc_temp) * 0.012f, 0.88f, 1.0f);
+        temp_mod_mul = 1.04f;
+    }
+
+    // 5. Vat viscosity during printing -> micro-void / bubble entrapment & wall printability knockdown
+    const float print_temp = std::clamp(input.print_temp_c, 10.0f, 38.0f);
+    const float vat_visc_mpa_s = prof.ref_viscosity_mpa_s *
+                                 std::exp(prof.viscosity_beta_per_c * std::clamp(25.0f - print_temp, -10.0f, 16.0f));
+    float visc_void_mul = 1.00f;
+    float visc_wall_add = 0.00f;
+    if (vat_visc_mpa_s > 550.0f) {
+        const float excess = std::clamp((vat_visc_mpa_s - 550.0f) / 1000.0f, 0.0f, 1.0f);
+        visc_void_mul = 1.0f - excess * 0.14f; // up to -14% interlayer strength from trapped microbubbles
+        visc_wall_add = excess * 0.45f;        // thicker min wall needed for viscous reflow
+    }
+
+    // 6. Layer height surface-notch factor & service humidity softening (for hygroscopic PLA / WW resins)
+    const float lh = std::clamp(input.layer_height_mm, 0.02f, 0.10f);
+    const float layer_notch_mul = std::clamp(1.0f + (0.05f - lh) * 1.4f, 0.93f, 1.04f);
+
+    const float hum = std::clamp(input.humidity_pct, 20.0f, 95.0f);
+    const float hum_excess = std::max(0.0f, hum - 55.0f) / 40.0f;
+    const float hum_str_mul = std::clamp(1.0f - hum_excess * prof.hygroscopic_sensitivity * 0.45f, 0.76f, 1.0f);
+    const float hum_mod_mul = std::clamp(1.0f - hum_excess * prof.hygroscopic_sensitivity * 0.50f, 0.72f, 1.0f);
+
+    const float total_str_mul = cure_str_mul * dur_str_mul * temp_str_mul * visc_void_mul * layer_notch_mul * hum_str_mul;
+    const float total_mod_mul = cure_mod_mul * dur_mod_mul * temp_mod_mul * visc_void_mul * hum_mod_mul;
+
+    const float sig_t = prof.tensile_mpa     * orient_mul * total_str_mul;
+    const float sig_f = prof.flexural_mpa    * orient_mul * total_str_mul;
+    const float sig_c = prof.compressive_mpa * (0.5f + 0.5f * orient_mul) * total_str_mul;
+    const float mod_e = std::max(25.0f, prof.modulus_e_mpa * total_mod_mul);
 
     const float span_mm   = std::clamp(input.span_mm,   2.0f, 400.0f);
     const float width_mm  = std::clamp(input.width_mm,  2.0f, 400.0f);
     const float height_mm = std::clamp(input.height_mm, 2.0f, 400.0f);
+    const float base_sf   = std::clamp(prof.recommended_sf + cure_sf_add, 1.4f, 4.0f);
     const float sf = (input.safety_factor >= 1.0f)
         ? std::clamp(input.safety_factor, 1.0f, 10.0f)
-        : prof.recommended_sf;
+        : base_sf;
     const float target_kg = std::clamp(input.target_load_kg, 0.01f, 5000.0f);
     const float target_n  = target_kg * kG;
 
@@ -294,16 +521,24 @@ StructuralCalcResult evaluate_structural_capacity(const StructuralCalcInput& inp
 
     const float cur_t = std::clamp(input.thickness_mm, 0.2f, max_t);
 
-    // Minimum anti-warp printable wall thickness (scales gently with largest unsupported span)
+    // Minimum anti-warp printable wall thickness (scales with span & resin viscosity)
     const float char_span = (input.shape == StructuralShape::HollowSphere ||
                              input.shape == StructuralShape::HollowTube ||
                              input.shape == StructuralShape::TorusRing)
         ? width_mm : std::max(span_mm, width_mm);
+    const float eff_min_wall = prof.min_wall_mm + visc_wall_add;
     const float warp_floor = (input.shape == StructuralShape::SolidCylinder)
-        ? std::max(prof.min_wall_mm * 1.5f, span_mm / 35.0f)
-        : std::max(prof.min_wall_mm, char_span / 35.0f);
+        ? std::max(eff_min_wall * 1.5f, span_mm / 35.0f)
+        : std::max(eff_min_wall, char_span / 35.0f);
 
     StructuralCalcResult out;
+    out.effective_blend_summary   = blend_summary;
+    out.effective_tensile_mpa     = sig_t;
+    out.effective_flexural_mpa    = sig_f;
+    out.effective_modulus_mpa     = mod_e;
+    out.effective_viscosity_mpa_s = vat_visc_mpa_s;
+    out.effective_hdt_c           = prof.hdt_c;
+    out.combined_derating_factor  = total_str_mul;
     out.safety_factor_used        = sf;
     out.target_load_kg            = target_kg;
     out.target_load_n             = target_n;
@@ -510,9 +745,26 @@ StructuralCalcResult evaluate_structural_capacity(const StructuralCalcInput& inp
             << " N) safely at SF=" << sf << ". ";
     }
 
-    if (input.resin_type == ResinType::WaterWashable || input.resin_type == ResinType::CeramicFilled) {
+    if (input.post_cure == PostCureState::GreenUncured) {
+        adv << "Uncured green part (~40% strength): wash & UV post-cure to unlock full load rating. ";
+    } else if (input.post_cure == PostCureState::OverCuredBrittle) {
+        adv << "Over-cured resin is brittle — avoid sharp corners and impact loads. ";
+    }
+    if (input.load_duration == LoadDuration::SustainedStaticCreep) {
+        adv << "Sustained load derated (-38% strength, -45% stiffness) for UV photopolymer creep. ";
+    } else if (input.load_duration == LoadDuration::ImpactShock && prof.elongation_pct < 10.0f) {
+        adv << "Low elongation (" << prof.elongation_pct << "%): blend 15-25% ABS-Like 2.0 or Flexible for impact durability. ";
+    }
+    if (svc_temp >= prof.hdt_c - 10.0f) {
+        adv << "Service temp (" << svc_temp << " C) nears HDT (" << prof.hdt_c << " C): part will soften/sag under load! ";
+    }
+    if (vat_visc_mpa_s > 600.0f) {
+        adv << "High print viscosity (~" << static_cast<int>(std::round(vat_visc_mpa_s))
+            << " mPa.s @ " << print_temp << " C): warm resin to 25-28 C to prevent micro-voids. ";
+    }
+    if (prof.type == ResinType::WaterWashable || prof.type == ResinType::CeramicFilled) {
         adv << "Brittle resin: avoid sharp 90 deg internal corners (add fillets) and shock loads. ";
-    } else if (input.resin_type == ResinType::FlexibleTpu) {
+    } else if (prof.type == ResinType::FlexibleTpu) {
         adv << "Elastomeric TPU bends far before breaking — expect high elastic deflection. ";
     }
     if (input.orientation == PrintOrientation::Z_AcrossLayers) {
