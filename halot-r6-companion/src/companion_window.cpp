@@ -466,12 +466,23 @@ void CompanionWindow::setup_ui() {
         wifi_->set_telemetry_interval_ms(telemetry_rate_combo_->itemData(idx).toInt());
     });
 
+    dialect_combo_ = new QComboBox();
+    dialect_combo_->addItem("Auto (Halot+Sync)", static_cast<int>(HalotProtocolDialect::Auto));
+    dialect_combo_->addItem("Halot Box Native",  static_cast<int>(HalotProtocolDialect::HalotBoxNative));
+    dialect_combo_->addItem("Extended Sync",     static_cast<int>(HalotProtocolDialect::ExtendedSync));
+    dialect_combo_->setToolTip("Auto sends native Creality Halot Box GET_PRINT_STATUS (+ DES token) & extended CMD_TELEMETRY_SYNC");
+    connect(dialect_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        wifi_->set_protocol_dialect(static_cast<HalotProtocolDialect>(dialect_combo_->itemData(idx).toInt()));
+        if (wifi_->is_connected()) wifi_->send_telemetry_heartbeat();
+    });
+
     btn_ping_now_ = new QPushButton("Ping / Sync");
     connect(btn_ping_now_, &QPushButton::clicked, wifi_, &HalotWifiClient::send_telemetry_heartbeat);
 
     tel_ctrl_row->addWidget(live_telemetry_cb_);
     tel_ctrl_row->addWidget(auto_reconnect_cb_);
     tel_ctrl_row->addWidget(telemetry_rate_combo_);
+    tel_ctrl_row->addWidget(dialect_combo_);
     tel_ctrl_row->addWidget(btn_ping_now_);
     tel_v->addLayout(tel_ctrl_row);
 
@@ -1145,7 +1156,8 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
         "Layer Progress: %4 / %5 (%6%)  |  Elapsed: %7  |  Rem: %8\n"
         "Z Position: %9 mm  |  LED Temp: %10 C  |  Vat Temp: %11 C\n"
         "UV Light: %12 (PWM %13/255)  |  Fan: %14 RPM\n"
-        "Storage Free: %15 / %16 MB  |  Active Exp: %17 s (Bot %18 s, Lift %19 mm @ %20 mm/m)")
+        "Storage Free: %15 / %16 MB  |  Active Exp: %17 s (Bot %18 s, Lift %19 mm @ %20 mm/m)\n"
+        "Last RX: %21")
         .arg(st.machine_name, st.firmware, st.active_file.isEmpty() ? "--" : st.active_file)
         .arg(st.current_layer).arg(st.total_layers).arg(st.progress_percent, 0, 'f', 1)
         .arg(fmt_duration(st.elapsed_s), fmt_duration(st.remaining_s))
@@ -1155,7 +1167,8 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
         .arg(st.uv_light_on ? "ON (405 nm)" : "OFF").arg(st.uv_pwm).arg(st.fan_rpm)
         .arg(st.storage_free_mb, 0, 'f', 0).arg(st.storage_total_mb, 0, 'f', 0)
         .arg(st.current_exposure_s, 0, 'f', 2).arg(st.bottom_exposure_s, 0, 'f', 1)
-        .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0));
+        .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0)
+        .arg(st.last_rx_preview.isEmpty() ? "--" : st.last_rx_preview));
 }
 
 void CompanionWindow::on_file_list_updated(const QVector<PrinterFileEntry>& files) {

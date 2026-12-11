@@ -2,6 +2,7 @@
 #include "halot_wifi_client.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTimer>
@@ -246,12 +247,113 @@ void test_bidirectional_telemetry_without_upload() {
               << ", RTT=" << cli.status().rtt_ms << " ms, samples=" << sample_count << ")\n";
 }
 
+void test_real_halot_firmware_quirks() {
+    // 1. Verify Creality Halot Box DES-ECB ("61383830") + PKCS7 + Base64 token generation
+    const QString tok = compute_halot_des_token("000000");
+    CHECK(!tok.isEmpty() && tok.size() == 12); // 8-byte encrypted DES block -> 12-char Base64
+    CHECK(tok == compute_halot_des_token("000000"));
+    CHECK(tok != compute_halot_des_token("123456"));
+
+    // 2. Stand up a strict mock real Halot R6 server that ONLY replies to GET_PRINT_STATUS,
+    //    ignores RFC 6455 Ping frames, and replies using BINARY WebSocket frames (opcode 0x02)
+    //    with trailing NUL bytes, integer printStatus=1, stringified numbers & lowercase filename!
+    QTcpServer raw_srv;
+    CHECK(raw_srv.listen(QHostAddress::LocalHost, 0));
+    const quint16 port = raw_srv.serverPort();
+
+    QObject::connect(&raw_srv, &QTcpServer::newConnection, [&]() {
+        QTcpSocket* s = raw_srv.nextPendingConnection();
+        auto* rx = new QByteArray();
+        auto* ws_up = new bool(false);
+        QObject::connect(s, &QTcpSocket::readyRead, [s, rx, ws_up]() {
+            rx->append(s->readAll());
+            if (!*ws_up) {
+                const int end = rx->indexOf("\r\n\r\n");
+                if (end < 0) return;
+                QByteArray key;
+                for (const QByteArray& line : rx->left(end).split('\n')) {
+                    const int c = line.indexOf(':');
+                    if (c > 0 && line.left(c).trimmed().toLower() == "sec-websocket-key")
+                        key = line.mid(c + 1).trimmed();
+                }
+                const QByteArray acc = QCryptographicHash::hash(
+                    key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", QCryptographicHash::Sha1).toBase64();
+                s->write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + "\r\n\r\n");
+                s->flush();
+                rx->remove(0, end + 4);
+                *ws_up = true;
+            }
+            while (*ws_up && rx->size() >= 2) {
+                const quint8 b0 = static_cast<quint8>((*rx)[0]);
+                const quint8 b1 = static_cast<quint8>((*rx)[1]);
+                const quint8 op = b0 & 0x0Fu;
+                const bool m = (b1 & 0x80u) != 0;
+                quint64 len = b1 & 0x7Fu;
+                int off = 2;
+                if (len == 126) {
+                    if (rx->size() < 4) return;
+                    len = (static_cast<quint64>(static_cast<quint8>((*rx)[2])) << 8) | static_cast<quint8>((*rx)[3]);
+                    off = 4;
+                }
+                const int mlen = m ? 4 : 0;
+                if (rx->size() < off + mlen + static_cast<int>(len)) return;
+                QByteArray p = rx->mid(off + mlen, static_cast<int>(len));
+                if (m) {
+                    for (int i = 0; i < p.size(); ++i)
+                        p[i] = static_cast<char>(static_cast<quint8>(p[i]) ^ static_cast<quint8>((*rx)[off + (i & 3)]));
+                }
+                rx->remove(0, off + mlen + static_cast<int>(len));
+                // Deliberately ignore op == 0x09 (Ping) to test application-layer RTT fallback!
+                if (op == 0x01 && p.contains("GET_PRINT_STATUS")) {
+                    // Real Halot firmware quirk: binary frame (0x82) + trailing NUL byte + int enum + stringified ints!
+                    QByteArray json = R"({"printStatus":1,"filename":"keycap.cxdlpv4","curSliceLayer":"42","sliceLayerCount":"200","printJobTime":"310","printLeftTime":"990","temperature":"34.5","zPosition":"2.10"})";
+                    json.append('\0');
+                    QByteArray frame;
+                    frame.append(static_cast<char>(0x82)); // Binary frame!
+                    if (json.size() < 126) {
+                        frame.append(static_cast<char>(json.size()));
+                    } else {
+                        frame.append(static_cast<char>(126));
+                        frame.append(static_cast<char>((json.size() >> 8) & 0xFF));
+                        frame.append(static_cast<char>(json.size() & 0xFF));
+                    }
+                    frame.append(json);
+                    s->write(frame);
+                    s->flush();
+                }
+            }
+        });
+    });
+
+    HalotWifiClient cli;
+    cli.set_protocol_dialect(HalotProtocolDialect::Auto);
+    cli.set_telemetry_interval_ms(250);
+    int samples = 0;
+    QObject::connect(&cli, &HalotWifiClient::telemetry_sample_recorded, [&](const TelemetrySample&) { ++samples; });
+
+    CHECK(cli.connect_to_printer("127.0.0.1", port, "000000"));
+    CHECK(wait_until([&]() {
+        const auto& st = cli.status();
+        return st.state == "Printing" && st.active_file == "keycap.cxdlpv4" &&
+               st.current_layer == 42 && st.total_layers == 200 &&
+               st.elapsed_s == 310 && st.remaining_s == 990 &&
+               std::fabs(st.led_temp_c - 34.5) < 0.05 &&
+               std::fabs(st.z_pos_mm - 2.10) < 0.05 &&
+               st.rtt_ms >= 0.0 && samples >= 2;
+    }, 3500));
+
+    cli.disconnect_printer();
+    raw_srv.close();
+    std::cout << "[PASS] Real Halot R6 firmware quirks (DES token, GET_PRINT_STATUS, binary+NUL JSON, int enum, stringified ints, app RTT)\n";
+}
+
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
     test_offline_lan_guard();
     test_cxdlpv4_open_decode_peak_and_patch();
     test_local_wifi_websocket_and_upload_loopback();
     test_bidirectional_telemetry_without_upload();
+    test_real_halot_firmware_quirks();
     std::cout << "ALL HALOT R6 COMPANION TESTS PASSED!\n";
     return 0;
 }

@@ -140,6 +140,7 @@ private:
     QCheckBox* live_telemetry_cb_ = nullptr;
     QCheckBox* auto_reconnect_cb_ = nullptr;
     QComboBox* telemetry_rate_combo_ = nullptr;
+    QComboBox* dialect_combo_ = nullptr;
     QPushButton* btn_ping_now_ = nullptr;
     TelemetryGraphWidget* telemetry_graph_ = nullptr;
     QLabel* telemetry_label_ = nullptr;

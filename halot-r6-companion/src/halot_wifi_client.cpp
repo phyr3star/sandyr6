@@ -19,7 +19,181 @@ namespace halot {
 namespace {
 constexpr const char* kWsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 constexpr int kWsChunkBytes = 32 * 1024;
+
+// --- Standard FIPS 46-3 DES-ECB (for Creality Halot Box "61383830" password token) ---
+constexpr uint8_t kDesIP[64] = {
+    58,50,42,34,26,18,10,2, 60,52,44,36,28,20,12,4,
+    62,54,46,38,30,22,14,6, 64,56,48,40,32,24,16,8,
+    57,49,41,33,25,17,9,1,  59,51,43,35,27,19,11,3,
+    61,53,45,37,29,21,13,5, 63,55,47,39,31,23,15,7
+};
+constexpr uint8_t kDesFP[64] = {
+    40,8,48,16,56,24,64,32, 39,7,47,15,55,23,63,31,
+    38,6,46,14,54,22,62,30, 37,5,45,13,53,21,61,29,
+    36,4,44,12,52,20,60,28, 35,3,43,11,51,19,59,27,
+    34,2,42,10,50,18,58,26, 33,1,41,9,49,17,57,25
+};
+constexpr uint8_t kDesE[48] = {
+    32,1,2,3,4,5,    4,5,6,7,8,9,     8,9,10,11,12,13,  12,13,14,15,16,17,
+    16,17,18,19,20,21, 20,21,22,23,24,25, 24,25,26,27,28,29, 28,29,30,31,32,1
+};
+constexpr uint8_t kDesP[32] = {
+    16,7,20,21, 29,12,28,17, 1,15,23,26, 5,18,31,10,
+    2,8,24,14,  32,27,3,9,   19,13,30,6, 22,11,4,25
+};
+constexpr uint8_t kDesPC1[56] = {
+    57,49,41,33,25,17,9,  1,58,50,42,34,26,18, 10,2,59,51,43,35,27, 19,11,3,60,52,44,36,
+    63,55,47,39,31,23,15, 7,62,54,46,38,30,22, 14,6,61,53,45,37,29, 21,13,5,28,20,12,4
+};
+constexpr uint8_t kDesPC2[48] = {
+    14,17,11,24,1,5,  3,28,15,6,21,10, 23,19,12,4,26,8,  16,7,27,20,13,2,
+    41,52,31,37,47,55,30,40,51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32
+};
+constexpr uint8_t kDesShifts[16] = {1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1};
+constexpr uint8_t kDesS[8][64] = {
+    {14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7, 0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8,
+     4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0, 15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13},
+    {15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10, 3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5,
+     0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15, 13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9},
+    {10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8, 13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1,
+     13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7, 1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12},
+    {7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15, 13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9,
+     10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4, 3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14},
+    {2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9, 14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6,
+     4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14, 11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3},
+    {12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11, 10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8,
+     9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6, 4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13},
+    {4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1, 13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6,
+     1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2, 6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12},
+    {13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7, 1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,
+     7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8, 2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11}
+};
+
+uint64_t des_permute(uint64_t in, const uint8_t* tbl, int in_bits, int out_bits) {
+    uint64_t out = 0;
+    for (int i = 0; i < out_bits; ++i) {
+        const uint64_t bit = (in >> (in_bits - tbl[i])) & 1ULL;
+        out = (out << 1) | bit;
+    }
+    return out;
+}
+
+uint64_t des_encrypt_block(uint64_t block, uint64_t key64) {
+    uint64_t k56 = des_permute(key64, kDesPC1, 64, 56);
+    uint32_t C = static_cast<uint32_t>((k56 >> 28) & 0x0FFFFFFFu);
+    uint32_t D = static_cast<uint32_t>(k56 & 0x0FFFFFFFu);
+    uint64_t subkeys[16];
+    for (int r = 0; r < 16; ++r) {
+        const uint8_t s = kDesShifts[r];
+        C = ((C << s) | (C >> (28 - s))) & 0x0FFFFFFFu;
+        D = ((D << s) | (D >> (28 - s))) & 0x0FFFFFFFu;
+        const uint64_t cd = (static_cast<uint64_t>(C) << 28) | D;
+        subkeys[r] = des_permute(cd, kDesPC2, 56, 48);
+    }
+
+    uint64_t ip = des_permute(block, kDesIP, 64, 64);
+    uint32_t L = static_cast<uint32_t>(ip >> 32);
+    uint32_t R = static_cast<uint32_t>(ip & 0xFFFFFFFFu);
+
+    for (int r = 0; r < 16; ++r) {
+        const uint64_t er = des_permute(R, kDesE, 32, 48) ^ subkeys[r];
+        uint32_t s_out = 0;
+        for (int i = 0; i < 8; ++i) {
+            const uint8_t b6 = static_cast<uint8_t>((er >> (42 - i * 6)) & 0x3Fu);
+            const uint8_t row = static_cast<uint8_t>(((b6 & 0x20u) >> 4) | (b6 & 0x01u));
+            const uint8_t col = static_cast<uint8_t>((b6 >> 1) & 0x0Fu);
+            s_out = (s_out << 4) | kDesS[i][row * 16 + col];
+        }
+        const uint32_t f = static_cast<uint32_t>(des_permute(s_out, kDesP, 32, 32));
+        const uint32_t next_r = L ^ f;
+        L = R;
+        R = next_r;
+    }
+
+    const uint64_t pre = (static_cast<uint64_t>(R) << 32) | L;
+    return des_permute(pre, kDesFP, 64, 64);
+}
+
+// Type-safe JSON value helpers (handles numbers, numeric strings like "42", and integer enums!)
+bool json_as_double(const QJsonValue& v, double& out) {
+    if (v.isDouble()) { out = v.toDouble(); return true; }
+    if (v.isString()) {
+        bool ok = false;
+        const double d = v.toString().trimmed().toDouble(&ok);
+        if (ok) { out = d; return true; }
+    }
+    if (v.isBool()) { out = v.toBool() ? 1.0 : 0.0; return true; }
+    return false;
+}
+
+bool json_as_int(const QJsonValue& v, int& out) {
+    double d = 0.0;
+    if (!json_as_double(v, d)) return false;
+    out = static_cast<int>(std::llround(d));
+    return true;
+}
+
+bool json_as_bool(const QJsonValue& v, bool& out) {
+    if (v.isBool()) { out = v.toBool(); return true; }
+    int iv = 0;
+    if (json_as_int(v, iv)) { out = (iv != 0); return true; }
+    if (v.isString()) {
+        const QString s = v.toString().trimmed().toLower();
+        if (s == "true" || s == "on" || s == "yes") { out = true; return true; }
+        if (s == "false" || s == "off" || s == "no") { out = false; return true; }
+    }
+    return false;
+}
+
+QString normalize_halot_state(const QJsonValue& v) {
+    if (v.isDouble() || (v.isString() && !v.toString().isEmpty() && v.toString()[0].isDigit())) {
+        int code = -1;
+        if (json_as_int(v, code)) {
+            switch (code) {
+            case 0: return "Idle";
+            case 1: return "Printing";
+            case 2: return "Paused";
+            case 3: return "Finished";
+            case 4: return "Stopped";
+            case 5: return "VatClean";
+            default: return "State " + QString::number(code);
+            }
+        }
+    }
+    const QString s = v.toString().trimmed();
+    const QString up = s.toUpper();
+    if (up.isEmpty()) return {};
+    if (up == "PRINT_IDLE" || up == "IDLE" || up == "READY") return "Idle";
+    if (up == "PRINT_PROCESSING" || up == "PRINTING" || up == "BUSY") return "Printing";
+    if (up == "PRINT_PAUSE" || up == "PRINT_PAUSED" || up == "PAUSED" || up == "PAUSE") return "Paused";
+    if (up == "PRINT_COMPLETE" || up == "COMPLETE" || up == "COMPLETED" || up == "FINISHED") return "Finished";
+    if (up == "PRINT_STOP" || up == "STOPPED") return "Idle";
+    return s;
+}
 } // namespace
+
+QString compute_halot_des_token(const QString& password) {
+    // Creality Halot Box uses DES-ECB with 8-byte ASCII key "61383830" + PKCS7 padding + Base64
+    const QByteArray plain = password.toUtf8();
+    const int pad_len = 8 - (plain.size() % 8);
+    QByteArray padded = plain;
+    padded.append(pad_len, static_cast<char>(pad_len));
+
+    // Key "61383830"
+    const uint8_t key_bytes[8] = {'6', '1', '3', '8', '3', '8', '3', '0'};
+    uint64_t key64 = 0;
+    for (int i = 0; i < 8; ++i) key64 = (key64 << 8) | key_bytes[i];
+
+    QByteArray cipher;
+    cipher.reserve(padded.size());
+    for (int off = 0; off < padded.size(); off += 8) {
+        uint64_t blk = 0;
+        for (int i = 0; i < 8; ++i) blk = (blk << 8) | static_cast<uint8_t>(padded[off + i]);
+        const uint64_t enc = des_encrypt_block(blk, key64);
+        for (int s = 56; s >= 0; s -= 8) cipher.append(static_cast<char>((enc >> s) & 0xFFu));
+    }
+    return QString::fromLatin1(cipher.toBase64());
+}
 
 bool is_local_lan_address(const QString& host_or_ip) {
     const QString trimmed = host_or_ip.trimmed().toLower();
@@ -69,6 +243,7 @@ HalotWifiClient::HalotWifiClient(QObject* parent)
     connect(ws_, &HalotWebSocket::connected, this, &HalotWifiClient::on_ws_connected);
     connect(ws_, &HalotWebSocket::disconnected, this, &HalotWifiClient::on_ws_disconnected);
     connect(ws_, &HalotWebSocket::text_message_received, this, &HalotWifiClient::on_ws_text);
+    connect(ws_, &HalotWebSocket::binary_message_received, this, &HalotWifiClient::on_ws_binary);
     connect(ws_, &HalotWebSocket::pong_received, this, &HalotWifiClient::on_ws_pong);
     connect(ws_, &HalotWebSocket::error_occurred, this, &HalotWifiClient::on_ws_error);
     connect(poll_timer_, &QTimer::timeout, this, &HalotWifiClient::on_poll_tick);
@@ -286,14 +461,16 @@ void HalotWifiClient::on_ws_connected() {
     emit connection_changed(true, QString("Connected to ws://%1:%2 (live bidirectional telemetry active)").arg(target_host_).arg(target_port_));
     emit status_updated(status_);
 
-    // Send Creality Halot local password / token auth if password provided
+    // Send Creality Halot local password / DES token auth if password provided
     if (!password_.isEmpty()) {
+        const QString des_tok = current_auth_token();
         const QString md5_hex = QString::fromLatin1(
             QCryptographicHash::hash(password_.toUtf8(), QCryptographicHash::Md5).toHex());
         QJsonObject auth;
         auth["cmd"] = "CMD_AUTH";
         auth["password"] = password_;
-        auth["token"] = md5_hex;
+        auth["token"] = des_tok;
+        auth["md5"] = md5_hex;
         send_cmd_json(auth);
     }
 
@@ -356,40 +533,62 @@ void HalotWifiClient::on_poll_tick() {
     send_telemetry_heartbeat();
 }
 
+QString HalotWifiClient::current_auth_token() const {
+    return password_.isEmpty() ? QString() : compute_halot_des_token(password_);
+}
+
 void HalotWifiClient::send_telemetry_heartbeat() {
     if (!is_connected()) return;
     const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
     ++status_.heartbeat_seq;
     last_ping_sent_ms_ = now_ms;
+    last_req_sent_ms_  = now_ms;
 
     // 1. Transport-level RFC 6455 Ping carrying timestamp for sub-ms RTT measurement
     ws_->send_ping(QByteArray::number(now_ms));
 
-    // 2. Application-level bidirectional telemetry sync (Host -> Printer -> Host, zero upload required!)
-    QJsonObject host_info;
-    host_info["seq"] = static_cast<double>(status_.heartbeat_seq);
-    host_info["clientTimeMs"] = static_cast<double>(now_ms);
-    host_info["hostName"] = QHostInfo::localHostName();
-    host_info["clientVersion"] = "STL-CLO-HalotCompanion-0.4-r1";
-    host_info["lastRttMs"] = status_.rtt_ms;
-    host_info["intervalMs"] = telemetry_interval_ms_;
+    // 2. Application-level bidirectional telemetry poll (zero upload required!):
+    //    - In Auto or HalotBoxNative mode: sends Creality Halot Box's native GET_PRINT_STATUS (+ DES token)
+    //    - In Auto or ExtendedSync mode: sends CMD_TELEMETRY_SYNC carrying host seq/timestamp/RTT
+    const QString tok = current_auth_token();
+    if (dialect_ == HalotProtocolDialect::Auto || dialect_ == HalotProtocolDialect::HalotBoxNative) {
+        QJsonObject native_req;
+        native_req["cmd"] = "GET_PRINT_STATUS";
+        if (!tok.isEmpty()) native_req["token"] = tok;
+        send_cmd_json(native_req);
+    }
+    if (dialect_ == HalotProtocolDialect::ExtendedSync ||
+        (dialect_ == HalotProtocolDialect::Auto && (status_.heartbeat_seq % 2 == 1))) {
+        QJsonObject host_info;
+        host_info["seq"] = static_cast<double>(status_.heartbeat_seq);
+        host_info["clientTimeMs"] = static_cast<double>(now_ms);
+        host_info["hostName"] = QHostInfo::localHostName();
+        host_info["clientVersion"] = "STL-CLO-HalotCompanion-0.4-r1";
+        host_info["lastRttMs"] = status_.rtt_ms;
+        host_info["intervalMs"] = telemetry_interval_ms_;
 
-    QJsonObject pkt;
-    pkt["cmd"] = "CMD_TELEMETRY_SYNC";
-    pkt["data"] = host_info;
-    send_cmd_json(pkt);
+        QJsonObject pkt;
+        pkt["cmd"] = "CMD_TELEMETRY_SYNC";
+        if (!tok.isEmpty()) pkt["token"] = tok;
+        pkt["data"] = host_info;
+        send_cmd_json(pkt);
+    }
 }
 
 void HalotWifiClient::push_live_print_params(const LivePrintParams& params) {
     QJsonObject d;
     d["exposureSec"] = params.normal_exposure_s;
+    d["exposureTime"] = params.normal_exposure_s;
     d["bottomExposureSec"] = params.bottom_exposure_s;
+    d["bottomExposureTime"] = params.bottom_exposure_s;
     d["lightOffSec"] = params.light_off_s;
     d["liftHeightMm"] = params.lift_height_mm;
     d["liftSpeedMmM"] = params.lift_speed_mm_m;
     d["uvPwm"] = static_cast<int>(std::clamp<uint32_t>(params.uv_pwm, 0u, 255u));
     QJsonObject o;
     o["cmd"] = "CMD_SET_PRINT_PARAMS";
+    const QString tok = current_auth_token();
+    if (!tok.isEmpty()) o["token"] = tok;
     o["data"] = d;
     send_cmd_json(o);
 }
@@ -414,47 +613,81 @@ void HalotWifiClient::send_cmd_json(const QJsonObject& obj) {
     }
     const QString text = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
     ++status_.tx_packets;
+    if (last_req_sent_ms_ == 0) last_req_sent_ms_ = QDateTime::currentMSecsSinceEpoch();
     emit protocol_log("TX", text);
     ws_->send_text(text);
+    // Always refresh link TX counters in UI immediately!
+    emit status_updated(status_);
 }
 
 void HalotWifiClient::request_status() {
+    last_req_sent_ms_ = QDateTime::currentMSecsSinceEpoch();
+    const QString tok = current_auth_token();
     QJsonObject o;
-    o["cmd"] = "CMD_GET_STATUS";
+    o["cmd"] = (dialect_ == HalotProtocolDialect::ExtendedSync) ? "CMD_GET_STATUS" : "GET_PRINT_STATUS";
+    if (!tok.isEmpty()) o["token"] = tok;
     send_cmd_json(o);
 }
 
 void HalotWifiClient::request_file_list() {
+    const QString tok = current_auth_token();
     QJsonObject o;
-    o["cmd"] = "CMD_GET_FILE_LIST";
+    o["cmd"] = (dialect_ == HalotProtocolDialect::ExtendedSync) ? "CMD_GET_FILE_LIST" : "GET_PRINT_FILE_LIST";
+    if (!tok.isEmpty()) o["token"] = tok;
     send_cmd_json(o);
 }
 
 void HalotWifiClient::start_print(const QString& remote_file_path) {
+    const QString tok = current_auth_token();
+    const QString fname = QFileInfo(remote_file_path).fileName();
     QJsonObject data;
     data["file"] = remote_file_path;
-    data["fileName"] = QFileInfo(remote_file_path).fileName();
+    data["fileName"] = fname;
+    data["filename"] = fname;
     QJsonObject o;
     o["cmd"] = "CMD_PRINT_START";
+    if (!tok.isEmpty()) o["token"] = tok;
+    o["filename"] = fname;
     o["data"] = data;
     send_cmd_json(o);
 }
 
 void HalotWifiClient::pause_print() {
+    const QString tok = current_auth_token();
     QJsonObject o;
-    o["cmd"] = "CMD_PRINT_PAUSE";
+    if (dialect_ == HalotProtocolDialect::HalotBoxNative) {
+        o["cmd"] = "PRINT_CTRL";
+        o["printCtrl"] = "PRINT_PAUSE";
+    } else {
+        o["cmd"] = "CMD_PRINT_PAUSE";
+    }
+    if (!tok.isEmpty()) o["token"] = tok;
     send_cmd_json(o);
 }
 
 void HalotWifiClient::resume_print() {
+    const QString tok = current_auth_token();
     QJsonObject o;
-    o["cmd"] = "CMD_PRINT_RESUME";
+    if (dialect_ == HalotProtocolDialect::HalotBoxNative) {
+        o["cmd"] = "PRINT_CTRL";
+        o["printCtrl"] = "PRINT_RESUME";
+    } else {
+        o["cmd"] = "CMD_PRINT_RESUME";
+    }
+    if (!tok.isEmpty()) o["token"] = tok;
     send_cmd_json(o);
 }
 
 void HalotWifiClient::stop_print() {
+    const QString tok = current_auth_token();
     QJsonObject o;
-    o["cmd"] = "CMD_PRINT_STOP";
+    if (dialect_ == HalotProtocolDialect::HalotBoxNative) {
+        o["cmd"] = "PRINT_CTRL";
+        o["printCtrl"] = "PRINT_STOP";
+    } else {
+        o["cmd"] = "CMD_PRINT_STOP";
+    }
+    if (!tok.isEmpty()) o["token"] = tok;
     send_cmd_json(o);
 }
 
@@ -523,30 +756,115 @@ void HalotWifiClient::send_raw_json(const QString& json_text) {
 }
 
 void HalotWifiClient::on_ws_text(const QString& msg) {
+    handle_incoming_json_payload(msg.toUtf8());
+}
+
+void HalotWifiClient::on_ws_binary(const QByteArray& data) {
+    // Some embedded Creality Halot firmwares send JSON telemetry inside Binary WebSocket frames (opcode 0x02)!
+    handle_incoming_json_payload(data);
+}
+
+void HalotWifiClient::handle_incoming_json_payload(const QByteArray& raw_bytes) {
+    const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
     ++status_.rx_packets;
-    status_.last_rx_epoch_ms = QDateTime::currentMSecsSinceEpoch();
+    status_.last_rx_epoch_ms = now_ms;
     status_.link_stale = false;
-    emit protocol_log("RX", msg);
+
+    // Application-layer RTT fallback (works even if printer ignores RFC 6455 Ping/Pong!)
+    if (last_req_sent_ms_ > 0 && now_ms >= last_req_sent_ms_) {
+        const double app_rtt = static_cast<double>(now_ms - last_req_sent_ms_);
+        if (app_rtt < 10000.0) status_.rtt_ms = app_rtt;
+        last_req_sent_ms_ = 0;
+    }
+
+    // Strip embedded-firmware trailing NUL ('\0') bytes & whitespace that break QJsonDocument::fromJson()!
+    QByteArray clean = raw_bytes;
+    clean.replace('\0', "");
+    clean = clean.trimmed();
+
+    const QString text = QString::fromUtf8(clean);
+    status_.last_rx_preview = text.left(180);
+    emit protocol_log("RX", text);
+
+    // Parse single JSON object or multiple concatenated JSON objects ({...}{...})
+    bool parsed_any = false;
     QJsonParseError pe;
-    const QJsonDocument doc = QJsonDocument::fromJson(msg.toUtf8(), &pe);
-    if (pe.error != QJsonParseError::NoError || !doc.isObject()) return;
-    parse_telemetry_json(doc.object());
+    const QJsonDocument doc = QJsonDocument::fromJson(clean, &pe);
+    if (pe.error == QJsonParseError::NoError && doc.isObject()) {
+        parse_telemetry_json(doc.object());
+        parsed_any = true;
+    } else {
+        int depth = 0;
+        int start = -1;
+        bool in_str = false;
+        bool esc = false;
+        for (int i = 0; i < clean.size(); ++i) {
+            const char ch = clean[i];
+            if (in_str) {
+                if (esc) esc = false;
+                else if (ch == '\\') esc = true;
+                else if (ch == '"') in_str = false;
+                continue;
+            }
+            if (ch == '"') { in_str = true; continue; }
+            if (ch == '{') {
+                if (depth == 0) start = i;
+                ++depth;
+            } else if (ch == '}' && depth > 0) {
+                --depth;
+                if (depth == 0 && start >= 0) {
+                    const QJsonDocument sub = QJsonDocument::fromJson(clean.mid(start, i - start + 1));
+                    if (sub.isObject()) {
+                        parse_telemetry_json(sub.object());
+                        parsed_any = true;
+                    }
+                    start = -1;
+                }
+            }
+        }
+    }
+
+    // Always emit status_updated on every RX packet so TX/RX, RTT & raw telemetry preview update live!
+    if (!parsed_any) {
+        status_.connected = is_connected();
+        emit status_updated(status_);
+    }
 }
 
 void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
-    const QJsonObject obj = root.value("data").isObject() ? root.value("data").toObject() : root;
+    // Collect root + any nested payload container ("data", "result", "info", "params", "status")
+    QVector<QJsonObject> objs;
+    objs.append(root);
+    for (const char* nested : {"data", "result", "info", "params", "status"}) {
+        if (root.value(nested).isObject()) objs.append(root.value(nested).toObject());
+    }
+
+    auto find_val = [&](std::initializer_list<const char*> keys, QJsonValue& out) -> bool {
+        for (const QJsonObject& o : objs) {
+            for (const char* k : keys) {
+                if (o.contains(k) && !o.value(k).isNull() && !o.value(k).isUndefined()) {
+                    out = o.value(k);
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
     const QString cmd = root.value("cmd").toString();
 
     if (root.contains("authOk")) {
-        status_.authenticated = root.value("authOk").toBool(true);
-        if (!status_.authenticated) {
-            emit error_message("Printer rejected authentication password/token.");
+        bool aok = true;
+        if (json_as_bool(root.value("authOk"), aok)) {
+            status_.authenticated = aok;
+            if (!aok) emit error_message("Printer rejected authentication password/token.");
         }
     }
 
     // Parse upload completion acknowledgement
     if (cmd == "CMD_UPLOAD_DONE" || root.contains("uploadOk")) {
-        const bool ok = root.value("uploadOk").toBool(true);
+        bool ok = true;
+        json_as_bool(root.value("uploadOk"), ok);
         const QString rmsg = root.value("message").toString(ok ? "Upload complete." : "Upload failed.");
         const QString rpath = root.value("file").toString("/mnt/UDISK/" + upload_filename_);
         const bool auto_start = upload_start_after_;
@@ -560,11 +878,10 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
         }
     }
 
-    // Parse file list payloads (handles array of objects or array of filename strings)
-    if (obj.contains("fileList") || obj.contains("files") || root.contains("fileList")) {
-        const QJsonArray arr = obj.contains("fileList") ? obj.value("fileList").toArray()
-                             : obj.contains("files")    ? obj.value("files").toArray()
-                                                        : root.value("fileList").toArray();
+    // Parse file list payloads across Halot firmware variants
+    QJsonValue fl_val;
+    if (find_val({"fileList", "files", "list"}, fl_val) && fl_val.isArray()) {
+        const QJsonArray arr = fl_val.toArray();
         remote_files_.clear();
         for (const QJsonValue& v : arr) {
             PrinterFileEntry fe;
@@ -573,71 +890,121 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
                 fe.name = QFileInfo(fe.full_path).fileName();
             } else if (v.isObject()) {
                 const QJsonObject fo = v.toObject();
-                fe.name = fo.value("name").toString(fo.value("fileName").toString());
+                fe.name = fo.value("name").toString(fo.value("fileName").toString(fo.value("filename").toString()));
                 fe.full_path = fo.value("path").toString("/mnt/UDISK/" + fe.name);
-                fe.size_bytes = static_cast<quint64>(fo.value("size").toDouble(0));
-                fe.layer_count = static_cast<uint32_t>(fo.value("layers").toInt(0));
+                double sz = 0.0;
+                int ly = 0;
+                if (json_as_double(fo.value("size"), sz)) fe.size_bytes = static_cast<quint64>(std::max(0.0, sz));
+                if (json_as_int(fo.value("layers"), ly) || json_as_int(fo.value("sliceLayerCount"), ly)) {
+                    fe.layer_count = static_cast<uint32_t>(std::max(0, ly));
+                }
             }
             if (!fe.name.isEmpty()) remote_files_.append(fe);
         }
         emit file_list_updated(remote_files_);
     }
 
-    // Parse telemetry keys across Halot firmware variants
-    bool touched_status = false;
-    if (obj.contains("machineName")) { status_.machine_name = obj.value("machineName").toString(); touched_status = true; }
-    if (obj.contains("model"))       { status_.machine_name = obj.value("model").toString(); touched_status = true; }
-    if (obj.contains("firmware"))    { status_.firmware = obj.value("firmware").toString(); touched_status = true; }
-    if (obj.contains("printStatus")) { status_.state = obj.value("printStatus").toString(); touched_status = true; }
-    else if (obj.contains("status")) { status_.state = obj.value("status").toString(); touched_status = true; }
+    // Type-safe telemetry extraction across Halot Box, Halot One, Halot Mage & Halot R6 firmwares
+    QJsonValue v;
+    double dv = 0.0;
+    int iv = 0;
+    bool bv = false;
 
-    if (obj.contains("fileName"))    { status_.active_file = obj.value("fileName").toString(); touched_status = true; }
-    if (obj.contains("curSliceLayer"))   { status_.current_layer = static_cast<uint32_t>(obj.value("curSliceLayer").toInt()); touched_status = true; }
-    if (obj.contains("totalSliceLayer")) { status_.total_layers  = static_cast<uint32_t>(obj.value("totalSliceLayer").toInt()); touched_status = true; }
-    if (obj.contains("progress"))        { status_.progress_percent = obj.value("progress").toDouble(); touched_status = true; }
-    else if (status_.total_layers > 0)   { status_.progress_percent = (100.0 * status_.current_layer) / status_.total_layers; }
-    if (obj.contains("printTime"))       { status_.elapsed_s = static_cast<uint32_t>(obj.value("printTime").toInt()); touched_status = true; }
-    if (obj.contains("remainTime"))      { status_.remaining_s = static_cast<uint32_t>(obj.value("remainTime").toInt()); touched_status = true; }
-    if (obj.contains("zPos"))            { status_.z_pos_mm = obj.value("zPos").toDouble(); touched_status = true; }
-    if (obj.contains("ledTemp"))         { status_.led_temp_c = obj.value("ledTemp").toDouble(); touched_status = true; }
-    if (obj.contains("vatTemp"))         { status_.vat_temp_c = obj.value("vatTemp").toDouble(); touched_status = true; }
-    if (obj.contains("uvOn"))            { status_.uv_light_on = obj.value("uvOn").toBool(); touched_status = true; }
-    if (obj.contains("uvPwm"))           { status_.uv_pwm = static_cast<uint32_t>(obj.value("uvPwm").toInt(255)); touched_status = true; }
-    if (obj.contains("fanRpm"))          { status_.fan_rpm = obj.value("fanRpm").toInt(); touched_status = true; }
-    if (obj.contains("wifiRssi"))        { status_.wifi_rssi_dbm = obj.value("wifiRssi").toInt(); touched_status = true; }
-    if (obj.contains("storageFreeMb"))   { status_.storage_free_mb = obj.value("storageFreeMb").toDouble(); touched_status = true; }
-    if (obj.contains("storageTotalMb"))  { status_.storage_total_mb = obj.value("storageTotalMb").toDouble(); touched_status = true; }
-    if (obj.contains("exposureSec"))     { status_.current_exposure_s = obj.value("exposureSec").toDouble(); touched_status = true; }
-    if (obj.contains("bottomExposureSec")) { status_.bottom_exposure_s = obj.value("bottomExposureSec").toDouble(); touched_status = true; }
-    if (obj.contains("lightOffSec"))     { status_.light_off_s = obj.value("lightOffSec").toDouble(); touched_status = true; }
-    if (obj.contains("liftHeightMm"))    { status_.lift_height_mm = obj.value("liftHeightMm").toDouble(); touched_status = true; }
-    if (obj.contains("liftSpeedMmM"))    { status_.lift_speed_mm_m = obj.value("liftSpeedMmM").toDouble(); touched_status = true; }
-
-    // If printer echoed our CMD_TELEMETRY_SYNC clientTimeMs, compute application-layer RTT too!
-    if (obj.contains("echoClientTimeMs")) {
-        const qint64 echoed = static_cast<qint64>(obj.value("echoClientTimeMs").toDouble(0.0));
+    if (find_val({"machineName", "model", "printerName", "deviceName"}, v) && v.isString()) {
+        status_.machine_name = v.toString();
+    }
+    if (find_val({"firmware", "version", "fwVersion", "sysVersion"}, v) && v.isString()) {
+        status_.firmware = v.toString();
+    }
+    if (find_val({"printStatus", "printState", "state", "status"}, v) && !v.isObject()) {
+        const QString ns = normalize_halot_state(v);
+        if (!ns.isEmpty()) status_.state = ns;
+    }
+    if (find_val({"fileName", "filename", "printFile", "curFile"}, v) && v.isString()) {
+        status_.active_file = v.toString();
+    }
+    if (find_val({"curSliceLayer", "curLayer", "currentLayer", "layer"}, v) && json_as_int(v, iv)) {
+        status_.current_layer = static_cast<uint32_t>(std::max(0, iv));
+    }
+    if (find_val({"totalSliceLayer", "sliceLayerCount", "layerCount", "totalLayer", "totalLayers"}, v) && json_as_int(v, iv)) {
+        status_.total_layers = static_cast<uint32_t>(std::max(0, iv));
+    }
+    if (find_val({"progress", "printProgress", "percent"}, v) && json_as_double(v, dv)) {
+        status_.progress_percent = dv;
+    } else if (status_.total_layers > 0) {
+        status_.progress_percent = (100.0 * status_.current_layer) / status_.total_layers;
+    }
+    if (find_val({"printTime", "printJobTime", "elapsedSec", "elapsedTime"}, v) && json_as_int(v, iv)) {
+        status_.elapsed_s = static_cast<uint32_t>(std::max(0, iv));
+    }
+    if (find_val({"remainTime", "printLeftTime", "leftTime", "remainingSec"}, v) && json_as_int(v, iv)) {
+        status_.remaining_s = static_cast<uint32_t>(std::max(0, iv));
+    }
+    if (find_val({"zPos", "zPosition", "curZ", "zHeight", "posZ"}, v) && json_as_double(v, dv)) {
+        status_.z_pos_mm = dv;
+    }
+    if (find_val({"ledTemp", "lightTemp", "temp", "temperature", "cpuTemp"}, v) && json_as_double(v, dv)) {
+        status_.led_temp_c = dv;
+    }
+    if (find_val({"vatTemp", "resinTemp", "boxTemp", "envTemp"}, v) && json_as_double(v, dv)) {
+        status_.vat_temp_c = dv;
+    }
+    if (find_val({"uvOn", "uvLight", "lightOn"}, v) && json_as_bool(v, bv)) {
+        status_.uv_light_on = bv;
+    }
+    if (find_val({"uvPwm", "lightPwm", "pwm"}, v) && json_as_int(v, iv)) {
+        status_.uv_pwm = static_cast<uint32_t>(std::clamp(iv, 0, 255));
+    }
+    if (find_val({"fanRpm", "fanSpeed"}, v) && json_as_int(v, iv)) {
+        status_.fan_rpm = std::max(0, iv);
+    }
+    if (find_val({"wifiRssi", "rssi", "signal"}, v) && json_as_int(v, iv)) {
+        status_.wifi_rssi_dbm = iv;
+    }
+    if (find_val({"storageFreeMb", "freeSpaceMb", "udiskFree"}, v) && json_as_double(v, dv)) {
+        status_.storage_free_mb = dv;
+    }
+    if (find_val({"storageTotalMb", "totalSpaceMb", "udiskTotal"}, v) && json_as_double(v, dv)) {
+        status_.storage_total_mb = dv;
+    }
+    if (find_val({"exposureSec", "exposureTime", "curExposure"}, v) && json_as_double(v, dv)) {
+        status_.current_exposure_s = dv;
+    }
+    if (find_val({"bottomExposureSec", "bottomExposureTime", "initExposure"}, v) && json_as_double(v, dv)) {
+        status_.bottom_exposure_s = dv;
+    }
+    if (find_val({"lightOffSec", "lightOffTime", "delayLight"}, v) && json_as_double(v, dv)) {
+        status_.light_off_s = dv;
+    }
+    if (find_val({"liftHeightMm", "liftHeight", "riseHeight"}, v) && json_as_double(v, dv)) {
+        status_.lift_height_mm = dv;
+    }
+    if (find_val({"liftSpeedMmM", "liftSpeed", "motorSpeed"}, v) && json_as_double(v, dv)) {
+        status_.lift_speed_mm_m = dv;
+    }
+    if (find_val({"echoClientTimeMs"}, v) && json_as_double(v, dv)) {
+        const qint64 echoed = static_cast<qint64>(dv);
         const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
         if (echoed > 0 && now_ms >= echoed) {
             status_.rtt_ms = static_cast<double>(now_ms - echoed);
         }
     }
 
-    if (touched_status) {
-        status_.connected = is_connected();
-        TelemetrySample smp;
-        smp.timestamp_ms = QDateTime::currentMSecsSinceEpoch();
-        smp.led_temp_c   = status_.led_temp_c;
-        smp.vat_temp_c   = status_.vat_temp_c;
-        smp.z_pos_mm     = status_.z_pos_mm;
-        smp.rtt_ms       = std::max(0.0, status_.rtt_ms);
-        smp.wifi_rssi_dbm= status_.wifi_rssi_dbm;
-        telemetry_history_.append(smp);
-        if (telemetry_history_.size() > 60) {
-            telemetry_history_.removeFirst();
-        }
-        emit telemetry_sample_recorded(smp);
-        emit status_updated(status_);
+    // Always record a live telemetry sample and emit status_updated so graph & UI ALWAYS update!
+    status_.connected = is_connected();
+    TelemetrySample smp;
+    smp.timestamp_ms  = QDateTime::currentMSecsSinceEpoch();
+    smp.led_temp_c    = status_.led_temp_c;
+    smp.vat_temp_c    = status_.vat_temp_c;
+    smp.z_pos_mm      = status_.z_pos_mm;
+    smp.rtt_ms        = std::max(0.0, status_.rtt_ms);
+    smp.wifi_rssi_dbm = status_.wifi_rssi_dbm;
+    telemetry_history_.append(smp);
+    if (telemetry_history_.size() > 60) {
+        telemetry_history_.removeFirst();
     }
+    emit telemetry_sample_recorded(smp);
+    emit status_updated(status_);
 }
 
 bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
@@ -1107,9 +1474,10 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
     if (cmd == "CMD_AUTH") {
         const QString pw = root.value("password").toString();
         const QString tk = root.value("token").toString();
-        const QString exp_tk = QString::fromLatin1(
+        const QString exp_des = compute_halot_des_token(required_password_);
+        const QString exp_md5 = QString::fromLatin1(
             QCryptographicHash::hash(required_password_.toUtf8(), QCryptographicHash::Md5).toHex());
-        c->authed = required_password_.isEmpty() || pw == required_password_ || tk == exp_tk;
+        c->authed = required_password_.isEmpty() || pw == required_password_ || tk == exp_des || tk == exp_md5;
         QJsonObject r;
         r["cmd"] = "CMD_AUTH_RESP";
         r["authOk"] = c->authed;
@@ -1117,7 +1485,7 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         return;
     }
 
-    if (cmd == "CMD_GET_STATUS") {
+    if (cmd == "CMD_GET_STATUS" || cmd == "GET_PRINT_STATUS") {
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_status_json()).toJson(QJsonDocument::Compact)));
     } else if (cmd == "CMD_TELEMETRY_SYNC") {
         const uint64_t seq = static_cast<uint64_t>(data.value("seq").toDouble(1.0));
@@ -1131,7 +1499,7 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         if (data.contains("liftSpeedMmM"))      sim_status_.lift_speed_mm_m    = std::clamp(data.value("liftSpeedMmM").toDouble(), 20.0, 300.0);
         if (data.contains("uvPwm"))             sim_status_.uv_pwm             = static_cast<uint32_t>(std::clamp(data.value("uvPwm").toInt(255), 0, 255));
         broadcast_status();
-    } else if (cmd == "CMD_GET_FILE_LIST") {
+    } else if (cmd == "CMD_GET_FILE_LIST" || cmd == "GET_PRINT_FILE_LIST") {
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_file_list_json()).toJson(QJsonDocument::Compact)));
     } else if (cmd == "CMD_PRINT_START") {
         const QString fn = data.value("fileName").toString(QFileInfo(data.value("file").toString()).fileName());

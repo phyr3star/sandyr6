@@ -66,6 +66,7 @@ struct HalotPrinterStatus {
     double rtt_ms = -1.0;          // Measured round-trip latency (ms)
     qint64 last_rx_epoch_ms = 0;   // Timestamp of last packet received from printer
     bool link_stale = false;       // True if no RX packet for > 3x heartbeat interval
+    QString last_rx_preview;       // Compact preview of latest raw JSON telemetry from printer
 };
 
 struct LivePrintParams {
@@ -91,8 +92,17 @@ enum class UploadTransport {
     HttpMultipart    = 1  // Sends local HTTP POST /upload multipart/form-data to http://ip:port/upload
 };
 
+enum class HalotProtocolDialect {
+    Auto           = 0, // Sends native Halot Box GET_PRINT_STATUS (+ DES token) & extended CMD_TELEMETRY_SYNC
+    HalotBoxNative = 1, // Strict Creality Halot Box JSON dialect (GET_PRINT_STATUS / GET_PRINT_FILE_LIST / PRINT_CTRL)
+    ExtendedSync   = 2  // Extended companion dialect (CMD_TELEMETRY_SYNC / CMD_GET_STATUS)
+};
+
 // Strictly checks if a host/IP belongs to RFC-1918 private LAN, link-local, or loopback (100% offline guard)
 bool is_local_lan_address(const QString& host_or_ip);
+
+// Creality Halot Box password token encoder: DES-ECB (key "61383830") + PKCS7 padding + Base64
+QString compute_halot_des_token(const QString& password);
 
 // Offline Creality Halot R6 Local WiFi Client (ws://<lan-ip>:18188 + UDP/LAN discovery + local uploader)
 class HalotWifiClient : public QObject {
@@ -112,6 +122,8 @@ public:
     int telemetry_interval_ms() const { return telemetry_interval_ms_; }
     void set_auto_reconnect(bool enabled) { auto_reconnect_ = enabled; }
     bool auto_reconnect() const { return auto_reconnect_; }
+    void set_protocol_dialect(HalotProtocolDialect dialect) { dialect_ = dialect; }
+    HalotProtocolDialect protocol_dialect() const { return dialect_; }
 
     bool is_connected() const { return ws_ && ws_->is_connected(); }
     const HalotPrinterStatus& status() const { return status_; }
@@ -166,6 +178,7 @@ private slots:
     void on_ws_connected();
     void on_ws_disconnected();
     void on_ws_text(const QString& msg);
+    void on_ws_binary(const QByteArray& data);
     void on_ws_pong(const QByteArray& payload);
     void on_ws_error(const QString& err);
     void on_poll_tick();
@@ -176,13 +189,16 @@ private slots:
 
 private:
     void send_cmd_json(const QJsonObject& obj);
+    void handle_incoming_json_payload(const QByteArray& raw_bytes);
     void parse_telemetry_json(const QJsonObject& obj);
+    QString current_auth_token() const;
     void start_http_multipart_upload(const QString& filename, const QByteArray& file_bytes, bool start_after);
 
     bool strict_lan_only_ = true;
     bool telemetry_enabled_ = true;
     int telemetry_interval_ms_ = 1000;
     bool auto_reconnect_ = false;
+    HalotProtocolDialect dialect_ = HalotProtocolDialect::Auto;
     bool user_requested_disconnect_ = false;
     HalotWebSocket* ws_ = nullptr;
     QTimer* poll_timer_ = nullptr;
@@ -197,6 +213,7 @@ private:
     QVector<PrinterFileEntry> remote_files_;
     QVector<TelemetrySample> telemetry_history_;
     qint64 last_ping_sent_ms_ = 0;
+    qint64 last_req_sent_ms_ = 0;
 
     // Chunked WebSocket upload state
     bool uploading_ = false;
