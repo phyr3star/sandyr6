@@ -309,6 +309,51 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
 
         // Live Telemetry Card
         val telCard = makeCard("Live Bidirectional Telemetry (No Upload Needed)")
+        val pollRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val liveCb = CheckBox(this).apply {
+            text = "Live"
+            isChecked = true
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#DDE4EF"))
+            setOnCheckedChangeListener { _, checked ->
+                wifi.updateTelemetryRate(wifi.telemetryIntervalMs, checked)
+            }
+        }
+        pollRow.addView(liveCb, lpWrap())
+        val rateSpecs = listOf("1.0s" to 1000L, "2.0s" to 2000L, "2.5s" to 2500L, "5.0s" to 5000L)
+        val rateBtns = ArrayList<Button>()
+        fun styleRateButtons(activeMs: Long) {
+            for (i in rateSpecs.indices) {
+                val sel = (rateSpecs[i].second == activeMs)
+                rateBtns[i].background = roundBg(if (sel) "#2F5D8C" else "#202834", if (sel) "#66B2FF" else "#334155")
+                rateBtns[i].setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#B5C2D6"))
+            }
+        }
+        for ((label, ms) in rateSpecs) {
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 11f
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setOnClickListener {
+                    wifi.updateTelemetryRate(ms, liveCb.isChecked)
+                    styleRateButtons(ms)
+                }
+            }
+            rateBtns.add(b)
+            pollRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) })
+        }
+        styleRateButtons(2500L)
+        telCard.addView(pollRow)
+
         linkBadge = TextView(this).apply {
             text = "Link: OFFLINE | TX: 0  RX: 0 | RTT: -- ms"
             textSize = 11.5f

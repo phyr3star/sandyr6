@@ -139,7 +139,7 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
 
     @Volatile var strictLanOnly: Boolean = true
     @Volatile var telemetryEnabled: Boolean = true
-    @Volatile var telemetryIntervalMs: Long = 1000L
+    @Volatile var telemetryIntervalMs: Long = 2500L
 
     private val ioExec = Executors.newCachedThreadPool()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()

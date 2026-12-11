@@ -232,7 +232,7 @@ private:
 
     bool strict_lan_only_ = true;
     bool telemetry_enabled_ = true;
-    int telemetry_interval_ms_ = 1000;
+    int telemetry_interval_ms_ = 2500;
     bool auto_reconnect_ = false;
     HalotProtocolDialect dialect_ = HalotProtocolDialect::Auto;
     bool user_requested_disconnect_ = false;

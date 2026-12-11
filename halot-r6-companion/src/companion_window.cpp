@@ -493,8 +493,10 @@ void CompanionWindow::setup_ui() {
     telemetry_rate_combo_->addItem("0.5 s", 500);
     telemetry_rate_combo_->addItem("1.0 s", 1000);
     telemetry_rate_combo_->addItem("2.0 s", 2000);
+    telemetry_rate_combo_->addItem("2.5 s", 2500);
     telemetry_rate_combo_->addItem("5.0 s", 5000);
-    telemetry_rate_combo_->setCurrentIndex(1);
+    telemetry_rate_combo_->setCurrentIndex(3);
+    wifi_->set_telemetry_interval_ms(2500);
     connect(telemetry_rate_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         wifi_->set_telemetry_interval_ms(telemetry_rate_combo_->itemData(idx).toInt());
     });
