@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
@@ -62,10 +63,29 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private lateinit var stateBadge: TextView
     private lateinit var tokenErrorBanner: TextView
     private lateinit var linkBadge: TextView
+    private lateinit var hudRemainingVal: TextView
+    private lateinit var hudRemainingSub: TextView
+    private lateinit var hudLayerVal: TextView
+    private lateinit var hudLayerSub: TextView
+    private lateinit var hudElapsedVal: TextView
+    private lateinit var hudElapsedSub: TextView
+    private lateinit var liveThumbView: ImageView
+    private lateinit var liveSliceView: ImageView
+    private lateinit var livePreviewCaption: TextView
+    private lateinit var btnLoadMatching: Button
     private lateinit var printProgBar: ProgressBar
     private lateinit var printProgText: TextView
     private lateinit var sparklineView: TelemetrySparklineView
     private lateinit var telemetryText: TextView
+    private var elapsedAccumMs: Long = 0L
+    private var elapsedSegStartMs: Long = -1L
+    private var elapsedRunning: Boolean = false
+    private var elapsedStateTag: String = "IDLE"
+    private var elapsedJobKey: String = ""
+    private var lastPrinterStatus: HalotPrinterStatus = HalotPrinterStatus()
+    private var docThumbBmp: Bitmap? = null
+    private var lastLivePreviewFile: String = ""
+    private var lastLivePreviewLayer: Int = -1
     private lateinit var liveExpEdit: EditText
     private lateinit var liveBotExpEdit: EditText
     private lateinit var liveBotLayersEdit: EditText
@@ -126,6 +146,14 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
     }
 
+    private val elapsedTickRunnable = object : Runnable {
+        override fun run() {
+            if (!elapsedRunning) return
+            refreshElapsedHud()
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
     private val openDocLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) loadCxdlpv4FromUri(uri)
     }
@@ -167,7 +195,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "Halot R6 Offline Companion"
+            text = "Halot R6 Offline Companion v0.5.1"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#E6EDF7"))
@@ -224,7 +252,9 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
 
     override fun onDestroy() {
         playingLayers = false
+        elapsedRunning = false
         mainHandler.removeCallbacks(playRunnable)
+        mainHandler.removeCallbacks(elapsedTickRunnable)
         wifi.disconnect()
         simulator.stop()
         bgExec.shutdownNow()
@@ -364,6 +394,55 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
         telCard.addView(linkBadge)
 
+        // Highlighted Hero Print HUD: Remaining Time, Current Layer & Pause-Synced Elapsed Timer
+        fun makeHudTile(title: String, valColor: String, borderColor: String, initVal: String, initSub: String): Triple<LinearLayout, TextView, TextView> {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = roundBg("#10151D", borderColor)
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+            }
+            box.addView(TextView(this).apply {
+                text = title
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#8FA4BD"))
+                gravity = Gravity.CENTER
+            })
+            val vTxt = TextView(this).apply {
+                text = initVal
+                textSize = 17f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(valColor))
+                gravity = Gravity.CENTER
+            }
+            val sTxt = TextView(this).apply {
+                text = initSub
+                textSize = 9.5f
+                setTextColor(Color.parseColor("#9BB0C9"))
+                gravity = Gravity.CENTER
+                maxLines = 1
+            }
+            box.addView(vTxt)
+            box.addView(sTxt)
+            return Triple(box, vTxt, sTxt)
+        }
+
+        val hudRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        val (remBox, remVal, remSub) = makeHudTile("REMAINING", "#66D9EF", "#2B5266", "--:--:--", "Idle")
+        val (layBox, layVal, laySub) = makeHudTile("LAYER", "#8EF0B4", "#265C3F", "0 / 0", "0.0%")
+        val (elaBox, elaVal, elaSub) = makeHudTile("ELAPSED", "#FFD180", "#664D24", "00:00:00", "IDLE")
+        hudRemainingVal = remVal; hudRemainingSub = remSub
+        hudLayerVal = layVal; hudLayerSub = laySub
+        hudElapsedVal = elaVal; hudElapsedSub = elaSub
+        hudRow.addView(remBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        hudRow.addView(layBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(5) })
+        hudRow.addView(elaBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(5) })
+        telCard.addView(hudRow)
+
         printProgBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
@@ -376,6 +455,56 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
         telCard.addView(printProgBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(16)).apply { topMargin = dp(6) })
         telCard.addView(printProgText)
+
+        // Live Print Preview Strip: Model Miniature + Currently Printing UV Layer Slice
+        val prevBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg("#10151D", "#2B3545")
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+        }
+        val prevImgsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        fun makePrevPane(label: String): Pair<LinearLayout, ImageView> {
+            val pane = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            pane.addView(TextView(this).apply {
+                text = label
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#8FA4BD"))
+                setPadding(0, 0, 0, dp(3))
+            })
+            val iv = ImageView(this).apply {
+                setBackgroundColor(Color.parseColor("#080B10"))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            pane.addView(iv, LinearLayout.LayoutParams(dp(116), dp(116)))
+            return pane to iv
+        }
+        val (thumbPane, thumbIv) = makePrevPane("Model Miniature")
+        val (slicePane, sliceIv) = makePrevPane("Active Layer Slice")
+        liveThumbView = thumbIv
+        liveSliceView = sliceIv
+        prevImgsRow.addView(thumbPane, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        prevImgsRow.addView(slicePane, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+        prevBox.addView(prevImgsRow)
+
+        livePreviewCaption = TextView(this).apply {
+            text = "Open or upload the .cxdlpv4 being printed to see its 3D miniature and real-time UV layer slice.\n(Halot R6 :18188 does not stream thumbnails back from printer flash.)"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#B5C6DC"))
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        btnLoadMatching = makeBtn("Open Matching .cxdlpv4...", "#2C6AA0") {
+            openDocLauncher.launch(arrayOf("*/*"))
+        }
+        prevBox.addView(livePreviewCaption)
+        prevBox.addView(btnLoadMatching, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        telCard.addView(prevBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         sparklineView = TelemetrySparklineView(this)
         telCard.addView(sparklineView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96)).apply { topMargin = dp(6) })
@@ -760,7 +889,14 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
                         formatDuration(obj.optInt("printTimeS")),
                         obj.optDouble("volumeMl"), obj.optDouble("weightG")
                     )
-                    if (thumbBmp != null) thumbView.setImageBitmap(thumbBmp)
+                    if (thumbBmp != null) {
+                        docThumbBmp = thumbBmp
+                        thumbView.setImageBitmap(thumbBmp)
+                    } else {
+                        docThumbBmp = null
+                    }
+                    lastLivePreviewLayer = -1
+                    refreshLivePrintPreview(lastPrinterStatus, force = true)
 
                     patchExpEdit.setText(String.format(Locale.US, "%.2f", obj.optDouble("exposureS", 2.0)))
                     patchBotExpEdit.setText(String.format(Locale.US, "%.1f", obj.optDouble("bottomExposureS", 25.0)))
@@ -899,7 +1035,17 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
 
     override fun onConnectionChanged(connected: Boolean, message: String) {
         mainHandler.post {
-            if (!connected) liveParamsSyncedOnce = false
+            if (!connected) {
+                liveParamsSyncedOnce = false
+                if (elapsedRunning && elapsedSegStartMs >= 0L) {
+                    elapsedAccumMs += (SystemClock.elapsedRealtime() - elapsedSegStartMs).coerceAtLeast(0L)
+                    elapsedRunning = false
+                    elapsedSegStartMs = -1L
+                }
+                mainHandler.removeCallbacks(elapsedTickRunnable)
+                elapsedStateTag = "OFFLINE"
+                refreshElapsedHud()
+            }
             connectBtn.text = if (connected) "Disconnect" else "Connect"
             connectBtn.background = roundBg(if (connected) "#8A2C2C" else "#2B7A4B")
             updateControlStates(connected)
@@ -917,6 +1063,9 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
 
     override fun onStatusUpdated(st: HalotPrinterStatus, history: List<TelemetrySample>) {
         mainHandler.post {
+            lastPrinterStatus = st
+            updateElapsedTimerFromStatus(st)
+
             val upper = st.state.uppercase(Locale.US)
             stateBadge.text = if (st.connected) "${st.machineName} — $upper" else upper
             val (bg, fg) = when {
@@ -949,6 +1098,29 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
             printProgBar.progress = (st.progressPercent * 10.0).toInt().coerceIn(0, 1000)
             printProgText.text = String.format(Locale.US, "%.1f%% (Layer %d / %d)", st.progressPercent, st.currentLayer, st.totalLayers)
             sparklineView.setSamples(history)
+
+            // Update Highlighted Hero Print HUD
+            val activePrint = (st.state == "Printing" || st.state == "Paused")
+            hudRemainingVal.text = if (activePrint || st.remainingSec > 0) formatClock(st.remainingSec) else "--:--:--"
+            hudRemainingSub.text = when {
+                st.state == "Paused" -> "Paused"
+                activePrint -> baseFileName(st.activeFile).ifEmpty { "Printing" }
+                else -> st.state
+            }
+            hudLayerVal.text = "${st.currentLayer} / ${st.totalLayers}"
+            val zCur = if (st.layerThicknessMm > 0.0 && st.currentLayer > 0) st.currentLayer * st.layerThicknessMm else 0.0
+            hudLayerSub.text = if (zCur > 0.0) {
+                String.format(Locale.US, "%.1f%% • Z %.2fmm", st.progressPercent, zCur)
+            } else {
+                String.format(Locale.US, "%.1f%%", st.progressPercent)
+            }
+            refreshElapsedHud()
+            refreshLivePrintPreview(st, force = false)
+            btnPause.text = when (st.state) {
+                "Paused" -> "Resume Print"
+                "Printing" -> "Pause Print"
+                else -> "Pause / Resume"
+            }
 
             if (st.connected && !st.tokenError && !liveParamsSyncedOnce && st.hasPrintParams && st.exposureSec > 0.0) {
                 liveParamsSyncedOnce = true
@@ -1193,6 +1365,189 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    private fun currentElapsedSeconds(): Int {
+        var total = elapsedAccumMs
+        if (elapsedRunning && elapsedSegStartMs >= 0L) {
+            total += (SystemClock.elapsedRealtime() - elapsedSegStartMs).coerceAtLeast(0L)
+        }
+        return (total / 1000L).coerceAtLeast(0L).toInt()
+    }
+
+    private fun updateElapsedTimerFromStatus(st: HalotPrinterStatus) {
+        val now = SystemClock.elapsedRealtime()
+        if (!st.connected) {
+            if (elapsedRunning && elapsedSegStartMs >= 0L) {
+                elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                elapsedRunning = false
+                elapsedSegStartMs = -1L
+            }
+            mainHandler.removeCallbacks(elapsedTickRunnable)
+            elapsedStateTag = "OFFLINE"
+            return
+        }
+
+        val jobKey = "${baseFileName(st.activeFile).lowercase(Locale.US)}#${st.totalLayers}"
+        when (st.state) {
+            "Printing" -> {
+                val isNewJob = (elapsedStateTag == "IDLE" || elapsedStateTag == "DONE" || elapsedStateTag == "STOPPED") ||
+                    (st.activeFile.isNotEmpty() && elapsedJobKey.isNotEmpty() && jobKey != elapsedJobKey)
+                if (isNewJob) {
+                    elapsedAccumMs = 0L
+                    elapsedJobKey = jobKey
+                }
+                if (!elapsedRunning) {
+                    elapsedSegStartMs = now
+                    elapsedRunning = true
+                    mainHandler.removeCallbacks(elapsedTickRunnable)
+                    mainHandler.postDelayed(elapsedTickRunnable, 1000L)
+                }
+                elapsedStateTag = "TICKING"
+            }
+            "Paused" -> {
+                if (elapsedRunning && elapsedSegStartMs >= 0L) {
+                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                    elapsedRunning = false
+                    elapsedSegStartMs = -1L
+                }
+                mainHandler.removeCallbacks(elapsedTickRunnable)
+                elapsedStateTag = "PAUSED"
+            }
+            "Finished", "Completed" -> {
+                if (elapsedRunning && elapsedSegStartMs >= 0L) {
+                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                    elapsedRunning = false
+                    elapsedSegStartMs = -1L
+                }
+                mainHandler.removeCallbacks(elapsedTickRunnable)
+                elapsedStateTag = "DONE"
+            }
+            "Stopped", "Error" -> {
+                if (elapsedRunning && elapsedSegStartMs >= 0L) {
+                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                    elapsedRunning = false
+                    elapsedSegStartMs = -1L
+                }
+                mainHandler.removeCallbacks(elapsedTickRunnable)
+                elapsedStateTag = st.state.uppercase(Locale.US)
+            }
+            else -> {
+                if (elapsedRunning && elapsedSegStartMs >= 0L) {
+                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                    elapsedRunning = false
+                    elapsedSegStartMs = -1L
+                }
+                mainHandler.removeCallbacks(elapsedTickRunnable)
+                if (st.activeFile.isEmpty()) {
+                    elapsedAccumMs = 0L
+                    elapsedJobKey = ""
+                }
+                elapsedStateTag = "IDLE"
+            }
+        }
+    }
+
+    private fun refreshElapsedHud() {
+        hudElapsedVal.text = formatClock(currentElapsedSeconds())
+        hudElapsedSub.text = elapsedStateTag
+        val col = when (elapsedStateTag) {
+            "TICKING" -> "#8EF0B4"
+            "PAUSED" -> "#FFE082"
+            else -> "#9BB0C9"
+        }
+        hudElapsedSub.setTextColor(Color.parseColor(col))
+    }
+
+    private fun refreshLivePrintPreview(st: HalotPrinterStatus, force: Boolean) {
+        val active = (st.state == "Printing" || st.state == "Paused")
+        val printerBase = baseFileName(st.activeFile)
+        val matched = docLoaded && active && printerBase.isNotEmpty() &&
+            printerBase.equals(docFileName, ignoreCase = true)
+
+        if (active && !matched) {
+            liveThumbView.setImageDrawable(null)
+            liveSliceView.setImageDrawable(null)
+            livePreviewCaption.text =
+                "Printing: ${printerBase.ifEmpty { "(unknown)" }} (Layer ${st.currentLayer} / ${st.totalLayers})\n" +
+                "Open the matching local .cxdlpv4 file to show the 3D miniature and active UV layer slice.\n" +
+                "(Halot R6 :18188 does not stream thumbnails back from printer flash.)"
+            btnLoadMatching.visibility = View.VISIBLE
+            lastLivePreviewLayer = -1
+            return
+        }
+
+        if (!docLoaded) {
+            liveThumbView.setImageDrawable(null)
+            liveSliceView.setImageDrawable(null)
+            livePreviewCaption.text =
+                "No .cxdlpv4 loaded. Open a .cxdlpv4 file to show the 3D model miniature and track the active UV layer slice."
+            btnLoadMatching.visibility = View.VISIBLE
+            lastLivePreviewLayer = -1
+            return
+        }
+
+        liveThumbView.setImageBitmap(docThumbBmp)
+        btnLoadMatching.visibility = if (matched) View.GONE else View.VISIBLE
+
+        val targetIdx = if (matched && docLayerCount > 0) {
+            (if (st.currentLayer > 0) st.currentLayer - 1 else 0).coerceIn(0, docLayerCount - 1)
+        } else 0
+
+        if (!force && lastLivePreviewFile == docFileName && lastLivePreviewLayer == targetIdx) {
+            return
+        }
+        lastLivePreviewFile = docFileName
+        lastLivePreviewLayer = targetIdx
+
+        if (docLayerCount <= 0) return
+        val fileSnapshot = docFileName
+        val layerCountSnap = docLayerCount
+        bgExec.execute {
+            val raw = HalotNative.renderLayerArgb(targetIdx, 240)
+            val metaJson = HalotNative.getLayerMetaJson(targetIdx)
+            if (raw == null || raw.size <= 5) return@execute
+            val w = raw[0]
+            val h = raw[1]
+            val areaMm2 = raw[4] / 100.0
+            val bmp = Bitmap.createBitmap(raw, 5, w, w, h, Bitmap.Config.ARGB_8888)
+            val meta = JSONObject(metaJson)
+            mainHandler.post {
+                if (!docLoaded || docFileName != fileSnapshot) return@post
+                liveSliceView.setImageBitmap(bmp)
+                val zMm = meta.optDouble("zMm", 0.0)
+                val expS = meta.optDouble("exposureS", 0.0)
+                livePreviewCaption.text = if (matched) {
+                    String.format(
+                        Locale.US,
+                        "LIVE SYNCED: %s\nActive Slice: Layer %d / %d (Z=%.2fmm) | Area %.1f mm² | Exp %.2fs",
+                        fileSnapshot, targetIdx + 1, layerCountSnap, zMm, areaMm2, expS
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        "Loaded Locally (Idle): %s\nLayer 1 / %d ready (Z=%.2fmm, Area %.1f mm²). Auto-syncs when printed.",
+                        fileSnapshot, layerCountSnap, zMm, areaMm2
+                    )
+                }
+            }
+        }
+    }
+
+    private fun baseFileName(path: String): String {
+        val t = path.trim()
+        val slash = t.lastIndexOf('/')
+        val bslash = t.lastIndexOf('\\')
+        val idx = max(slash, bslash)
+        return if (idx >= 0 && idx + 1 < t.length) t.substring(idx + 1) else t
+    }
+
+    private fun formatClock(sec: Int): String {
+        val s = sec.coerceAtLeast(0)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val r = s % 60
+        return String.format(Locale.US, "%02d:%02d:%02d", h, m, r)
+    }
 
     private fun formatDuration(sec: Int): String {
         val h = sec / 3600

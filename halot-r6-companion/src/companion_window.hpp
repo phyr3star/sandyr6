@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -88,6 +89,10 @@ private:
     void refresh_document_ui();
     void render_layer(uint32_t idx);
     void update_layer_pixmap();
+    void update_elapsed_timer_from_status(const HalotPrinterStatus& st);
+    void refresh_elapsed_hud();
+    void refresh_live_print_preview(const HalotPrinterStatus& st, bool force = false);
+    uint64_t current_elapsed_seconds() const;
     void update_control_enabled_states(bool connected);
     void load_settings();
     void save_settings() const;
@@ -139,6 +144,26 @@ private:
     QLabel* printer_state_badge_ = nullptr;
     QLabel* token_error_banner_ = nullptr;
     QLabel* link_telemetry_badge_ = nullptr;
+    QLabel* hud_remaining_val_ = nullptr;
+    QLabel* hud_remaining_sub_ = nullptr;
+    QLabel* hud_layer_val_ = nullptr;
+    QLabel* hud_layer_sub_ = nullptr;
+    QLabel* hud_elapsed_val_ = nullptr;
+    QLabel* hud_elapsed_sub_ = nullptr;
+    QLabel* live_thumb_label_ = nullptr;
+    QLabel* live_slice_label_ = nullptr;
+    QLabel* live_preview_caption_ = nullptr;
+    QPushButton* btn_load_matching_ = nullptr;
+    QTimer* elapsed_tick_timer_ = nullptr;
+    QElapsedTimer elapsed_seg_clock_;
+    qint64 elapsed_accum_ms_ = 0;
+    bool elapsed_running_ = false;
+    QString elapsed_state_tag_ = "IDLE";
+    QString elapsed_job_key_;
+    QString last_live_preview_file_;
+    int last_live_preview_layer_ = -1;
+    QImage doc_thumb_img_;
+    HalotPrinterStatus last_status_{};
     QCheckBox* live_telemetry_cb_ = nullptr;
     QCheckBox* auto_reconnect_cb_ = nullptr;
     QComboBox* telemetry_rate_combo_ = nullptr;

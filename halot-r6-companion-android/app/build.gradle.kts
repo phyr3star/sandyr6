@@ -12,8 +12,8 @@ android {
         applicationId = "com.stlclo.halotcompanion"
         minSdk = 26
         targetSdk = 35 // Android 15 (vivo V60 Lite 5G / Funtouch OS 15)
-        versionCode = 2
-        versionName = "0.5-android"
+        versionCode = 3
+        versionName = "0.5.1-android"
 
         ndk {
             // Strictly arm64-v8a for MediaTek Dimensity 7360-Turbo (4x Cortex-A78 @ 2.5GHz + 4x Cortex-A55 @ 2.0GHz)

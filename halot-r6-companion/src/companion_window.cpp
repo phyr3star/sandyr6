@@ -171,6 +171,10 @@ CompanionWindow::CompanionWindow(QWidget* parent)
     play_timer_ = new QTimer(this);
     play_timer_->setInterval(90);
 
+    elapsed_tick_timer_ = new QTimer(this);
+    elapsed_tick_timer_->setInterval(1000);
+    connect(elapsed_tick_timer_, &QTimer::timeout, this, &CompanionWindow::refresh_elapsed_hud);
+
     connect(play_timer_, &QTimer::timeout, this, &CompanionWindow::on_play_tick);
     connect(wifi_, &HalotWifiClient::connection_changed, this, &CompanionWindow::on_connection_changed);
     connect(wifi_, &HalotWifiClient::token_error_received, this, &CompanionWindow::on_token_error);
@@ -525,11 +529,86 @@ void CompanionWindow::setup_ui() {
     link_telemetry_badge_->setStyleSheet("background: #171d26; color: #9ec4f0; padding: 4px 6px; border-radius: 3px; font-weight: bold;");
     tel_v->addWidget(link_telemetry_badge_);
 
+    // Hero Print HUD: Highlighted Remaining Time, Current Layer & Pause-Synced Elapsed Timer
+    auto make_hud_tile = [](const QString& title, const QString& val_color, const QString& border_color,
+                            QLabel*& out_val, QLabel*& out_sub) -> QFrame* {
+        auto* card = new QFrame();
+        card->setStyleSheet(QString(
+            "QFrame { background: #10151d; border: 1px solid %1; border-radius: 6px; }").arg(border_color));
+        auto* vl = new QVBoxLayout(card);
+        vl->setContentsMargins(8, 6, 8, 6);
+        vl->setSpacing(2);
+        auto* tl = new QLabel(title);
+        tl->setStyleSheet("border: none; color: #8fa4bd; font-size: 10px; font-weight: bold; letter-spacing: 0.6px;");
+        tl->setAlignment(Qt::AlignCenter);
+        out_val = new QLabel("--");
+        out_val->setStyleSheet(QString("border: none; color: %1; font-size: 20px; font-weight: bold;").arg(val_color));
+        out_val->setAlignment(Qt::AlignCenter);
+        out_sub = new QLabel("Idle");
+        out_sub->setStyleSheet("border: none; color: #9bb0c9; font-size: 10px;");
+        out_sub->setAlignment(Qt::AlignCenter);
+        vl->addWidget(tl);
+        vl->addWidget(out_val);
+        vl->addWidget(out_sub);
+        return card;
+    };
+
+    auto* hud_row = new QHBoxLayout();
+    hud_row->setSpacing(6);
+    hud_row->addWidget(make_hud_tile("REMAINING TIME", "#66d9ef", "#2b5266", hud_remaining_val_, hud_remaining_sub_), 1);
+    hud_row->addWidget(make_hud_tile("CURRENT LAYER",  "#8ef0b4", "#265c3f", hud_layer_val_,     hud_layer_sub_),     1);
+    hud_row->addWidget(make_hud_tile("ELAPSED (PRINT)", "#ffd180", "#664d24", hud_elapsed_val_,   hud_elapsed_sub_),   1);
+    hud_remaining_val_->setText("--:--:--");
+    hud_layer_val_->setText("0 / 0");
+    hud_elapsed_val_->setText("00:00:00");
+    hud_elapsed_sub_->setText("IDLE");
+    tel_v->addLayout(hud_row);
+
     print_prog_bar_ = new QProgressBar();
     print_prog_bar_->setRange(0, 1000);
     print_prog_bar_->setValue(0);
     print_prog_bar_->setFormat("0.0%");
     tel_v->addWidget(print_prog_bar_);
+
+    // Live Print Preview Strip: Model Miniature + Currently Printing Layer Slice
+    auto* prev_frame = new QFrame();
+    prev_frame->setStyleSheet("QFrame { background: #10151d; border: 1px solid #2b3545; border-radius: 6px; }");
+    auto* prev_row = new QHBoxLayout(prev_frame);
+    prev_row->setContentsMargins(8, 6, 8, 6);
+    prev_row->setSpacing(8);
+
+    auto make_preview_slot = [](const QString& title, QLabel*& out_img) -> QVBoxLayout* {
+        auto* vl = new QVBoxLayout();
+        vl->setSpacing(2);
+        auto* tl = new QLabel(title);
+        tl->setAlignment(Qt::AlignCenter);
+        tl->setStyleSheet("border: none; color: #8fa4bd; font-size: 10px; font-weight: bold;");
+        out_img = new QLabel("No Preview");
+        out_img->setFixedSize(108, 108);
+        out_img->setAlignment(Qt::AlignCenter);
+        out_img->setStyleSheet("background: #080b10; border: 1px solid #2c3544; border-radius: 4px; color: #67778c; font-size: 10px;");
+        vl->addWidget(tl);
+        vl->addWidget(out_img);
+        return vl;
+    };
+    prev_row->addLayout(make_preview_slot("Model Miniature", live_thumb_label_));
+    prev_row->addLayout(make_preview_slot("Active Layer Slice", live_slice_label_));
+
+    auto* prev_info_v = new QVBoxLayout();
+    prev_info_v->setSpacing(4);
+    live_preview_caption_ = new QLabel(
+        "Live Miniature & Active Layer Slice\n"
+        "Open or upload the .cxdlpv4 file being printed to view the 3D miniature and real-time UV layer mask.\n"
+        "(Halot R6 WiFi protocol :18188 does not stream thumbnails back from printer flash.)");
+    live_preview_caption_->setWordWrap(true);
+    live_preview_caption_->setStyleSheet("border: none; color: #b5c6dc; font-size: 11px;");
+    btn_load_matching_ = new QPushButton("Open Matching .cxdlpv4...");
+    btn_load_matching_->setStyleSheet("background-color: #2c6aa0; font-weight: bold;");
+    connect(btn_load_matching_, &QPushButton::clicked, this, &CompanionWindow::on_open_cxdlpv4);
+    prev_info_v->addWidget(live_preview_caption_, 1);
+    prev_info_v->addWidget(btn_load_matching_);
+    prev_row->addLayout(prev_info_v, 1);
+    tel_v->addWidget(prev_frame);
 
     telemetry_graph_ = new TelemetryGraphWidget();
     tel_v->addWidget(telemetry_graph_);
@@ -793,7 +872,9 @@ void CompanionWindow::refresh_document_ui() {
         crc_badge_->setText(QString("CRC32 OK (0x%1)").arg(inf.stored_crc32, 8, 16, QChar('0')));
         crc_badge_->setStyleSheet("padding: 3px 8px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
     } else {
-        crc_badge_->setText("CRC32 MISMATCH!");
+        crc_badge_->setText(QString("CRC32 MISMATCH (0x%1 != 0x%2)")
+            .arg(inf.stored_crc32, 8, 16, QChar('0'))
+            .arg(inf.computed_crc32, 8, 16, QChar('0')));
         crc_badge_->setStyleSheet("padding: 3px 8px; border-radius: 4px; background: #7a1f1f; color: #ffcdd2; font-weight: bold;");
     }
 
@@ -823,10 +904,14 @@ void CompanionWindow::refresh_document_ui() {
                                  static_cast<int>(inf.preview_small_h));
     }
     if (!thumb.isNull()) {
+        doc_thumb_img_ = thumb;
         thumb_label_->setPixmap(QPixmap::fromImage(thumb).scaled(124, 124, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     } else {
+        doc_thumb_img_ = QImage();
         thumb_label_->setText("No Preview");
     }
+    last_live_preview_layer_ = -1;
+    refresh_live_print_preview(last_status_, true);
 
     // Populate patcher spinboxes with file's current settings
     patch_exp_spin_->setValue(prm.normal_exposure_s > 0.0f ? prm.normal_exposure_s : 2.0f);
@@ -1142,7 +1227,16 @@ void CompanionWindow::on_token_error(const QString& detail) {
 }
 
 void CompanionWindow::on_connection_changed(bool connected, const QString& msg) {
-    if (!connected) live_params_synced_once_ = false;
+    if (!connected) {
+        live_params_synced_once_ = false;
+        if (elapsed_running_) {
+            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_running_ = false;
+        }
+        elapsed_tick_timer_->stop();
+        elapsed_state_tag_ = "OFFLINE";
+        refresh_elapsed_hud();
+    }
     connect_btn_->setText(connected ? "Disconnect" : "Connect");
     connect_btn_->setStyleSheet(connected
         ? "background-color: #8a2c2c; font-weight: bold; padding: 5px 14px;"
@@ -1172,6 +1266,9 @@ void CompanionWindow::update_control_enabled_states(bool connected) {
 }
 
 void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
+    last_status_ = st;
+    update_elapsed_timer_from_status(st);
+
     const QString upper = st.state.toUpper();
     printer_state_badge_->setText(st.connected ? (st.machine_name + " — " + upper) : upper);
 
@@ -1221,6 +1318,26 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
     print_prog_bar_->setFormat(QString("%1%  (Layer %2 / %3)")
         .arg(st.progress_percent, 0, 'f', 1).arg(st.current_layer).arg(st.total_layers));
 
+    // Update Hero Print HUD tiles
+    if (hud_remaining_val_) {
+        const bool active = (st.state == "Printing" || st.state == "Paused");
+        hud_remaining_val_->setText((active || st.remaining_s > 0) ? fmt_duration(st.remaining_s) : "--:--:--");
+        hud_remaining_sub_->setText(active
+            ? (st.state == "Paused" ? "Paused" : (st.active_file.isEmpty() ? "Printing" : QFileInfo(st.active_file).fileName()))
+            : st.state);
+    }
+    if (hud_layer_val_) {
+        hud_layer_val_->setText(QString("%1 / %2").arg(st.current_layer).arg(st.total_layers));
+        const double z_cur = (st.has_z_pos && st.z_pos_mm > 0.0)
+            ? st.z_pos_mm
+            : (st.layer_thickness_mm > 0.0 ? st.current_layer * st.layer_thickness_mm : 0.0);
+        hud_layer_sub_->setText(z_cur > 0.0
+            ? QString("%1%  •  Z %2 mm").arg(st.progress_percent, 0, 'f', 1).arg(z_cur, 0, 'f', 2)
+            : QString("%1%").arg(st.progress_percent, 0, 'f', 1));
+    }
+    refresh_elapsed_hud();
+    refresh_live_print_preview(st, false);
+
     const QString z_str    = st.has_z_pos    ? QString("%1 mm").arg(st.z_pos_mm, 0, 'f', 2) : "N/A";
     const QString led_str  = st.has_led_temp ? QString("%1 C").arg(st.led_temp_c, 0, 'f', 1) : "N/A";
     const QString vat_str  = st.has_vat_temp ? QString("%1 C").arg(st.vat_temp_c, 0, 'f', 1) : "N/A";
@@ -1250,7 +1367,7 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
         .arg(st.active_file.isEmpty() ? "--" : st.active_file)
         .arg(lh_str)
         .arg(st.current_layer).arg(st.total_layers).arg(st.progress_percent, 0, 'f', 1)
-        .arg(fmt_duration(st.elapsed_s), fmt_duration(st.remaining_s))
+        .arg(fmt_duration(current_elapsed_seconds()), fmt_duration(st.remaining_s))
         .arg(exp_str)
         .arg(z_str, led_str, vat_str, uv_str, fan_str, stor_str)
         .arg(st.last_rx_preview.isEmpty() ? "--" : st.last_rx_preview));
@@ -1284,6 +1401,195 @@ void CompanionWindow::on_upload_finished(bool ok, const QString& msg) {
 void CompanionWindow::on_protocol_log(const QString& dir, const QString& payload) {
     const QString ts = QDateTime::currentDateTime().toString("HH:mm:ss");
     console_log_->appendPlainText(QString("[%1] [%2] %3").arg(ts, dir, payload));
+}
+
+uint64_t CompanionWindow::current_elapsed_seconds() const {
+    qint64 total_ms = elapsed_accum_ms_;
+    if (elapsed_running_) {
+        total_ms += elapsed_seg_clock_.elapsed();
+    }
+    return static_cast<uint64_t>(std::max<qint64>(0, total_ms / 1000));
+}
+
+void CompanionWindow::update_elapsed_timer_from_status(const HalotPrinterStatus& st) {
+    if (!st.connected) {
+        if (elapsed_running_) {
+            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_running_ = false;
+        }
+        elapsed_tick_timer_->stop();
+        elapsed_state_tag_ = "OFFLINE";
+        return;
+    }
+
+    const QString job_key = QFileInfo(st.active_file).fileName().toLower() + "#" + QString::number(st.total_layers);
+    if (st.state == "Printing") {
+        const bool is_new_job = (elapsed_state_tag_ == "IDLE" || elapsed_state_tag_ == "DONE" ||
+                                 elapsed_state_tag_ == "STOPPED") ||
+                                (!st.active_file.isEmpty() && !elapsed_job_key_.isEmpty() &&
+                                 job_key != elapsed_job_key_);
+        if (is_new_job) {
+            elapsed_accum_ms_ = (st.elapsed_s > 0) ? static_cast<qint64>(st.elapsed_s) * 1000 : 0;
+            elapsed_job_key_ = job_key;
+        } else if (elapsed_accum_ms_ == 0 && !elapsed_running_ && st.elapsed_s > 0) {
+            elapsed_accum_ms_ = static_cast<qint64>(st.elapsed_s) * 1000;
+        }
+        if (!elapsed_running_) {
+            elapsed_seg_clock_.start();
+            elapsed_running_ = true;
+            elapsed_tick_timer_->start();
+        }
+        elapsed_state_tag_ = "TICKING";
+    } else if (st.state == "Paused") {
+        if (elapsed_running_) {
+            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_running_ = false;
+        }
+        elapsed_tick_timer_->stop();
+        elapsed_state_tag_ = "PAUSED";
+    } else if (st.state == "Finished" || st.state == "Completed") {
+        if (elapsed_running_) {
+            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_running_ = false;
+        }
+        elapsed_tick_timer_->stop();
+        elapsed_state_tag_ = "DONE";
+    } else if (st.state == "Stopped" || st.state == "Error") {
+        if (elapsed_running_) {
+            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_running_ = false;
+        }
+        elapsed_tick_timer_->stop();
+        elapsed_state_tag_ = st.state.toUpper();
+    } else {
+        // Idle
+        if (elapsed_running_) {
+            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_running_ = false;
+        }
+        elapsed_tick_timer_->stop();
+        if (st.active_file.isEmpty()) {
+            elapsed_accum_ms_ = 0;
+            elapsed_job_key_.clear();
+        }
+        elapsed_state_tag_ = "IDLE";
+    }
+}
+
+void CompanionWindow::refresh_elapsed_hud() {
+    if (!hud_elapsed_val_ || !hud_elapsed_sub_) return;
+    hud_elapsed_val_->setText(fmt_duration(current_elapsed_seconds()));
+    hud_elapsed_sub_->setText(elapsed_state_tag_);
+    const QString col = (elapsed_state_tag_ == "TICKING") ? "#8ef0b4"
+                      : (elapsed_state_tag_ == "PAUSED")  ? "#ffe082"
+                      : "#9bb0c9";
+    hud_elapsed_sub_->setStyleSheet(QString("border: none; color: %1; font-size: 10px; font-weight: bold;").arg(col));
+}
+
+void CompanionWindow::refresh_live_print_preview(const HalotPrinterStatus& st, bool force) {
+    if (!live_thumb_label_ || !live_slice_label_ || !live_preview_caption_) return;
+
+    const bool active = (st.state == "Printing" || st.state == "Paused");
+    const QString printer_base = QFileInfo(st.active_file).fileName();
+    const QString doc_base = doc_.is_loaded() ? QString::fromStdString(doc_.file_name()) : QString();
+    const bool matched = doc_.is_loaded() && active && !printer_base.isEmpty() &&
+                         (printer_base.compare(doc_base, Qt::CaseInsensitive) == 0);
+
+    if (active && !matched) {
+        live_thumb_label_->setPixmap(QPixmap());
+        live_thumb_label_->setText("Not Loaded");
+        live_slice_label_->setPixmap(QPixmap());
+        live_slice_label_->setText("Layer " + QString::number(st.current_layer));
+        live_preview_caption_->setText(QString(
+            "Printing: %1 (Layer %2 / %3)\n"
+            "Open the matching local .cxdlpv4 file to display its 3D miniature and live UV layer slice.\n"
+            "(Halot R6 WiFi :18188 does not transfer thumbnails/layers back from printer flash.)")
+            .arg(printer_base.isEmpty() ? "(unknown)" : printer_base)
+            .arg(st.current_layer).arg(st.total_layers));
+        btn_load_matching_->setVisible(true);
+        last_live_preview_layer_ = -1;
+        return;
+    }
+
+    if (!doc_.is_loaded()) {
+        live_thumb_label_->setPixmap(QPixmap());
+        live_thumb_label_->setText("No Preview");
+        live_slice_label_->setPixmap(QPixmap());
+        live_slice_label_->setText("No Slice");
+        live_preview_caption_->setText(
+            "No .cxdlpv4 file loaded.\n"
+            "Open or drop a .cxdlpv4 file to preview the 3D model miniature and track the active UV layer slice.");
+        btn_load_matching_->setVisible(true);
+        last_live_preview_layer_ = -1;
+        return;
+    }
+
+    // Show miniature from loaded doc_
+    if (!doc_thumb_img_.isNull()) {
+        live_thumb_label_->setPixmap(
+            QPixmap::fromImage(doc_thumb_img_).scaled(104, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    } else {
+        live_thumb_label_->setText("No Thumb");
+    }
+
+    const int n_layers = static_cast<int>(doc_.layers().size());
+    int target_idx = 0;
+    if (matched && n_layers > 0) {
+        // Halot R6 curSliceLayer is 1-based during printing; clamp safely to [0, n_layers - 1]
+        target_idx = std::clamp(static_cast<int>(st.current_layer > 0 ? st.current_layer - 1 : 0), 0, n_layers - 1);
+    }
+
+    if (force || last_live_preview_file_ != doc_base || last_live_preview_layer_ != target_idx) {
+        last_live_preview_file_ = doc_base;
+        last_live_preview_layer_ = target_idx;
+        if (n_layers > 0) {
+            std::vector<uint8_t> gray7;
+            uint64_t cured_px = 0;
+            double area_mm2 = 0.0;
+            if (doc_.decode_layer(static_cast<uint32_t>(target_idx), gray7, &cured_px, &area_mm2)) {
+                const int w = doc_.info().res_x;
+                const int h = doc_.info().res_y;
+                const int step = std::max(1, std::max(w, h) / 140);
+                const int dw = std::max(1, w / step);
+                const int dh = std::max(1, h / step);
+                QImage img(dw, dh, QImage::Format_RGB888);
+                for (int y = 0; y < dh; ++y) {
+                    uchar* row = img.scanLine(y);
+                    const int sy = (dh - 1 - y) * step;
+                    for (int x = 0; x < dw; ++x) {
+                        const uint8_t g = gray7[static_cast<std::size_t>(sy) * w + x * step];
+                        if (g == 0) {
+                            row[x * 3 + 0] = 8; row[x * 3 + 1] = 10; row[x * 3 + 2] = 16;
+                        } else {
+                            const int lum = std::min(255, static_cast<int>(g) * 2);
+                            row[x * 3 + 0] = static_cast<uchar>(lum * 72 / 100);
+                            row[x * 3 + 1] = static_cast<uchar>(lum * 90 / 100);
+                            row[x * 3 + 2] = static_cast<uchar>(lum);
+                        }
+                    }
+                }
+                live_slice_label_->setPixmap(
+                    QPixmap::fromImage(img).scaled(104, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+
+                const auto& le = doc_.layers()[static_cast<std::size_t>(target_idx)];
+                if (matched) {
+                    live_preview_caption_->setText(QString(
+                        "LIVE SYNCED: %1\n"
+                        "Active Slice: Layer %2 / %3 (Z = %4 mm)\n"
+                        "UV Area: %5 mm^2  |  Exp: %6 s")
+                        .arg(doc_base).arg(target_idx + 1).arg(n_layers)
+                        .arg(le.z_mm, 0, 'f', 2).arg(area_mm2, 0, 'f', 1).arg(le.exposure_s, 0, 'f', 2));
+                } else {
+                    live_preview_caption_->setText(QString(
+                        "Loaded Locally (Idle): %1\n"
+                        "Layer 1 / %2 preview ready (Z = %3 mm, Area %4 mm^2).\n"
+                        "Starts live-tracking layers automatically when printed.")
+                        .arg(doc_base).arg(n_layers).arg(le.z_mm, 0, 'f', 2).arg(area_mm2, 0, 'f', 1));
+                }
+            }
+        }
+    }
+    btn_load_matching_->setVisible(!matched);
 }
 
 void CompanionWindow::load_settings() {
