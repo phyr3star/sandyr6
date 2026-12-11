@@ -16,7 +16,10 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
@@ -64,6 +67,77 @@ QDoubleSpinBox* make_dspin(double lo, double hi, double step, int dec, const QSt
 }
 } // namespace
 
+TelemetryGraphWidget::TelemetryGraphWidget(QWidget* parent)
+    : QWidget(parent)
+{
+    setMinimumHeight(88);
+    setMaximumHeight(110);
+}
+
+void TelemetryGraphWidget::set_samples(const QVector<TelemetrySample>& samples) {
+    samples_ = samples;
+    update();
+}
+
+void TelemetryGraphWidget::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRect r = rect().adjusted(1, 1, -1, -1);
+    p.fillRect(r, QColor(12, 16, 22));
+    p.setPen(QColor(48, 56, 70));
+    p.drawRect(r);
+
+    // Subtle horizontal grid lines
+    p.setPen(QPen(QColor(30, 38, 48), 1, Qt::DotLine));
+    for (int i = 1; i <= 3; ++i) {
+        const int y = r.top() + (r.height() * i) / 4;
+        p.drawLine(r.left() + 4, y, r.right() - 4, y);
+    }
+
+    // Legend
+    QFont f = p.font();
+    f.setPointSize(8);
+    p.setFont(f);
+    p.setPen(QColor(245, 166, 35)); p.drawText(r.left() + 8, r.top() + 13, "LED Temp (C)");
+    p.setPen(QColor(77, 219, 214)); p.drawText(r.left() + 92, r.top() + 13, "Z-Pos (mm)");
+    p.setPen(QColor(98, 217, 137)); p.drawText(r.left() + 168, r.top() + 13, "WiFi RTT (ms)");
+
+    if (samples_.size() < 2) {
+        p.setPen(QColor(130, 145, 165));
+        p.drawText(r, Qt::AlignCenter, "Waiting for live bidirectional telemetry samples...");
+        return;
+    }
+
+    const QRect plot = r.adjusted(6, 18, -6, -6);
+    const int n = samples_.size();
+
+    auto draw_series = [&](auto getter, double min_v, double max_v, const QColor& col) {
+        if (max_v - min_v < 1e-3) max_v = min_v + 1.0;
+        QPainterPath path;
+        for (int i = 0; i < n; ++i) {
+            const double x = plot.left() + (static_cast<double>(i) / (n - 1)) * plot.width();
+            const double v = std::clamp(getter(samples_[i]), min_v, max_v);
+            const double ny = (v - min_v) / (max_v - min_v);
+            const double y = plot.bottom() - ny * plot.height();
+            if (i == 0) path.moveTo(x, y);
+            else        path.lineTo(x, y);
+        }
+        p.setPen(QPen(col, 1.8));
+        p.drawPath(path);
+    };
+
+    double max_z = 5.0;
+    double max_rtt = 25.0;
+    for (const auto& s : samples_) {
+        max_z = std::max(max_z, s.z_pos_mm);
+        max_rtt = std::max(max_rtt, s.rtt_ms);
+    }
+
+    draw_series([](const TelemetrySample& s) { return s.led_temp_c; }, 15.0, 60.0, QColor(245, 166, 35));
+    draw_series([](const TelemetrySample& s) { return s.z_pos_mm; },   0.0,  max_z, QColor(77, 219, 214));
+    draw_series([](const TelemetrySample& s) { return s.rtt_ms; },     0.0,  max_rtt, QColor(98, 217, 137));
+}
+
 CompanionWindow::CompanionWindow(QWidget* parent)
     : QMainWindow(parent)
 {
@@ -80,6 +154,9 @@ CompanionWindow::CompanionWindow(QWidget* parent)
     connect(play_timer_, &QTimer::timeout, this, &CompanionWindow::on_play_tick);
     connect(wifi_, &HalotWifiClient::connection_changed, this, &CompanionWindow::on_connection_changed);
     connect(wifi_, &HalotWifiClient::status_updated, this, &CompanionWindow::on_status_updated);
+    connect(wifi_, &HalotWifiClient::telemetry_sample_recorded, this, [this](const TelemetrySample&) {
+        if (telemetry_graph_) telemetry_graph_->set_samples(wifi_->telemetry_history());
+    });
     connect(wifi_, &HalotWifiClient::file_list_updated, this, &CompanionWindow::on_file_list_updated);
     connect(wifi_, &HalotWifiClient::printer_discovered, this, &CompanionWindow::on_printer_discovered);
     connect(wifi_, &HalotWifiClient::discovery_finished, this, &CompanionWindow::on_discovery_finished);
@@ -354,7 +431,9 @@ void CompanionWindow::setup_ui() {
     // --- RIGHT PANEL: Printer Control, On-Printer Files & Raw JSON Console ---
     auto* right_tabs = new QTabWidget();
 
-    // Tab 1: Control & Live Telemetry
+    // Tab 1: Control & Live Bidirectional Telemetry (scrollable for laptop displays)
+    auto* ctrl_scroll = new QScrollArea();
+    ctrl_scroll->setWidgetResizable(true);
     auto* tab_ctrl = new QWidget();
     auto* ctrl_lay = new QVBoxLayout(tab_ctrl);
 
@@ -363,18 +442,83 @@ void CompanionWindow::setup_ui() {
     printer_state_badge_->setStyleSheet("padding: 8px; border-radius: 5px; background: #2c3340; font-size: 14px; font-weight: bold;");
     ctrl_lay->addWidget(printer_state_badge_);
 
-    auto* tel_box = new QGroupBox("Live Halot R6 Telemetry");
+    auto* tel_box = new QGroupBox("Live Back-and-Forth Telemetry (No Upload Needed)");
     auto* tel_v = new QVBoxLayout(tel_box);
+
+    auto* tel_ctrl_row = new QHBoxLayout();
+    live_telemetry_cb_ = new QCheckBox("Live Sync");
+    live_telemetry_cb_->setChecked(true);
+    live_telemetry_cb_->setToolTip("Continuously exchange bidirectional heartbeats & printer status over local WiFi");
+    connect(live_telemetry_cb_, &QCheckBox::toggled, wifi_, &HalotWifiClient::set_telemetry_enabled);
+
+    auto_reconnect_cb_ = new QCheckBox("Auto-Reconnect");
+    auto_reconnect_cb_->setChecked(true);
+    wifi_->set_auto_reconnect(true);
+    connect(auto_reconnect_cb_, &QCheckBox::toggled, wifi_, &HalotWifiClient::set_auto_reconnect);
+
+    telemetry_rate_combo_ = new QComboBox();
+    telemetry_rate_combo_->addItem("0.5 s", 500);
+    telemetry_rate_combo_->addItem("1.0 s", 1000);
+    telemetry_rate_combo_->addItem("2.0 s", 2000);
+    telemetry_rate_combo_->addItem("5.0 s", 5000);
+    telemetry_rate_combo_->setCurrentIndex(1);
+    connect(telemetry_rate_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        wifi_->set_telemetry_interval_ms(telemetry_rate_combo_->itemData(idx).toInt());
+    });
+
+    btn_ping_now_ = new QPushButton("Ping / Sync");
+    connect(btn_ping_now_, &QPushButton::clicked, wifi_, &HalotWifiClient::send_telemetry_heartbeat);
+
+    tel_ctrl_row->addWidget(live_telemetry_cb_);
+    tel_ctrl_row->addWidget(auto_reconnect_cb_);
+    tel_ctrl_row->addWidget(telemetry_rate_combo_);
+    tel_ctrl_row->addWidget(btn_ping_now_);
+    tel_v->addLayout(tel_ctrl_row);
+
+    link_telemetry_badge_ = new QLabel("Link: Offline | TX: 0  RX: 0  RTT: -- ms  RSSI: -- dBm");
+    link_telemetry_badge_->setStyleSheet("background: #171d26; color: #9ec4f0; padding: 4px 6px; border-radius: 3px; font-weight: bold;");
+    tel_v->addWidget(link_telemetry_badge_);
+
     print_prog_bar_ = new QProgressBar();
     print_prog_bar_->setRange(0, 1000);
     print_prog_bar_->setValue(0);
     print_prog_bar_->setFormat("0.0%");
-    telemetry_label_ = new QLabel("Not connected.\nConnect to your Halot R6 local WiFi IP (port 18188) or enable Virtual Sim.");
+    tel_v->addWidget(print_prog_bar_);
+
+    telemetry_graph_ = new TelemetryGraphWidget();
+    tel_v->addWidget(telemetry_graph_);
+
+    telemetry_label_ = new QLabel("Not connected.\nConnect to your Halot R6 local WiFi IP (port 18188) or enable Virtual Sim.\nLive telemetry streams immediately without starting any file upload.");
     telemetry_label_->setWordWrap(true);
     telemetry_label_->setStyleSheet("background: #12161c; padding: 8px; border-radius: 4px; color: #cde2f7;");
-    tel_v->addWidget(print_prog_bar_);
     tel_v->addWidget(telemetry_label_);
     ctrl_lay->addWidget(tel_box);
+
+    // Live Bidirectional Print Parameter Tuning (Host <-> Printer, zero upload needed!)
+    auto* live_param_box = new QGroupBox("Live Printer Parameter Sync (No Upload Required)");
+    auto* lp_grid = new QGridLayout(live_param_box);
+    live_exp_spin_      = make_dspin(0.3, 30.0, 0.1, 2, " s"); live_exp_spin_->setValue(2.2);
+    live_bot_exp_spin_  = make_dspin(5.0, 120.0, 1.0, 1, " s"); live_bot_exp_spin_->setValue(26.0);
+    live_loff_spin_     = make_dspin(0.5, 20.0, 0.5, 1, " s"); live_loff_spin_->setValue(1.5);
+    live_lift_h_spin_   = make_dspin(2.0, 20.0, 0.5, 1, " mm"); live_lift_h_spin_->setValue(5.5);
+    live_lift_spd_spin_ = make_dspin(20.0, 300.0, 5.0, 0, " mm/m"); live_lift_spd_spin_->setValue(100.0);
+    live_pwm_spin_      = new QSpinBox(); live_pwm_spin_->setRange(0, 255); live_pwm_spin_->setValue(255);
+
+    lp_grid->addWidget(new QLabel("Normal Exp:"), 0, 0); lp_grid->addWidget(live_exp_spin_, 0, 1);
+    lp_grid->addWidget(new QLabel("Bottom Exp:"), 0, 2); lp_grid->addWidget(live_bot_exp_spin_, 0, 3);
+    lp_grid->addWidget(new QLabel("Light-Off:"),  1, 0); lp_grid->addWidget(live_loff_spin_, 1, 1);
+    lp_grid->addWidget(new QLabel("Lift Height:"),1, 2); lp_grid->addWidget(live_lift_h_spin_, 1, 3);
+    lp_grid->addWidget(new QLabel("Lift Speed:"), 2, 0); lp_grid->addWidget(live_lift_spd_spin_, 2, 1);
+    lp_grid->addWidget(new QLabel("UV PWM:"),     2, 2); lp_grid->addWidget(live_pwm_spin_, 2, 3);
+
+    btn_live_read_ = new QPushButton("Read From Printer");
+    btn_live_push_ = new QPushButton("Push Live to Printer");
+    btn_live_push_->setStyleSheet("background-color: #2f5d8c; font-weight: bold;");
+    connect(btn_live_read_, &QPushButton::clicked, this, &CompanionWindow::on_sync_live_params_from_printer);
+    connect(btn_live_push_, &QPushButton::clicked, this, &CompanionWindow::on_push_live_params_to_printer);
+    lp_grid->addWidget(btn_live_read_, 3, 0, 1, 2);
+    lp_grid->addWidget(btn_live_push_, 3, 2, 1, 2);
+    ctrl_lay->addWidget(live_param_box);
 
     // Job Controls
     auto* job_box = new QGroupBox("Active Print Job Control");
@@ -457,6 +601,7 @@ void CompanionWindow::setup_ui() {
     uv_grid->addWidget(btn_uv_off_, 2, 0, 1, 3);
     ctrl_lay->addWidget(uv_box);
     ctrl_lay->addStretch();
+    ctrl_scroll->setWidget(tab_ctrl);
 
     // Tab 2: On-Printer Storage Files (/mnt/UDISK/)
     auto* tab_files = new QWidget();
@@ -499,7 +644,7 @@ void CompanionWindow::setup_ui() {
     con_lay->addWidget(console_log_, 1);
     con_lay->addLayout(raw_row);
 
-    right_tabs->addTab(tab_ctrl, "Printer Control");
+    right_tabs->addTab(ctrl_scroll, "Printer Control");
     right_tabs->addTab(tab_files, "Printer Files");
     right_tabs->addTab(tab_console, "WiFi JSON Log");
     splitter->addWidget(right_tabs);
@@ -893,7 +1038,37 @@ void CompanionWindow::on_send_raw_json() {
     if (!txt.isEmpty()) wifi_->send_raw_json(txt);
 }
 
+void CompanionWindow::on_sync_live_params_from_printer() {
+    const auto& st = wifi_->status();
+    if (st.current_exposure_s > 0.0) live_exp_spin_->setValue(st.current_exposure_s);
+    if (st.bottom_exposure_s > 0.0)  live_bot_exp_spin_->setValue(st.bottom_exposure_s);
+    if (st.light_off_s > 0.0)        live_loff_spin_->setValue(st.light_off_s);
+    if (st.lift_height_mm > 0.0)     live_lift_h_spin_->setValue(st.lift_height_mm);
+    if (st.lift_speed_mm_m > 0.0)    live_lift_spd_spin_->setValue(st.lift_speed_mm_m);
+    live_pwm_spin_->setValue(static_cast<int>(st.uv_pwm));
+    statusBar()->showMessage("Synced live print parameters from Halot R6 telemetry.", 4000);
+}
+
+void CompanionWindow::on_push_live_params_to_printer() {
+    LivePrintParams p;
+    p.normal_exposure_s = live_exp_spin_->value();
+    p.bottom_exposure_s = live_bot_exp_spin_->value();
+    p.light_off_s       = live_loff_spin_->value();
+    p.lift_height_mm    = live_lift_h_spin_->value();
+    p.lift_speed_mm_m   = live_lift_spd_spin_->value();
+    p.uv_pwm            = static_cast<uint32_t>(live_pwm_spin_->value());
+    wifi_->push_live_print_params(p);
+    statusBar()->showMessage(
+        QString("Pushed live params to Halot R6 (Exp %1 s, Lift %2 mm @ %3 mm/m, PWM %4).")
+            .arg(p.normal_exposure_s, 0, 'f', 2)
+            .arg(p.lift_height_mm, 0, 'f', 1)
+            .arg(p.lift_speed_mm_m, 0, 'f', 0)
+            .arg(p.uv_pwm),
+        4500);
+}
+
 void CompanionWindow::on_connection_changed(bool connected, const QString& msg) {
+    if (!connected) live_params_synced_once_ = false;
     connect_btn_->setText(connected ? "Disconnect" : "Connect");
     connect_btn_->setStyleSheet(connected
         ? "background-color: #8a2c2c; font-weight: bold; padding: 5px 14px;"
@@ -905,6 +1080,9 @@ void CompanionWindow::on_connection_changed(bool connected, const QString& msg) 
 void CompanionWindow::update_control_enabled_states(bool connected) {
     send_btn_->setEnabled(connected && doc_.is_loaded());
     send_print_btn_->setEnabled(connected && doc_.is_loaded());
+    btn_ping_now_->setEnabled(connected);
+    btn_live_read_->setEnabled(connected);
+    btn_live_push_->setEnabled(connected);
     btn_pause_->setEnabled(connected);
     btn_resume_->setEnabled(connected);
     btn_stop_->setEnabled(connected);
@@ -932,6 +1110,31 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
         QString("padding: 8px; border-radius: 5px; background: %1; color: %2; font-size: 13px; font-weight: bold;")
             .arg(bg, fg));
 
+    if (link_telemetry_badge_) {
+        const QString rtt_str = (st.rtt_ms >= 0.0) ? QString("%1 ms").arg(st.rtt_ms, 0, 'f', 1) : "-- ms";
+        const QString rssi_str = (st.wifi_rssi_dbm != 0) ? QString("%1 dBm").arg(st.wifi_rssi_dbm) : "-- dBm";
+        const QString health = !st.connected ? "OFFLINE"
+                             : st.link_stale ? "STALE"
+                             : (st.rtt_ms >= 0.0 && st.rtt_ms > 150.0) ? "SLOW" : "LIVE";
+        link_telemetry_badge_->setText(
+            QString("Link: %1  |  TX: %2  RX: %3  |  RTT: %4  |  WiFi: %5  |  Seq #%6")
+                .arg(health).arg(st.tx_packets).arg(st.rx_packets).arg(rtt_str, rssi_str).arg(st.heartbeat_seq));
+        link_telemetry_badge_->setStyleSheet(
+            (!st.connected || st.link_stale)
+                ? "background: #3d2222; color: #ffcdd2; padding: 4px 6px; border-radius: 3px; font-weight: bold;"
+                : "background: #172b22; color: #8ef0b4; padding: 4px 6px; border-radius: 3px; font-weight: bold;");
+    }
+
+    if (st.connected && !live_params_synced_once_ && st.current_exposure_s > 0.0) {
+        live_params_synced_once_ = true;
+        live_exp_spin_->setValue(st.current_exposure_s);
+        if (st.bottom_exposure_s > 0.0) live_bot_exp_spin_->setValue(st.bottom_exposure_s);
+        if (st.light_off_s > 0.0)       live_loff_spin_->setValue(st.light_off_s);
+        if (st.lift_height_mm > 0.0)    live_lift_h_spin_->setValue(st.lift_height_mm);
+        if (st.lift_speed_mm_m > 0.0)   live_lift_spd_spin_->setValue(st.lift_speed_mm_m);
+        live_pwm_spin_->setValue(static_cast<int>(st.uv_pwm));
+    }
+
     print_prog_bar_->setValue(static_cast<int>(std::clamp(st.progress_percent * 10.0, 0.0, 1000.0)));
     print_prog_bar_->setFormat(QString("%1%  (Layer %2 / %3)")
         .arg(st.progress_percent, 0, 'f', 1).arg(st.current_layer).arg(st.total_layers));
@@ -939,15 +1142,20 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
     telemetry_label_->setText(QString(
         "Printer: %1  (Firmware: %2)\n"
         "Active File: %3\n"
-        "Layer Progress: %4 / %5 (%6%)\n"
-        "Elapsed: %7  |  Remaining: %8\n"
-        "Z Position: %9 mm  |  LED Temp: %10 C  |  UV Light: %11")
+        "Layer Progress: %4 / %5 (%6%)  |  Elapsed: %7  |  Rem: %8\n"
+        "Z Position: %9 mm  |  LED Temp: %10 C  |  Vat Temp: %11 C\n"
+        "UV Light: %12 (PWM %13/255)  |  Fan: %14 RPM\n"
+        "Storage Free: %15 / %16 MB  |  Active Exp: %17 s (Bot %18 s, Lift %19 mm @ %20 mm/m)")
         .arg(st.machine_name, st.firmware, st.active_file.isEmpty() ? "--" : st.active_file)
         .arg(st.current_layer).arg(st.total_layers).arg(st.progress_percent, 0, 'f', 1)
         .arg(fmt_duration(st.elapsed_s), fmt_duration(st.remaining_s))
         .arg(st.z_pos_mm, 0, 'f', 2)
         .arg(st.led_temp_c, 0, 'f', 1)
-        .arg(st.uv_light_on ? "ON (405 nm)" : "OFF"));
+        .arg(st.vat_temp_c, 0, 'f', 1)
+        .arg(st.uv_light_on ? "ON (405 nm)" : "OFF").arg(st.uv_pwm).arg(st.fan_rpm)
+        .arg(st.storage_free_mb, 0, 'f', 0).arg(st.storage_total_mb, 0, 'f', 0)
+        .arg(st.current_exposure_s, 0, 'f', 2).arg(st.bottom_exposure_s, 0, 'f', 1)
+        .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0));
 }
 
 void CompanionWindow::on_file_list_updated(const QVector<PrinterFileEntry>& files) {

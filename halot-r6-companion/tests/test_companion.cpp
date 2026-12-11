@@ -181,11 +181,77 @@ void test_local_wifi_websocket_and_upload_loopback() {
     std::cout << "[PASS] Offline Local WiFi RFC 6455 WebSocket + HTTP Upload + Print/Jog/VatClean control loopback\n";
 }
 
+void test_bidirectional_telemetry_without_upload() {
+    HalotR6SimulatorServer sim;
+    CHECK(sim.start(0 /*ephemeral loopback port*/));
+    const quint16 port = sim.listening_port();
+    CHECK(port > 0);
+
+    HalotWifiClient cli;
+    cli.set_telemetry_interval_ms(250);
+    cli.set_telemetry_enabled(true);
+
+    int sample_count = 0;
+    QObject::connect(&cli, &HalotWifiClient::telemetry_sample_recorded, [&](const TelemetrySample&) {
+        ++sample_count;
+    });
+
+    // Connect with NO file loaded and NO upload started — verify back-and-forth telemetry starts immediately!
+    CHECK(cli.connect_to_printer("127.0.0.1", port));
+    CHECK(wait_until([&]() {
+        const auto& st = cli.status();
+        return cli.is_connected() && st.tx_packets >= 3 && st.rx_packets >= 3 &&
+               st.heartbeat_seq >= 2 && st.rtt_ms >= 0.0 && sample_count >= 2;
+    }, 4000));
+
+    // Verify rich printer hardware telemetry arrived while Idle (zero upload!)
+    CHECK(cli.status().state == "Idle");
+    CHECK(cli.status().wifi_rssi_dbm < 0);
+    CHECK(cli.status().led_temp_c > 20.0);
+    CHECK(cli.status().vat_temp_c > 15.0);
+    CHECK(cli.status().fan_rpm > 0);
+    CHECK(cli.status().storage_total_mb > 1000.0);
+    CHECK(!cli.status().link_stale);
+
+    // Push live print parameter changes Host -> Printer -> Host WITHOUT uploading any file!
+    LivePrintParams live;
+    live.normal_exposure_s = 3.15;
+    live.bottom_exposure_s = 34.0;
+    live.light_off_s       = 2.5;
+    live.lift_height_mm    = 7.5;
+    live.lift_speed_mm_m   = 65.0;
+    live.uv_pwm            = 230;
+    cli.push_live_print_params(live);
+
+    CHECK(wait_until([&]() {
+        const auto& st = cli.status();
+        return std::fabs(st.current_exposure_s - 3.15) < 1e-2 &&
+               std::fabs(st.bottom_exposure_s - 34.0) < 1e-2 &&
+               std::fabs(st.lift_height_mm - 7.5) < 1e-2 &&
+               std::fabs(st.lift_speed_mm_m - 65.0) < 1e-1 &&
+               st.uv_pwm == 230;
+    }, 3000));
+
+    // Trigger manual immediate Ping/Sync heartbeat and verify seq increments
+    const uint64_t seq_before = cli.status().heartbeat_seq;
+    cli.send_telemetry_heartbeat();
+    CHECK(wait_until([&]() { return cli.status().heartbeat_seq > seq_before && cli.status().rtt_ms >= 0.0; }, 2000));
+
+    cli.disconnect_printer();
+    CHECK(wait_until([&]() { return !cli.is_connected(); }));
+    sim.stop();
+
+    std::cout << "[PASS] Back-and-forth live telemetry & live param sync (ZERO upload: TX="
+              << cli.status().tx_packets << ", RX=" << cli.status().rx_packets
+              << ", RTT=" << cli.status().rtt_ms << " ms, samples=" << sample_count << ")\n";
+}
+
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
     test_offline_lan_guard();
     test_cxdlpv4_open_decode_peak_and_patch();
     test_local_wifi_websocket_and_upload_loopback();
+    test_bidirectional_telemetry_without_upload();
     std::cout << "ALL HALOT R6 COMPANION TESTS PASSED!\n";
     return 0;
 }

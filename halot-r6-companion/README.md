@@ -14,7 +14,8 @@ Built for the same target hardware as STL-CLO: **Manjaro Linux / Wayfire Wayland
 - **Local WiFi Halot R6 Control (`ws://<ip>:18188`)**:
   - **Offline Discovery**: UDP subnet broadcast + fast local `/24` LAN `:18188` scanner (works even when dual-band routers filter UDP broadcasts).
   - **Pure RFC 6455 WebSocket Client** over `Qt6::Network` (`QTcpSocket`) with optional PIN/password authentication (`CMD_AUTH`).
-  - **Live Telemetry & Job Control**: Layer progress, elapsed/remaining time, Z position, LED temperature, UV indicator, `Pause`, `Resume`, `Stop`.
+  - **Live Telemetry & Job Control**: Layer progress, elapsed/remaining time, Z position, LED & vat temperatures, fan RPM, UV PWM, storage free/total, `Pause`, `Resume`, `Stop`.
+  - **Continuous Back-and-Forth Telemetry (Zero Upload Required)**: Starts automatically on connect — exchanges bidirectional `CMD_TELEMETRY_SYNC` heartbeats + RFC 6455 Ping/Pong RTT latency (`ms`), WiFi RSSI (`dBm`), TX/RX packet counters, stale-link watch, auto-reconnect, live 60-sample sparkline graph (LED Temp, Z-Pos, RTT), and **Live Printer Parameter Sync (`CMD_SET_PRINT_PARAMS`)** to read/push exposure, lift, and UV PWM directly without uploading a file!
   - **Hardware & Maintenance**: Z-Axis manual jog (`±0.1 / ±1 / ±10 / +50 mm`, `Home Z`, `Stop Motor`), `Vat Clean` (`5–60 s`), `UV Screen Test`, `UV OFF`, and `/mnt/UDISK/` remote file manager (`Refresh`, `Start Print`, `Delete`).
   - **Direct Offline `.cxdlpv4` WiFi Upload**: Supports both **WebSocket Chunked Binary (`:18188`)** and **Local HTTP `POST /upload`**, with 1-click **Send & Start Print**.
   - **Raw WiFi JSON Console** + **Built-in Local Virtual Simulator (`127.0.0.1`)** for testing every workflow offline even when your Halot R6 is powered off.

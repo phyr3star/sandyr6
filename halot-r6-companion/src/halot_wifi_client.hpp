@@ -44,8 +44,46 @@ struct HalotPrinterStatus {
     uint32_t remaining_s = 0;
     double z_pos_mm = 0.0;
     double led_temp_c = 0.0;
+    double vat_temp_c = 0.0;
     bool uv_light_on = false;
-    double current_exposure_s = 0.0;
+    uint32_t uv_pwm = 255;
+    int fan_rpm = 0;
+    int wifi_rssi_dbm = 0;
+    double storage_free_mb = 0.0;
+    double storage_total_mb = 0.0;
+
+    // Live active print settings reported by printer (tunable back-and-forth without uploading!)
+    double current_exposure_s = 2.0;
+    double bottom_exposure_s  = 25.0;
+    double light_off_s        = 1.5;
+    double lift_height_mm     = 5.0;
+    double lift_speed_mm_m    = 120.0;
+
+    // Bidirectional link telemetry (Host <-> Printer)
+    uint64_t tx_packets = 0;
+    uint64_t rx_packets = 0;
+    uint64_t heartbeat_seq = 0;
+    double rtt_ms = -1.0;          // Measured round-trip latency (ms)
+    qint64 last_rx_epoch_ms = 0;   // Timestamp of last packet received from printer
+    bool link_stale = false;       // True if no RX packet for > 3x heartbeat interval
+};
+
+struct LivePrintParams {
+    double normal_exposure_s = 2.0;
+    double bottom_exposure_s = 25.0;
+    double light_off_s       = 1.5;
+    double lift_height_mm    = 5.0;
+    double lift_speed_mm_m   = 120.0;
+    uint32_t uv_pwm          = 255;
+};
+
+struct TelemetrySample {
+    qint64 timestamp_ms = 0;
+    double led_temp_c   = 0.0;
+    double vat_temp_c   = 0.0;
+    double z_pos_mm     = 0.0;
+    double rtt_ms       = 0.0;
+    int wifi_rssi_dbm   = 0;
 };
 
 enum class UploadTransport {
@@ -67,9 +105,18 @@ public:
     void set_strict_offline_lan_only(bool enabled) { strict_lan_only_ = enabled; }
     bool strict_offline_lan_only() const { return strict_lan_only_; }
 
+    // Continuous back-and-forth telemetry configuration (active immediately on connect, no upload needed)
+    void set_telemetry_enabled(bool enabled);
+    bool telemetry_enabled() const { return telemetry_enabled_; }
+    void set_telemetry_interval_ms(int interval_ms);
+    int telemetry_interval_ms() const { return telemetry_interval_ms_; }
+    void set_auto_reconnect(bool enabled) { auto_reconnect_ = enabled; }
+    bool auto_reconnect() const { return auto_reconnect_; }
+
     bool is_connected() const { return ws_ && ws_->is_connected(); }
     const HalotPrinterStatus& status() const { return status_; }
     const QVector<PrinterFileEntry>& remote_files() const { return remote_files_; }
+    const QVector<TelemetrySample>& telemetry_history() const { return telemetry_history_; }
 
     // Offline LAN Discovery (UDP broadcast + active /24 subnet port 18188 probe)
     void discover_printers(quint16 port = 18188);
@@ -79,7 +126,9 @@ public:
     bool connect_to_printer(const QString& host, quint16 port = 18188, const QString& password = {});
     void disconnect_printer();
 
-    // Creality Halot R6 Control Commands
+    // Creality Halot R6 Bidirectional Telemetry & Control Commands (zero upload required!)
+    void send_telemetry_heartbeat();
+    void push_live_print_params(const LivePrintParams& params);
     void request_status();
     void request_file_list();
     void start_print(const QString& remote_file_path);
@@ -104,6 +153,7 @@ public:
 signals:
     void connection_changed(bool connected, const QString& message);
     void status_updated(const HalotPrinterStatus& status);
+    void telemetry_sample_recorded(const TelemetrySample& sample);
     void file_list_updated(const QVector<PrinterFileEntry>& files);
     void printer_discovered(const DiscoveredPrinter& printer);
     void discovery_finished(int count);
@@ -116,8 +166,10 @@ private slots:
     void on_ws_connected();
     void on_ws_disconnected();
     void on_ws_text(const QString& msg);
+    void on_ws_pong(const QByteArray& payload);
     void on_ws_error(const QString& err);
     void on_poll_tick();
+    void on_reconnect_tick();
     void on_udp_ready_read();
     void pump_ws_upload_chunk();
     void pump_lan_scan_batch();
@@ -128,8 +180,13 @@ private:
     void start_http_multipart_upload(const QString& filename, const QByteArray& file_bytes, bool start_after);
 
     bool strict_lan_only_ = true;
+    bool telemetry_enabled_ = true;
+    int telemetry_interval_ms_ = 1000;
+    bool auto_reconnect_ = false;
+    bool user_requested_disconnect_ = false;
     HalotWebSocket* ws_ = nullptr;
     QTimer* poll_timer_ = nullptr;
+    QTimer* reconnect_timer_ = nullptr;
     QTimer* ws_upload_timer_ = nullptr;
     QUdpSocket* udp_ = nullptr;
 
@@ -138,6 +195,8 @@ private:
     QString password_;
     HalotPrinterStatus status_{};
     QVector<PrinterFileEntry> remote_files_;
+    QVector<TelemetrySample> telemetry_history_;
+    qint64 last_ping_sent_ms_ = 0;
 
     // Chunked WebSocket upload state
     bool uploading_ = false;
@@ -195,14 +254,16 @@ private:
     void handle_ws_text(ClientConn* c, const QString& text);
     void handle_ws_binary(ClientConn* c, const QByteArray& bin);
     void send_ws_text(QTcpSocket* sock, const QString& text);
+    void send_ws_pong(QTcpSocket* sock, const QByteArray& payload);
     void broadcast_status();
-    QJsonObject build_status_json() const;
+    QJsonObject build_status_json(uint64_t echo_seq = 0, qint64 echo_client_ts = 0) const;
     QJsonObject build_file_list_json() const;
 
     QTcpServer* server_ = nullptr;
     QTimer* sim_timer_ = nullptr;
     QVector<ClientConn*> clients_;
     QString required_password_;
+    uint64_t sim_tick_count_ = 0;
 
     // Simulated Halot R6 state
     HalotPrinterStatus sim_status_{};

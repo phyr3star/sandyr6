@@ -234,6 +234,7 @@ void HalotWebSocket::process_frames() {
             continue;
         }
         if (opcode == 0x0A) {
+            emit pong_received(payload);
             continue;
         }
 

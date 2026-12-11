@@ -41,6 +41,7 @@ signals:
     void disconnected();
     void text_message_received(const QString& message);
     void binary_message_received(const QByteArray& data);
+    void pong_received(const QByteArray& payload);
     void error_occurred(const QString& message);
 
 private slots:

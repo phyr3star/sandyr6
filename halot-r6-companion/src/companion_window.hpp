@@ -20,6 +20,18 @@
 
 namespace halot {
 
+// Lightweight pure-QPainter rolling sparkline graph for live LED Temp, Z-Height & WiFi RTT telemetry
+class TelemetryGraphWidget : public QWidget {
+    Q_OBJECT
+public:
+    explicit TelemetryGraphWidget(QWidget* parent = nullptr);
+    void set_samples(const QVector<TelemetrySample>& samples);
+protected:
+    void paintEvent(QPaintEvent* event) override;
+private:
+    QVector<TelemetrySample> samples_;
+};
+
 class CompanionWindow : public QMainWindow {
     Q_OBJECT
 
@@ -55,6 +67,8 @@ private slots:
     void on_delete_selected_remote_file();
     void on_stop_print_clicked();
     void on_send_raw_json();
+    void on_sync_live_params_from_printer();
+    void on_push_live_params_to_printer();
 
     // Client signals
     void on_connection_changed(bool connected, const QString& msg);
@@ -122,8 +136,23 @@ private:
 
     // Right panel: Printer telemetry & control
     QLabel* printer_state_badge_ = nullptr;
+    QLabel* link_telemetry_badge_ = nullptr;
+    QCheckBox* live_telemetry_cb_ = nullptr;
+    QCheckBox* auto_reconnect_cb_ = nullptr;
+    QComboBox* telemetry_rate_combo_ = nullptr;
+    QPushButton* btn_ping_now_ = nullptr;
+    TelemetryGraphWidget* telemetry_graph_ = nullptr;
     QLabel* telemetry_label_ = nullptr;
     QProgressBar* print_prog_bar_ = nullptr;
+    QDoubleSpinBox* live_exp_spin_ = nullptr;
+    QDoubleSpinBox* live_bot_exp_spin_ = nullptr;
+    QDoubleSpinBox* live_loff_spin_ = nullptr;
+    QDoubleSpinBox* live_lift_h_spin_ = nullptr;
+    QDoubleSpinBox* live_lift_spd_spin_ = nullptr;
+    QSpinBox* live_pwm_spin_ = nullptr;
+    QPushButton* btn_live_read_ = nullptr;
+    QPushButton* btn_live_push_ = nullptr;
+    bool live_params_synced_once_ = false;
     QPushButton* btn_pause_ = nullptr;
     QPushButton* btn_resume_ = nullptr;
     QPushButton* btn_stop_ = nullptr;

@@ -3,8 +3,10 @@
 #include "cxdlpv4_document.hpp"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkInterface>
@@ -52,7 +54,11 @@ HalotWifiClient::HalotWifiClient(QObject* parent)
 {
     ws_ = new HalotWebSocket(this);
     poll_timer_ = new QTimer(this);
-    poll_timer_->setInterval(2000);
+    poll_timer_->setInterval(telemetry_interval_ms_);
+
+    reconnect_timer_ = new QTimer(this);
+    reconnect_timer_->setSingleShot(true);
+    reconnect_timer_->setInterval(3000);
 
     ws_upload_timer_ = new QTimer(this);
     ws_upload_timer_->setInterval(5);
@@ -63,10 +69,29 @@ HalotWifiClient::HalotWifiClient(QObject* parent)
     connect(ws_, &HalotWebSocket::connected, this, &HalotWifiClient::on_ws_connected);
     connect(ws_, &HalotWebSocket::disconnected, this, &HalotWifiClient::on_ws_disconnected);
     connect(ws_, &HalotWebSocket::text_message_received, this, &HalotWifiClient::on_ws_text);
+    connect(ws_, &HalotWebSocket::pong_received, this, &HalotWifiClient::on_ws_pong);
     connect(ws_, &HalotWebSocket::error_occurred, this, &HalotWifiClient::on_ws_error);
     connect(poll_timer_, &QTimer::timeout, this, &HalotWifiClient::on_poll_tick);
+    connect(reconnect_timer_, &QTimer::timeout, this, &HalotWifiClient::on_reconnect_tick);
     connect(ws_upload_timer_, &QTimer::timeout, this, &HalotWifiClient::pump_ws_upload_chunk);
     connect(scan_batch_timer_, &QTimer::timeout, this, &HalotWifiClient::pump_lan_scan_batch);
+}
+
+void HalotWifiClient::set_telemetry_enabled(bool enabled) {
+    telemetry_enabled_ = enabled;
+    if (is_connected()) {
+        if (telemetry_enabled_) {
+            poll_timer_->start(telemetry_interval_ms_);
+            send_telemetry_heartbeat();
+        } else {
+            poll_timer_->stop();
+        }
+    }
+}
+
+void HalotWifiClient::set_telemetry_interval_ms(int interval_ms) {
+    telemetry_interval_ms_ = std::clamp(interval_ms, 250, 15000);
+    poll_timer_->setInterval(telemetry_interval_ms_);
 }
 
 HalotWifiClient::~HalotWifiClient() {
@@ -230,6 +255,9 @@ bool HalotWifiClient::connect_to_printer(const QString& host, quint16 port, cons
     target_host_ = clean;
     target_port_ = port;
     password_ = password;
+    user_requested_disconnect_ = false;
+    reconnect_timer_->stop();
+    telemetry_history_.clear();
     status_ = HalotPrinterStatus{};
     status_.state = "Connecting...";
     emit status_updated(status_);
@@ -239,6 +267,8 @@ bool HalotWifiClient::connect_to_printer(const QString& host, quint16 port, cons
 }
 
 void HalotWifiClient::disconnect_printer() {
+    user_requested_disconnect_ = true;
+    reconnect_timer_->stop();
     cancel_upload();
     poll_timer_->stop();
     if (ws_) ws_->close();
@@ -248,9 +278,12 @@ void HalotWifiClient::disconnect_printer() {
 }
 
 void HalotWifiClient::on_ws_connected() {
+    reconnect_timer_->stop();
     status_.connected = true;
     status_.state = "Connected";
-    emit connection_changed(true, QString("Connected to ws://%1:%2").arg(target_host_).arg(target_port_));
+    status_.last_rx_epoch_ms = QDateTime::currentMSecsSinceEpoch();
+    status_.link_stale = false;
+    emit connection_changed(true, QString("Connected to ws://%1:%2 (live bidirectional telemetry active)").arg(target_host_).arg(target_port_));
     emit status_updated(status_);
 
     // Send Creality Halot local password / token auth if password provided
@@ -264,9 +297,13 @@ void HalotWifiClient::on_ws_connected() {
         send_cmd_json(auth);
     }
 
+    // Start immediate back-and-forth telemetry & file-list sync — ZERO upload required!
     request_status();
     request_file_list();
-    poll_timer_->start();
+    if (telemetry_enabled_) {
+        send_telemetry_heartbeat();
+        poll_timer_->start(telemetry_interval_ms_);
+    }
 }
 
 void HalotWifiClient::on_ws_disconnected() {
@@ -279,6 +316,10 @@ void HalotWifiClient::on_ws_disconnected() {
     status_.state = "Disconnected";
     emit status_updated(status_);
     emit connection_changed(false, "Disconnected from Halot R6.");
+    if (auto_reconnect_ && !user_requested_disconnect_ && !target_host_.isEmpty()) {
+        emit protocol_log("INFO", "Auto-reconnect scheduled in 3 s...");
+        reconnect_timer_->start();
+    }
 }
 
 void HalotWifiClient::on_ws_error(const QString& err) {
@@ -289,12 +330,81 @@ void HalotWifiClient::on_ws_error(const QString& err) {
     emit protocol_log("ERR", err);
     emit error_message(err);
     emit connection_changed(false, err);
+    if (auto_reconnect_ && !user_requested_disconnect_ && !target_host_.isEmpty()) {
+        reconnect_timer_->start();
+    }
+}
+
+void HalotWifiClient::on_reconnect_tick() {
+    if (!is_connected() && auto_reconnect_ && !user_requested_disconnect_ && !target_host_.isEmpty()) {
+        emit protocol_log("INFO", QString("Attempting offline LAN reconnect to ws://%1:%2 ...").arg(target_host_).arg(target_port_));
+        ws_->open(target_host_, target_port_, "/");
+    }
 }
 
 void HalotWifiClient::on_poll_tick() {
-    if (is_connected() && !uploading_) {
-        request_status();
+    if (!is_connected() || uploading_ || !telemetry_enabled_) return;
+
+    const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
+    if (status_.last_rx_epoch_ms > 0) {
+        const bool stale = (now_ms - status_.last_rx_epoch_ms) > std::max<qint64>(4500, telemetry_interval_ms_ * 3);
+        if (stale != status_.link_stale) {
+            status_.link_stale = stale;
+            emit status_updated(status_);
+        }
     }
+    send_telemetry_heartbeat();
+}
+
+void HalotWifiClient::send_telemetry_heartbeat() {
+    if (!is_connected()) return;
+    const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
+    ++status_.heartbeat_seq;
+    last_ping_sent_ms_ = now_ms;
+
+    // 1. Transport-level RFC 6455 Ping carrying timestamp for sub-ms RTT measurement
+    ws_->send_ping(QByteArray::number(now_ms));
+
+    // 2. Application-level bidirectional telemetry sync (Host -> Printer -> Host, zero upload required!)
+    QJsonObject host_info;
+    host_info["seq"] = static_cast<double>(status_.heartbeat_seq);
+    host_info["clientTimeMs"] = static_cast<double>(now_ms);
+    host_info["hostName"] = QHostInfo::localHostName();
+    host_info["clientVersion"] = "STL-CLO-HalotCompanion-0.4-r1";
+    host_info["lastRttMs"] = status_.rtt_ms;
+    host_info["intervalMs"] = telemetry_interval_ms_;
+
+    QJsonObject pkt;
+    pkt["cmd"] = "CMD_TELEMETRY_SYNC";
+    pkt["data"] = host_info;
+    send_cmd_json(pkt);
+}
+
+void HalotWifiClient::push_live_print_params(const LivePrintParams& params) {
+    QJsonObject d;
+    d["exposureSec"] = params.normal_exposure_s;
+    d["bottomExposureSec"] = params.bottom_exposure_s;
+    d["lightOffSec"] = params.light_off_s;
+    d["liftHeightMm"] = params.lift_height_mm;
+    d["liftSpeedMmM"] = params.lift_speed_mm_m;
+    d["uvPwm"] = static_cast<int>(std::clamp<uint32_t>(params.uv_pwm, 0u, 255u));
+    QJsonObject o;
+    o["cmd"] = "CMD_SET_PRINT_PARAMS";
+    o["data"] = d;
+    send_cmd_json(o);
+}
+
+void HalotWifiClient::on_ws_pong(const QByteArray& payload) {
+    const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
+    bool ok = false;
+    const qint64 sent_ms = payload.toLongLong(&ok);
+    const qint64 ref_ms = ok ? sent_ms : last_ping_sent_ms_;
+    if (ref_ms > 0 && now_ms >= ref_ms) {
+        status_.rtt_ms = static_cast<double>(now_ms - ref_ms);
+    }
+    status_.last_rx_epoch_ms = now_ms;
+    status_.link_stale = false;
+    emit status_updated(status_);
 }
 
 void HalotWifiClient::send_cmd_json(const QJsonObject& obj) {
@@ -303,6 +413,7 @@ void HalotWifiClient::send_cmd_json(const QJsonObject& obj) {
         return;
     }
     const QString text = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    ++status_.tx_packets;
     emit protocol_log("TX", text);
     ws_->send_text(text);
 }
@@ -412,6 +523,9 @@ void HalotWifiClient::send_raw_json(const QString& json_text) {
 }
 
 void HalotWifiClient::on_ws_text(const QString& msg) {
+    ++status_.rx_packets;
+    status_.last_rx_epoch_ms = QDateTime::currentMSecsSinceEpoch();
+    status_.link_stale = false;
     emit protocol_log("RX", msg);
     QJsonParseError pe;
     const QJsonDocument doc = QJsonDocument::fromJson(msg.toUtf8(), &pe);
@@ -486,11 +600,42 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     if (obj.contains("remainTime"))      { status_.remaining_s = static_cast<uint32_t>(obj.value("remainTime").toInt()); touched_status = true; }
     if (obj.contains("zPos"))            { status_.z_pos_mm = obj.value("zPos").toDouble(); touched_status = true; }
     if (obj.contains("ledTemp"))         { status_.led_temp_c = obj.value("ledTemp").toDouble(); touched_status = true; }
+    if (obj.contains("vatTemp"))         { status_.vat_temp_c = obj.value("vatTemp").toDouble(); touched_status = true; }
     if (obj.contains("uvOn"))            { status_.uv_light_on = obj.value("uvOn").toBool(); touched_status = true; }
+    if (obj.contains("uvPwm"))           { status_.uv_pwm = static_cast<uint32_t>(obj.value("uvPwm").toInt(255)); touched_status = true; }
+    if (obj.contains("fanRpm"))          { status_.fan_rpm = obj.value("fanRpm").toInt(); touched_status = true; }
+    if (obj.contains("wifiRssi"))        { status_.wifi_rssi_dbm = obj.value("wifiRssi").toInt(); touched_status = true; }
+    if (obj.contains("storageFreeMb"))   { status_.storage_free_mb = obj.value("storageFreeMb").toDouble(); touched_status = true; }
+    if (obj.contains("storageTotalMb"))  { status_.storage_total_mb = obj.value("storageTotalMb").toDouble(); touched_status = true; }
     if (obj.contains("exposureSec"))     { status_.current_exposure_s = obj.value("exposureSec").toDouble(); touched_status = true; }
+    if (obj.contains("bottomExposureSec")) { status_.bottom_exposure_s = obj.value("bottomExposureSec").toDouble(); touched_status = true; }
+    if (obj.contains("lightOffSec"))     { status_.light_off_s = obj.value("lightOffSec").toDouble(); touched_status = true; }
+    if (obj.contains("liftHeightMm"))    { status_.lift_height_mm = obj.value("liftHeightMm").toDouble(); touched_status = true; }
+    if (obj.contains("liftSpeedMmM"))    { status_.lift_speed_mm_m = obj.value("liftSpeedMmM").toDouble(); touched_status = true; }
+
+    // If printer echoed our CMD_TELEMETRY_SYNC clientTimeMs, compute application-layer RTT too!
+    if (obj.contains("echoClientTimeMs")) {
+        const qint64 echoed = static_cast<qint64>(obj.value("echoClientTimeMs").toDouble(0.0));
+        const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
+        if (echoed > 0 && now_ms >= echoed) {
+            status_.rtt_ms = static_cast<double>(now_ms - echoed);
+        }
+    }
 
     if (touched_status) {
         status_.connected = is_connected();
+        TelemetrySample smp;
+        smp.timestamp_ms = QDateTime::currentMSecsSinceEpoch();
+        smp.led_temp_c   = status_.led_temp_c;
+        smp.vat_temp_c   = status_.vat_temp_c;
+        smp.z_pos_mm     = status_.z_pos_mm;
+        smp.rtt_ms       = std::max(0.0, status_.rtt_ms);
+        smp.wifi_rssi_dbm= status_.wifi_rssi_dbm;
+        telemetry_history_.append(smp);
+        if (telemetry_history_.size() > 60) {
+            telemetry_history_.removeFirst();
+        }
+        emit telemetry_sample_recorded(smp);
         emit status_updated(status_);
     }
 }
@@ -684,7 +829,18 @@ HalotR6SimulatorServer::HalotR6SimulatorServer(QObject* parent)
     sim_status_.firmware = "v2.2.15-SIM";
     sim_status_.state = "Idle";
     sim_status_.led_temp_c = 28.4;
+    sim_status_.vat_temp_c = 23.2;
     sim_status_.z_pos_mm = 0.0;
+    sim_status_.uv_pwm = 255;
+    sim_status_.fan_rpm = 1850;
+    sim_status_.wifi_rssi_dbm = -47;
+    sim_status_.storage_free_mb = 3420.0;
+    sim_status_.storage_total_mb = 4096.0;
+    sim_status_.current_exposure_s = 2.2;
+    sim_status_.bottom_exposure_s = 26.0;
+    sim_status_.light_off_s = 1.5;
+    sim_status_.lift_height_mm = 5.5;
+    sim_status_.lift_speed_mm_m = 100.0;
     sim_files_.append({"calibration_matrix.cxdlpv4", "/mnt/UDISK/calibration_matrix.cxdlpv4", 184320, 40});
 }
 
@@ -841,6 +997,8 @@ void HalotR6SimulatorServer::handle_client_data(ClientConn* c) {
         if (opcode == 0x08) {
             c->sock->disconnectFromHost();
             return;
+        } else if (opcode == 0x09) {
+            send_ws_pong(c->sock, payload.left(125));
         } else if (opcode == 0x01) {
             handle_ws_text(c, QString::fromUtf8(payload));
         } else if (opcode == 0x02) {
@@ -870,7 +1028,18 @@ void HalotR6SimulatorServer::send_ws_text(QTcpSocket* sock, const QString& text)
     sock->flush();
 }
 
-QJsonObject HalotR6SimulatorServer::build_status_json() const {
+void HalotR6SimulatorServer::send_ws_pong(QTcpSocket* sock, const QByteArray& payload) {
+    if (!sock || sock->state() != QAbstractSocket::ConnectedState) return;
+    const QByteArray p = payload.left(125);
+    QByteArray frame;
+    frame.append(static_cast<char>(0x8A)); // FIN + Pong
+    frame.append(static_cast<char>(p.size()));
+    frame.append(p);
+    sock->write(frame);
+    sock->flush();
+}
+
+QJsonObject HalotR6SimulatorServer::build_status_json(uint64_t echo_seq, qint64 echo_client_ts) const {
     QJsonObject d;
     d["machineName"] = sim_status_.machine_name;
     d["firmware"] = sim_status_.firmware;
@@ -883,10 +1052,22 @@ QJsonObject HalotR6SimulatorServer::build_status_json() const {
     d["remainTime"] = static_cast<int>(sim_status_.remaining_s);
     d["zPos"] = sim_status_.z_pos_mm;
     d["ledTemp"] = sim_status_.led_temp_c;
+    d["vatTemp"] = sim_status_.vat_temp_c;
     d["uvOn"] = sim_status_.uv_light_on;
+    d["uvPwm"] = static_cast<int>(sim_status_.uv_pwm);
+    d["fanRpm"] = sim_status_.fan_rpm;
+    d["wifiRssi"] = sim_status_.wifi_rssi_dbm;
+    d["storageFreeMb"] = sim_status_.storage_free_mb;
+    d["storageTotalMb"] = sim_status_.storage_total_mb;
     d["exposureSec"] = sim_status_.current_exposure_s;
+    d["bottomExposureSec"] = sim_status_.bottom_exposure_s;
+    d["lightOffSec"] = sim_status_.light_off_s;
+    d["liftHeightMm"] = sim_status_.lift_height_mm;
+    d["liftSpeedMmM"] = sim_status_.lift_speed_mm_m;
+    if (echo_seq > 0) d["echoSeq"] = static_cast<double>(echo_seq);
+    if (echo_client_ts > 0) d["echoClientTimeMs"] = static_cast<double>(echo_client_ts);
     QJsonObject root;
-    root["cmd"] = "CMD_STATUS";
+    root["cmd"] = (echo_seq > 0) ? "CMD_TELEMETRY_ACK" : "CMD_STATUS";
     root["data"] = d;
     return root;
 }
@@ -938,6 +1119,18 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
 
     if (cmd == "CMD_GET_STATUS") {
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_status_json()).toJson(QJsonDocument::Compact)));
+    } else if (cmd == "CMD_TELEMETRY_SYNC") {
+        const uint64_t seq = static_cast<uint64_t>(data.value("seq").toDouble(1.0));
+        const qint64 cts   = static_cast<qint64>(data.value("clientTimeMs").toDouble(0.0));
+        send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_status_json(seq, cts)).toJson(QJsonDocument::Compact)));
+    } else if (cmd == "CMD_SET_PRINT_PARAMS") {
+        if (data.contains("exposureSec"))       sim_status_.current_exposure_s = std::clamp(data.value("exposureSec").toDouble(), 0.3, 30.0);
+        if (data.contains("bottomExposureSec")) sim_status_.bottom_exposure_s  = std::clamp(data.value("bottomExposureSec").toDouble(), 5.0, 120.0);
+        if (data.contains("lightOffSec"))       sim_status_.light_off_s        = std::clamp(data.value("lightOffSec").toDouble(), 0.5, 20.0);
+        if (data.contains("liftHeightMm"))      sim_status_.lift_height_mm     = std::clamp(data.value("liftHeightMm").toDouble(), 2.0, 20.0);
+        if (data.contains("liftSpeedMmM"))      sim_status_.lift_speed_mm_m    = std::clamp(data.value("liftSpeedMmM").toDouble(), 20.0, 300.0);
+        if (data.contains("uvPwm"))             sim_status_.uv_pwm             = static_cast<uint32_t>(std::clamp(data.value("uvPwm").toInt(255), 0, 255));
+        broadcast_status();
     } else if (cmd == "CMD_GET_FILE_LIST") {
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_file_list_json()).toJson(QJsonDocument::Compact)));
     } else if (cmd == "CMD_PRINT_START") {
@@ -1048,7 +1241,9 @@ void HalotR6SimulatorServer::handle_ws_binary(ClientConn*, const QByteArray& bin
 }
 
 void HalotR6SimulatorServer::on_sim_tick() {
-    bool changed = false;
+    ++sim_tick_count_;
+    // Subtle realistic idle WiFi RSSI & vat thermal micro-drift for live telemetry push even when Idle!
+    sim_status_.wifi_rssi_dbm = -47 + static_cast<int>((sim_tick_count_ % 3) - 1);
     if (sim_status_.state == "Printing") {
         if (sim_status_.current_layer < sim_status_.total_layers) {
             ++sim_status_.current_layer;
@@ -1057,33 +1252,40 @@ void HalotR6SimulatorServer::on_sim_tick() {
             sim_status_.progress_percent = (100.0 * sim_status_.current_layer) / std::max<uint32_t>(1, sim_status_.total_layers);
             sim_status_.z_pos_mm = sim_status_.current_layer * 0.05;
             sim_status_.led_temp_c = std::min(43.5, sim_status_.led_temp_c + 0.25);
+            sim_status_.vat_temp_c = std::min(29.0, sim_status_.vat_temp_c + 0.05);
+            sim_status_.fan_rpm = 3100 + static_cast<int>((sim_tick_count_ % 5) * 20);
             sim_status_.uv_light_on = (sim_status_.current_layer % 2 == 1);
         } else {
             sim_status_.state = "Finished";
             sim_status_.uv_light_on = false;
             sim_status_.remaining_s = 0;
             sim_status_.progress_percent = 100.0;
+            sim_status_.fan_rpm = 1850;
         }
-        changed = true;
     } else if (vat_clean_remaining_s_ > 0) {
         --vat_clean_remaining_s_;
+        sim_status_.led_temp_c = std::min(40.0, sim_status_.led_temp_c + 0.2);
+        sim_status_.fan_rpm = 2900;
         if (vat_clean_remaining_s_ == 0) {
             sim_status_.state = "Idle";
             sim_status_.uv_light_on = false;
+            sim_status_.fan_rpm = 1850;
         }
-        changed = true;
     } else if (uv_test_remaining_s_ > 0) {
         --uv_test_remaining_s_;
         if (uv_test_remaining_s_ == 0) {
             sim_status_.state = "Idle";
             sim_status_.uv_light_on = false;
         }
-        changed = true;
-    } else if (sim_status_.led_temp_c > 28.4) {
-        sim_status_.led_temp_c = std::max(28.4, sim_status_.led_temp_c - 0.15);
+    } else {
+        if (sim_status_.led_temp_c > 28.4) sim_status_.led_temp_c = std::max(28.4, sim_status_.led_temp_c - 0.15);
+        sim_status_.fan_rpm = 1820 + static_cast<int>((sim_tick_count_ % 4) * 15);
     }
 
-    if (changed) broadcast_status();
+    // Unsolicited printer-to-host telemetry push every tick whenever any client is connected (zero upload needed!)
+    if (!clients_.isEmpty()) {
+        broadcast_status();
+    }
 }
 
 } // namespace halot
