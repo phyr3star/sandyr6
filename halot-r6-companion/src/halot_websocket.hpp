@@ -36,6 +36,12 @@ public:
     qint64 send_binary(const QByteArray& data);
     void send_ping(const QByteArray& payload = {});
 
+    // Single-message RFC 6455 binary frame streaming (matches .NET ClientWebSocket.Send(byte[]) on the wire
+    // with zero extra file-size RAM copy and TCP backpressure via bytes_to_write()).
+    qint64 bytes_to_write() const;
+    bool begin_binary_stream(quint64 total_size, quint8 out_mask[4]);
+    qint64 write_binary_stream_chunk(const char* data, qint64 len, quint64 stream_offset, const quint8 mask[4]);
+
 signals:
     void connected();
     void disconnected();

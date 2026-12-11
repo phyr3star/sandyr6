@@ -72,6 +72,54 @@ void HalotWebSocket::send_ping(const QByteArray& payload) {
     write_client_frame(0x09, payload.left(125));
 }
 
+qint64 HalotWebSocket::bytes_to_write() const {
+    return socket_ ? socket_->bytesToWrite() : 0;
+}
+
+bool HalotWebSocket::begin_binary_stream(quint64 total_size, quint8 out_mask[4]) {
+    if (state_ != State::Connected || !socket_) return false;
+
+    QByteArray hdr;
+    hdr.reserve(14);
+    hdr.append(static_cast<char>(0x82u)); // FIN=1, opcode=0x02 (Binary)
+    if (total_size < 126) {
+        hdr.append(static_cast<char>(0x80u | static_cast<quint8>(total_size)));
+    } else if (total_size <= 0xFFFFu) {
+        hdr.append(static_cast<char>(0x80u | 126u));
+        hdr.append(static_cast<char>((total_size >> 8) & 0xFFu));
+        hdr.append(static_cast<char>(total_size & 0xFFu));
+    } else {
+        hdr.append(static_cast<char>(0x80u | 127u));
+        for (int shift = 56; shift >= 0; shift -= 8) {
+            hdr.append(static_cast<char>((total_size >> shift) & 0xFFu));
+        }
+    }
+
+    const quint32 r = QRandomGenerator::global()->generate();
+    out_mask[0] = static_cast<quint8>((r >> 24) & 0xFFu);
+    out_mask[1] = static_cast<quint8>((r >> 16) & 0xFFu);
+    out_mask[2] = static_cast<quint8>((r >> 8) & 0xFFu);
+    out_mask[3] = static_cast<quint8>(r & 0xFFu);
+    for (int k = 0; k < 4; ++k) hdr.append(static_cast<char>(out_mask[k]));
+
+    const qint64 w = socket_->write(hdr);
+    socket_->flush();
+    return w == hdr.size();
+}
+
+qint64 HalotWebSocket::write_binary_stream_chunk(const char* data, qint64 len,
+                                                 quint64 stream_offset, const quint8 mask[4]) {
+    if (state_ != State::Connected || !socket_ || len <= 0) return -1;
+    QByteArray masked(static_cast<int>(len), Qt::Uninitialized);
+    for (qint64 i = 0; i < len; ++i) {
+        masked[static_cast<int>(i)] = static_cast<char>(
+            static_cast<quint8>(data[i]) ^ mask[(stream_offset + static_cast<quint64>(i)) & 3u]);
+    }
+    const qint64 written = socket_->write(masked);
+    socket_->flush();
+    return written;
+}
+
 void HalotWebSocket::on_tcp_connected() {
     state_ = State::Handshaking;
 

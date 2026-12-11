@@ -18,7 +18,8 @@ namespace halot {
 
 namespace {
 constexpr const char* kWsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-constexpr int kWsChunkBytes = 32 * 1024;
+constexpr int kWsChunkBytes = 64 * 1024;
+constexpr qint64 kWsMaxBufferedBytes = 256 * 1024;
 
 // --- Standard FIPS 46-3 DES-ECB (for Creality Halot Box "61383830" password token) ---
 constexpr uint8_t kDesIP[64] = {
@@ -261,7 +262,13 @@ HalotWifiClient::HalotWifiClient(QObject* parent)
     reconnect_timer_->setInterval(3000);
 
     ws_upload_timer_ = new QTimer(this);
-    ws_upload_timer_->setInterval(5);
+    ws_upload_timer_->setInterval(10);
+
+    ws_upload_ack_timer_ = new QTimer(this);
+    ws_upload_ack_timer_->setSingleShot(true);
+
+    ws_upload_verify_timer_ = new QTimer(this);
+    ws_upload_verify_timer_->setSingleShot(true);
 
     scan_batch_timer_ = new QTimer(this);
     scan_batch_timer_->setInterval(40);
@@ -275,6 +282,8 @@ HalotWifiClient::HalotWifiClient(QObject* parent)
     connect(poll_timer_, &QTimer::timeout, this, &HalotWifiClient::on_poll_tick);
     connect(reconnect_timer_, &QTimer::timeout, this, &HalotWifiClient::on_reconnect_tick);
     connect(ws_upload_timer_, &QTimer::timeout, this, &HalotWifiClient::pump_ws_upload_chunk);
+    connect(ws_upload_ack_timer_, &QTimer::timeout, this, &HalotWifiClient::on_upload_ack_timeout);
+    connect(ws_upload_verify_timer_, &QTimer::timeout, this, &HalotWifiClient::on_upload_verify_timeout);
     connect(scan_batch_timer_, &QTimer::timeout, this, &HalotWifiClient::pump_lan_scan_batch);
 }
 
@@ -492,22 +501,24 @@ void HalotWifiClient::on_ws_connected() {
         emit error_message("Warning: Creality Halot firmware rejects passwords longer than 8 characters with TOKEN_ERROR.");
     }
 
-    // Native Creality Halot Box handshake: VERSION_CHECK + GET_PRINT_STATUS (with DES token)
+    // Native Creality Halot Box handshake: send VERSION_CHECK first, then stagger GET_PRINT_STATUS
+    // by 180 ms so embedded Halot firmware never receives two pipelined JSON frames in one TCP segment.
     if (dialect_ != HalotProtocolDialect::ExtendedSync) {
-        QJsonObject vc;
-        vc["cmd"] = "VERSION_CHECK";
-        send_cmd_json(vc);
-    } else if (!password_.isEmpty()) {
-        QJsonObject auth;
-        auth["cmd"] = "CMD_AUTH";
-        auth["password"] = password_;
-        auth["token"] = current_auth_token();
-        send_cmd_json(auth);
-    }
-
-    // Start immediate back-and-forth telemetry — ZERO upload required!
-    request_status();
-    if (dialect_ == HalotProtocolDialect::ExtendedSync) {
+        check_version();
+        QTimer::singleShot(180, this, [this]() {
+            if (is_connected() && !uploading_) {
+                request_status();
+            }
+        });
+    } else {
+        if (!password_.isEmpty()) {
+            QJsonObject auth;
+            auth["cmd"] = "CMD_AUTH";
+            auth["password"] = password_;
+            auth["token"] = current_auth_token();
+            send_cmd_json(auth);
+        }
+        request_status();
         request_file_list();
     }
     if (telemetry_enabled_) {
@@ -567,6 +578,14 @@ void HalotWifiClient::on_poll_tick() {
 
 QString HalotWifiClient::current_auth_token() const {
     return password_.isEmpty() ? QString() : compute_halot_des_token(password_);
+}
+
+void HalotWifiClient::check_version() {
+    if (!is_connected()) return;
+    last_req_sent_ms_ = QDateTime::currentMSecsSinceEpoch();
+    QJsonObject vc;
+    vc["cmd"] = "VERSION_CHECK";
+    send_cmd_json(vc);
 }
 
 void HalotWifiClient::send_telemetry_heartbeat() {
@@ -824,7 +843,7 @@ void HalotWifiClient::handle_incoming_json_payload(const QByteArray& raw_bytes) 
     clean = clean.trimmed();
 
     const QString text = QString::fromUtf8(clean);
-    status_.last_rx_preview = text.left(180);
+    status_.last_rx_preview = text.left(260);
     emit protocol_log("RX", text);
 
     // Parse single JSON object or multiple concatenated JSON objects ({...}{...})
@@ -903,28 +922,71 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
         }
     }
 
-    // Parse upload progress & completion across both Halot Box (START_DATA / CHECK_DATA) and Extended modes
+    // Parse upload handshake, progress & verification across native Halot Box (START_FILE / START_DATA / CHECK_DATA) and Extended modes
+    if (cmd == "START_FILE") {
+        int ec = 0;
+        if (find_val({"errorcode", "errorCode"}, v) && json_as_int(v, ec) && ec != 0) {
+            uploading_ = false;
+            upload_waiting_ack_ = false;
+            upload_stream_started_ = false;
+            ws_upload_ack_timer_->stop();
+            ws_upload_timer_->stop();
+            ws_upload_verify_timer_->stop();
+            upload_bytes_.clear();
+            emit upload_finished(false, QString("Halot R6 rejected START_FILE (errorcode=%1).").arg(ec));
+        } else if (uploading_ && upload_native_mode_ && upload_waiting_ack_) {
+            double off_d = 0.0;
+            if (find_val({"offset"}, v) && json_as_double(v, off_d) && off_d > 0.0 &&
+                static_cast<quint64>(off_d) < static_cast<quint64>(upload_bytes_.size())) {
+                upload_offset_ = static_cast<quint64>(off_d);
+            }
+            ws_upload_ack_timer_->stop();
+            begin_native_binary_transfer();
+        }
+    }
     if (cmd == "START_DATA") {
-        double rec = 0.0, tot = 0.0;
-        if (find_val({"received"}, v) && json_as_double(v, rec) &&
-            find_val({"size"}, v) && json_as_double(v, tot) && tot > 0.0) {
-            emit upload_progress(static_cast<quint64>(rec), static_cast<quint64>(tot),
-                                 QString("Printer receiving %1 (%2%)...")
-                                     .arg(upload_filename_)
-                                     .arg(static_cast<int>((rec * 100.0) / tot)));
+        int ec = 0;
+        if (find_val({"errorcode", "errorCode"}, v) && json_as_int(v, ec) && ec != 0) {
+            uploading_ = false;
+            upload_waiting_ack_ = false;
+            upload_stream_started_ = false;
+            ws_upload_ack_timer_->stop();
+            ws_upload_timer_->stop();
+            ws_upload_verify_timer_->stop();
+            upload_bytes_.clear();
+            emit upload_finished(false, QString("Halot R6 file transfer error (START_DATA errorcode=%1).").arg(ec));
+        } else {
+            double rec = 0.0, tot = 0.0;
+            if (find_val({"received"}, v) && json_as_double(v, rec) &&
+                find_val({"size"}, v) && json_as_double(v, tot) && tot > 0.0) {
+                if (ws_upload_verify_timer_->isActive()) ws_upload_verify_timer_->start(20000);
+                emit upload_progress(static_cast<quint64>(rec), static_cast<quint64>(tot),
+                                     QString("Halot R6 receiving %1 (%2%)...")
+                                         .arg(upload_filename_)
+                                         .arg(static_cast<int>((rec * 100.0) / tot)));
+            }
         }
     }
     if (cmd == "CHECK_DATA") {
         int cst = 0;
-        const bool ok = !(find_val({"checkstate"}, v) && json_as_int(v, cst) && cst != 0);
+        const bool ok = !(find_val({"checkstate", "checkState"}, v) && json_as_int(v, cst) && cst != 0);
         const bool auto_start = upload_start_after_;
         uploading_ = false;
+        upload_waiting_ack_ = false;
+        upload_stream_started_ = false;
+        ws_upload_ack_timer_->stop();
         ws_upload_timer_->stop();
+        ws_upload_verify_timer_->stop();
         upload_bytes_.clear();
-        emit upload_finished(ok, ok ? ("Uploaded & verified " + upload_filename_) : "Printer file verification failed.");
+        emit upload_finished(ok, ok ? ("Uploaded & verified " + upload_filename_)
+                                    : QString("Halot R6 file verification failed (checkstate=%1).").arg(cst));
         if (ok) {
             request_file_list();
-            if (auto_start) start_print(upload_filename_);
+            if (auto_start) {
+                QTimer::singleShot(250, this, [this, fn = upload_filename_]() {
+                    if (is_connected()) start_print(fn);
+                });
+            }
         }
     }
     if (cmd == "CMD_UPLOAD_DONE" || root.contains("uploadOk")) {
@@ -934,12 +996,37 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
         const QString rpath = root.value("file").toString("/mnt/UDISK/" + upload_filename_);
         const bool auto_start = upload_start_after_;
         uploading_ = false;
+        upload_waiting_ack_ = false;
+        upload_stream_started_ = false;
+        ws_upload_ack_timer_->stop();
         ws_upload_timer_->stop();
+        ws_upload_verify_timer_->stop();
         upload_bytes_.clear();
         emit upload_finished(ok, rmsg);
         if (ok) {
             request_file_list();
             if (auto_start) start_print(rpath);
+        }
+    }
+
+    // Native Halot Box command ACKs (do NOT overwrite print state with "status": "OK" / "FAIL"!)
+    const bool is_cmd_ack = (cmd == "START_PRINT" || cmd == "PRINT_PAUSE" || cmd == "PRINT_STOP" ||
+                             cmd == "PRINT_PARA_SET" || cmd == "START_FILE" || cmd == "START_DATA" ||
+                             cmd == "CHECK_DATA");
+    if (cmd == "START_PRINT" || cmd == "PRINT_PAUSE" || cmd == "PRINT_STOP" || cmd == "PRINT_PARA_SET") {
+        const QString ack_st = root.value("status").toString();
+        if (ack_st.toUpper() == "TOKEN_ERROR") {
+            status_.token_error = true;
+            status_.authenticated = false;
+            status_.state = "TOKEN_ERROR";
+            emit token_error_received(
+                "Halot R6 returned TOKEN_ERROR for " + cmd +
+                "! Enter the exact 1-8 character Password from Settings -> Print Settings -> HALOT BOX -> Password.");
+        } else if (!ack_st.isEmpty()) {
+            // Refresh actual printer state shortly after a control command ACK
+            QTimer::singleShot(250, this, [this]() {
+                if (is_connected() && !uploading_) request_status();
+            });
         }
     }
 
@@ -980,7 +1067,7 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     if (find_val({"firmware", "version", "fwVersion", "sysVersion"}, v) && v.isString()) {
         status_.firmware = v.toString();
     }
-    if (find_val({"printStatus", "printState", "state", "status"}, v) && !v.isObject()) {
+    if (find_val({"printStatus", "printState", "state"}, v) && !v.isObject()) {
         const QString ns = normalize_halot_state(v);
         if (!ns.isEmpty()) {
             status_.state = ns;
@@ -995,6 +1082,9 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
                 status_.authenticated = true;
             }
         }
+    } else if (!is_cmd_ack && find_val({"status"}, v) && !v.isObject()) {
+        const QString ns = normalize_halot_state(v);
+        if (!ns.isEmpty()) status_.state = ns;
     }
     if (find_val({"fileName", "filename", "printFile", "curFile"}, v) && v.isString()) {
         status_.active_file = v.toString();
@@ -1018,11 +1108,13 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     }
     if (find_val({"zPos", "zPosition", "curZ", "zHeight", "posZ"}, v) && json_as_double(v, dv)) {
         status_.z_pos_mm = dv;
+        status_.has_z_pos = true;
     }
     if (find_val({"layerThickness"}, v) && json_as_double(v, dv) && dv > 0.0) {
         status_.layer_thickness_mm = dv;
-        if (status_.z_pos_mm <= 0.0 && status_.current_layer > 0) {
+        if (!status_.has_z_pos && status_.current_layer > 0) {
             status_.z_pos_mm = status_.current_layer * dv;
+            status_.has_z_pos = true;
         }
     }
     if (find_val({"resin"}, v) && v.isString()) {
@@ -1030,48 +1122,62 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     }
     if (find_val({"bottomExposureNum", "bottomLayers"}, v) && json_as_int(v, iv) && iv > 0) {
         status_.bottom_layers = static_cast<uint32_t>(iv);
+        status_.has_print_params = true;
     }
     if (find_val({"ledTemp", "lightTemp", "temp", "temperature", "cpuTemp"}, v) && json_as_double(v, dv)) {
         status_.led_temp_c = dv;
+        status_.has_led_temp = true;
     }
     if (find_val({"vatTemp", "resinTemp", "boxTemp", "envTemp"}, v) && json_as_double(v, dv)) {
         status_.vat_temp_c = dv;
+        status_.has_vat_temp = true;
     }
     if (find_val({"uvOn", "uvLight", "lightOn"}, v) && json_as_bool(v, bv)) {
         status_.uv_light_on = bv;
+        status_.has_uv_status = true;
     }
     if (find_val({"uvPwm", "lightPwm", "pwm"}, v) && json_as_int(v, iv)) {
         status_.uv_pwm = static_cast<uint32_t>(std::clamp(iv, 0, 255));
+        status_.has_uv_status = true;
     }
     if (find_val({"fanRpm", "fanSpeed"}, v) && json_as_int(v, iv)) {
         status_.fan_rpm = std::max(0, iv);
+        status_.has_fan_rpm = true;
     }
     if (find_val({"wifiRssi", "rssi", "signal"}, v) && json_as_int(v, iv)) {
         status_.wifi_rssi_dbm = iv;
     }
     if (find_val({"storageFreeMb", "freeSpaceMb", "udiskFree"}, v) && json_as_double(v, dv)) {
         status_.storage_free_mb = dv;
+        status_.has_storage = true;
     }
     if (find_val({"storageTotalMb", "totalSpaceMb", "udiskTotal"}, v) && json_as_double(v, dv)) {
         status_.storage_total_mb = dv;
+        status_.has_storage = true;
     }
     if (find_val({"printExposure", "exposureSec", "exposureTime", "curExposure"}, v) && json_as_double(v, dv)) {
         status_.current_exposure_s = dv;
+        status_.has_print_params = true;
     }
     if (find_val({"initExposure", "bottomExposureSec", "bottomExposureTime"}, v) && json_as_double(v, dv)) {
         status_.bottom_exposure_s = dv;
+        status_.has_print_params = true;
     }
     if (find_val({"delayLight", "lightOffSec", "lightOffTime"}, v) && json_as_double(v, dv)) {
         status_.light_off_s = dv;
+        status_.has_print_params = true;
     }
     if (find_val({"printHeight", "liftHeightMm", "liftHeight", "riseHeight"}, v) && json_as_double(v, dv)) {
         status_.lift_height_mm = dv;
+        status_.has_print_params = true;
     }
     if (find_val({"liftSpeedMmM", "liftSpeed", "motorSpeed"}, v) && json_as_double(v, dv)) {
         status_.lift_speed_mm_m = dv;
+        status_.has_print_params = true;
     } else if (find_val({"eleSpeed"}, v) && json_as_double(v, dv)) {
         // Halot Box eleSpeed is in mm/s -> convert to mm/min for UI consistency
         status_.lift_speed_mm_m = (dv <= 15.0) ? (dv * 60.0) : dv;
+        status_.has_print_params = true;
     }
     if (find_val({"echoClientTimeMs"}, v) && json_as_double(v, dv)) {
         const qint64 echoed = static_cast<qint64>(dv);
@@ -1084,12 +1190,15 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     // Always record a live telemetry sample and emit status_updated so graph & UI ALWAYS update!
     status_.connected = is_connected();
     TelemetrySample smp;
-    smp.timestamp_ms  = QDateTime::currentMSecsSinceEpoch();
-    smp.led_temp_c    = status_.led_temp_c;
-    smp.vat_temp_c    = status_.vat_temp_c;
-    smp.z_pos_mm      = status_.z_pos_mm;
-    smp.rtt_ms        = std::max(0.0, status_.rtt_ms);
-    smp.wifi_rssi_dbm = status_.wifi_rssi_dbm;
+    smp.timestamp_ms     = QDateTime::currentMSecsSinceEpoch();
+    smp.led_temp_c       = status_.led_temp_c;
+    smp.vat_temp_c       = status_.vat_temp_c;
+    smp.z_pos_mm         = status_.z_pos_mm;
+    smp.progress_percent = status_.progress_percent;
+    smp.rtt_ms           = std::max(0.0, status_.rtt_ms);
+    smp.wifi_rssi_dbm    = status_.wifi_rssi_dbm;
+    smp.has_led_temp     = status_.has_led_temp;
+    smp.has_z_pos        = status_.has_z_pos;
     telemetry_history_.append(smp);
     if (telemetry_history_.size() > 60) {
         telemetry_history_.removeFirst();
@@ -1133,21 +1242,36 @@ bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
         return true;
     }
 
-    // WebSocket chunked binary upload
+    // WebSocket binary upload
     uploading_ = true;
     upload_bytes_ = bytes;
     upload_offset_ = 0;
+    upload_stream_start_offset_ = 0;
+    upload_stream_started_ = false;
+    upload_native_mode_ = (dialect_ != HalotProtocolDialect::ExtendedSync);
 
-    if (dialect_ != HalotProtocolDialect::ExtendedSync) {
-        // Exact Creality Halot Box native file upload header (START_FILE + binary frames -> START_DATA / CHECK_DATA)
+    if (upload_native_mode_) {
+        // Exact Creality Halot Box native file transfer protocol (verified against HalotMageProSharp):
+        //   1. Send {"cmd":"START_FILE","filename":"...","key":"<8-char lowercase hex>","offset":"0","size":"<N>"}
+        //   2. Wait for START_FILE ACK (errorcode=0) or 300ms fallback
+        //   3. Stream ONE single RFC 6455 Binary frame (FIN=1, opcode=0x02, payload_len=N) with TCP backpressure
+        //   4. Receive START_DATA progress & CHECK_DATA (checkstate=0) verification!
+        upload_transfer_key_ = QString("%1").arg(upload_crc32_, 8, 16, QChar('0'));
+        upload_waiting_ack_ = true;
+
         QJsonObject start_cmd;
         start_cmd["cmd"]      = "START_FILE";
         start_cmd["filename"] = upload_filename_;
-        start_cmd["key"]      = current_auth_token();
+        start_cmd["key"]      = upload_transfer_key_;
         start_cmd["offset"]   = "0";
         start_cmd["size"]     = QString::number(upload_bytes_.size());
         send_cmd_json(start_cmd);
+
+        emit upload_progress(0, static_cast<quint64>(upload_bytes_.size()),
+                             "Handshaking START_FILE with Halot R6 for " + upload_filename_ + "...");
+        ws_upload_ack_timer_->start(300);
     } else {
+        upload_waiting_ack_ = false;
         QJsonObject data;
         data["filename"] = upload_filename_;
         data["size"] = static_cast<double>(upload_bytes_.size());
@@ -1158,12 +1282,48 @@ bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
         start_cmd["cmd"] = "CMD_UPLOAD_START";
         start_cmd["data"] = data;
         send_cmd_json(start_cmd);
-    }
 
-    emit upload_progress(0, static_cast<quint64>(upload_bytes_.size()),
-                         "Uploading " + upload_filename_ + " over local WiFi...");
-    ws_upload_timer_->start();
+        emit upload_progress(0, static_cast<quint64>(upload_bytes_.size()),
+                             "Uploading " + upload_filename_ + " over local WiFi...");
+        ws_upload_timer_->start();
+    }
     return true;
+}
+
+void HalotWifiClient::on_upload_ack_timeout() {
+    if (uploading_ && upload_native_mode_ && upload_waiting_ack_ && is_connected()) {
+        emit protocol_log("INFO", "No START_FILE ACK within 300 ms — starting single-frame binary stream directly...");
+        begin_native_binary_transfer();
+    }
+}
+
+void HalotWifiClient::begin_native_binary_transfer() {
+    if (!uploading_ || !is_connected() || upload_stream_started_) return;
+    upload_waiting_ack_ = false;
+    upload_stream_started_ = true;
+    upload_stream_start_offset_ = upload_offset_;
+
+    const quint64 total = static_cast<quint64>(upload_bytes_.size());
+    const quint64 to_send = (upload_offset_ < total) ? (total - upload_offset_) : 0;
+    if (!ws_->begin_binary_stream(to_send, upload_frame_mask_)) {
+        uploading_ = false;
+        upload_bytes_.clear();
+        emit upload_finished(false, "Failed to open binary WebSocket frame to Halot R6.");
+        return;
+    }
+    emit protocol_log("TX", QString("<Binary WS Frame: %1 bytes for %2 (key=%3)>")
+                                .arg(to_send).arg(upload_filename_, upload_transfer_key_));
+    ws_upload_timer_->start();
+}
+
+void HalotWifiClient::on_upload_verify_timeout() {
+    if (!uploading_) return;
+    uploading_ = false;
+    upload_waiting_ack_ = false;
+    upload_stream_started_ = false;
+    ws_upload_timer_->stop();
+    upload_bytes_.clear();
+    emit upload_finished(false, "Timed out waiting for Halot R6 CHECK_DATA confirmation (check WiFi JSON Log).");
 }
 
 void HalotWifiClient::pump_ws_upload_chunk() {
@@ -1171,11 +1331,22 @@ void HalotWifiClient::pump_ws_upload_chunk() {
         ws_upload_timer_->stop();
         return;
     }
+    // Backpressure for 2.4 GHz embedded WiFi so we never flood socket RAM or drop frames
+    if (ws_->bytes_to_write() > kWsMaxBufferedBytes) {
+        return;
+    }
+
     const quint64 total = static_cast<quint64>(upload_bytes_.size());
     if (upload_offset_ < total) {
         const quint64 remain = total - upload_offset_;
         const int chunk_len = static_cast<int>(std::min<quint64>(remain, kWsChunkBytes));
-        ws_->send_binary(upload_bytes_.mid(static_cast<int>(upload_offset_), chunk_len));
+        if (upload_native_mode_) {
+            const quint64 frame_pos = upload_offset_ - upload_stream_start_offset_;
+            ws_->write_binary_stream_chunk(upload_bytes_.constData() + static_cast<qint64>(upload_offset_),
+                                           chunk_len, frame_pos, upload_frame_mask_);
+        } else {
+            ws_->send_binary(upload_bytes_.mid(static_cast<int>(upload_offset_), chunk_len));
+        }
         upload_offset_ += static_cast<quint64>(chunk_len);
         emit upload_progress(upload_offset_, total,
                              QString("Uploading %1 (%2%)...")
@@ -1183,7 +1354,10 @@ void HalotWifiClient::pump_ws_upload_chunk() {
                                  .arg(static_cast<int>((upload_offset_ * 100) / std::max<quint64>(1, total))));
     } else {
         ws_upload_timer_->stop();
-        if (dialect_ == HalotProtocolDialect::ExtendedSync) {
+        if (upload_native_mode_) {
+            emit upload_progress(total, total, "Sent 100% — waiting for Halot R6 CHECK_DATA verification...");
+            ws_upload_verify_timer_->start(20000);
+        } else {
             QJsonObject data;
             data["filename"] = upload_filename_;
             data["size"] = static_cast<double>(total);
@@ -1193,7 +1367,6 @@ void HalotWifiClient::pump_ws_upload_chunk() {
             end_cmd["data"] = data;
             send_cmd_json(end_cmd);
         }
-        // In native Halot Box mode, printer auto-verifies once all `size` bytes arrive and replies CHECK_DATA.
     }
 }
 
@@ -1270,6 +1443,8 @@ void HalotWifiClient::start_http_multipart_upload(const QString& filename,
 
 void HalotWifiClient::cancel_upload() {
     ws_upload_timer_->stop();
+    ws_upload_ack_timer_->stop();
+    ws_upload_verify_timer_->stop();
     if (http_upload_sock_) {
         http_upload_sock_->abort();
         http_upload_sock_->deleteLater();
@@ -1277,8 +1452,10 @@ void HalotWifiClient::cancel_upload() {
     }
     if (uploading_) {
         uploading_ = false;
+        upload_waiting_ack_ = false;
+        upload_stream_started_ = false;
         upload_bytes_.clear();
-        if (is_connected()) {
+        if (is_connected() && !upload_native_mode_) {
             QJsonObject o;
             o["cmd"] = "CMD_UPLOAD_CANCEL";
             send_cmd_json(o);
@@ -1687,6 +1864,13 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         sim_status_.remaining_s = layers * 8;
         sim_status_.z_pos_mm = 0.05;
         sim_status_.uv_light_on = true;
+        if (cmd == "START_PRINT") {
+            QJsonObject ack;
+            ack["cmd"] = "START_PRINT";
+            ack["status"] = "OK";
+            ack["filename"] = fn;
+            send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
+        }
         broadcast_status();
     } else if (cmd == "PRINT_PAUSE") {
         if (!check_token(root.value("token").toString())) return;
@@ -1747,7 +1931,9 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         }
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_file_list_json()).toJson(QJsonDocument::Compact)));
     } else if (cmd == "START_FILE") {
-        if (!check_token(root.value("key").toString())) return;
+        // In native Halot Box protocol, "key" is a lowercase hex transfer ID (not the DES password token!)
+        const QString xfer_key = root.value("key").toString();
+        if (root.contains("token") && !check_token(root.value("token").toString())) return;
         rx_uploading_ = true;
         rx_upload_native_ = true;
         rx_upload_name_ = root.value("filename").toString("upload.cxdlpv4");
@@ -1756,6 +1942,16 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         rx_upload_expected_ = static_cast<quint64>(std::max(0.0, sz));
         rx_upload_buf_.clear();
         rx_upload_buf_.reserve(static_cast<int>(rx_upload_expected_));
+
+        QJsonObject ack;
+        ack["cmd"]       = "START_FILE";
+        ack["filename"]  = rx_upload_name_;
+        ack["key"]       = xfer_key;
+        ack["offset"]    = "0";
+        ack["size"]      = QString::number(rx_upload_expected_);
+        ack["compress"]  = false;
+        ack["errorcode"] = 0;
+        send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
     } else if (cmd == "CMD_UPLOAD_START") {
         rx_uploading_ = true;
         rx_upload_native_ = false;
@@ -1802,8 +1998,9 @@ void HalotR6SimulatorServer::handle_ws_binary(ClientConn* c, const QByteArray& b
     if (rx_upload_native_ && rx_upload_expected_ > 0) {
         QJsonObject prog;
         prog["cmd"] = "START_DATA";
-        prog["received"] = static_cast<double>(rx_upload_buf_.size());
-        prog["size"] = static_cast<double>(rx_upload_expected_);
+        prog["received"] = QString::number(rx_upload_buf_.size());
+        prog["size"] = QString::number(rx_upload_expected_);
+        prog["errorcode"] = 0;
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(prog).toJson(QJsonDocument::Compact)));
 
         if (static_cast<quint64>(rx_upload_buf_.size()) >= rx_upload_expected_) {

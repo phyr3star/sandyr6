@@ -53,15 +53,24 @@ struct HalotPrinterStatus {
     double storage_total_mb = 0.0;
 
     // Live active print settings reported by printer (tunable back-and-forth without uploading!)
-    double current_exposure_s = 2.0;
-    double bottom_exposure_s  = 25.0;
-    double light_off_s        = 1.5;
-    double lift_height_mm     = 5.0;
-    double lift_speed_mm_m    = 120.0;
-    uint32_t bottom_layers    = 4;
-    double layer_thickness_mm = 0.05;
+    double current_exposure_s = 0.0;
+    double bottom_exposure_s  = 0.0;
+    double light_off_s        = 0.0;
+    double lift_height_mm     = 0.0;
+    double lift_speed_mm_m    = 0.0;
+    uint32_t bottom_layers    = 0;
+    double layer_thickness_mm = 0.0;
     QString resin_name;
     bool token_error          = false;
+
+    // Flags showing which optional hardware telemetry fields the printer firmware actually reports
+    bool has_led_temp     = false;
+    bool has_vat_temp     = false;
+    bool has_z_pos        = false;
+    bool has_fan_rpm      = false;
+    bool has_uv_status    = false;
+    bool has_storage      = false;
+    bool has_print_params = false;
 
     // Bidirectional link telemetry (Host <-> Printer)
     uint64_t tx_packets = 0;
@@ -84,12 +93,15 @@ struct LivePrintParams {
 };
 
 struct TelemetrySample {
-    qint64 timestamp_ms = 0;
-    double led_temp_c   = 0.0;
-    double vat_temp_c   = 0.0;
-    double z_pos_mm     = 0.0;
-    double rtt_ms       = 0.0;
-    int wifi_rssi_dbm   = 0;
+    qint64 timestamp_ms     = 0;
+    double led_temp_c       = 0.0;
+    double vat_temp_c       = 0.0;
+    double z_pos_mm         = 0.0;
+    double progress_percent = 0.0;
+    double rtt_ms           = 0.0;
+    int wifi_rssi_dbm       = 0;
+    bool has_led_temp       = false;
+    bool has_z_pos          = false;
 };
 
 enum class UploadTransport {
@@ -148,6 +160,7 @@ public:
     void disconnect_printer();
 
     // Creality Halot R6 Bidirectional Telemetry & Control Commands (zero upload required!)
+    void check_version();
     void send_telemetry_heartbeat();
     void push_live_print_params(const LivePrintParams& params);
     void request_status();
@@ -195,9 +208,12 @@ private slots:
     void on_reconnect_tick();
     void on_udp_ready_read();
     void pump_ws_upload_chunk();
+    void on_upload_ack_timeout();
+    void on_upload_verify_timeout();
     void pump_lan_scan_batch();
 
 private:
+    void begin_native_binary_transfer();
     void send_cmd_json(const QJsonObject& obj);
     void handle_incoming_json_payload(const QByteArray& raw_bytes);
     void parse_telemetry_json(const QJsonObject& obj);
@@ -214,6 +230,8 @@ private:
     QTimer* poll_timer_ = nullptr;
     QTimer* reconnect_timer_ = nullptr;
     QTimer* ws_upload_timer_ = nullptr;
+    QTimer* ws_upload_ack_timer_ = nullptr;
+    QTimer* ws_upload_verify_timer_ = nullptr;
     QUdpSocket* udp_ = nullptr;
 
     QString target_host_;
@@ -225,12 +243,18 @@ private:
     qint64 last_ping_sent_ms_ = 0;
     qint64 last_req_sent_ms_ = 0;
 
-    // Chunked WebSocket upload state
+    // Chunked / single-frame WebSocket upload state
     bool uploading_ = false;
     bool upload_start_after_ = false;
+    bool upload_native_mode_ = false;
+    bool upload_waiting_ack_ = false;
+    bool upload_stream_started_ = false;
     QString upload_filename_;
+    QString upload_transfer_key_;
     QByteArray upload_bytes_;
     quint64 upload_offset_ = 0;
+    quint64 upload_stream_start_offset_ = 0;
+    quint8 upload_frame_mask_[4] = {0, 0, 0, 0};
     QString upload_md5_;
     uint32_t upload_crc32_ = 0;
     QTcpSocket* http_upload_sock_ = nullptr;

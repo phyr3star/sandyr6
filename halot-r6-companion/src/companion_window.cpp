@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -94,13 +95,26 @@ void TelemetryGraphWidget::paintEvent(QPaintEvent*) {
         p.drawLine(r.left() + 4, y, r.right() - 4, y);
     }
 
-    // Legend
+    bool any_temp = false;
+    bool any_z = false;
+    for (const auto& s : samples_) {
+        if (s.has_led_temp) any_temp = true;
+        if (s.has_z_pos) any_z = true;
+    }
+
+    // Legend (adapts cleanly to real Halot R6 firmware which reports Progress + RTT vs sensors)
     QFont f = p.font();
     f.setPointSize(8);
     p.setFont(f);
-    p.setPen(QColor(245, 166, 35)); p.drawText(r.left() + 8, r.top() + 13, "LED Temp (C)");
-    p.setPen(QColor(77, 219, 214)); p.drawText(r.left() + 92, r.top() + 13, "Z-Pos (mm)");
-    p.setPen(QColor(98, 217, 137)); p.drawText(r.left() + 168, r.top() + 13, "WiFi RTT (ms)");
+    p.setPen(QColor(98, 217, 137)); p.drawText(r.left() + 8, r.top() + 13, "WiFi RTT (ms)");
+    if (any_z) {
+        p.setPen(QColor(77, 219, 214)); p.drawText(r.left() + 94, r.top() + 13, "Z-Pos (mm)");
+    } else {
+        p.setPen(QColor(77, 219, 214)); p.drawText(r.left() + 94, r.top() + 13, "Progress (%)");
+    }
+    if (any_temp) {
+        p.setPen(QColor(245, 166, 35)); p.drawText(r.left() + 178, r.top() + 13, "LED Temp (C)");
+    }
 
     if (samples_.size() < 2) {
         p.setPen(QColor(130, 145, 165));
@@ -133,9 +147,15 @@ void TelemetryGraphWidget::paintEvent(QPaintEvent*) {
         max_rtt = std::max(max_rtt, s.rtt_ms);
     }
 
-    draw_series([](const TelemetrySample& s) { return s.led_temp_c; }, 15.0, 60.0, QColor(245, 166, 35));
-    draw_series([](const TelemetrySample& s) { return s.z_pos_mm; },   0.0,  max_z, QColor(77, 219, 214));
-    draw_series([](const TelemetrySample& s) { return s.rtt_ms; },     0.0,  max_rtt, QColor(98, 217, 137));
+    if (any_temp) {
+        draw_series([](const TelemetrySample& s) { return s.led_temp_c; }, 15.0, 60.0, QColor(245, 166, 35));
+    }
+    if (any_z) {
+        draw_series([](const TelemetrySample& s) { return s.z_pos_mm; }, 0.0, max_z, QColor(77, 219, 214));
+    } else {
+        draw_series([](const TelemetrySample& s) { return s.progress_percent; }, 0.0, 100.0, QColor(77, 219, 214));
+    }
+    draw_series([](const TelemetrySample& s) { return s.rtt_ms; }, 0.0, max_rtt, QColor(98, 217, 137));
 }
 
 CompanionWindow::CompanionWindow(QWidget* parent)
@@ -663,10 +683,19 @@ void CompanionWindow::setup_ui() {
     auto* raw_row = new QHBoxLayout();
     raw_json_edit_ = new QLineEdit(R"({"cmd":"VERSION_CHECK"})");
     raw_send_btn_ = new QPushButton("Send JSON");
+    auto* copy_log_btn = new QPushButton("Copy Log");
+    auto* clear_log_btn = new QPushButton("Clear");
     connect(raw_send_btn_, &QPushButton::clicked, this, &CompanionWindow::on_send_raw_json);
     connect(raw_json_edit_, &QLineEdit::returnPressed, this, &CompanionWindow::on_send_raw_json);
+    connect(copy_log_btn, &QPushButton::clicked, this, [this]() {
+        QApplication::clipboard()->setText(console_log_->toPlainText());
+        statusBar()->showMessage("Copied WiFi JSON Log to clipboard.", 3000);
+    });
+    connect(clear_log_btn, &QPushButton::clicked, console_log_, &QPlainTextEdit::clear);
     raw_row->addWidget(raw_json_edit_, 1);
     raw_row->addWidget(raw_send_btn_);
+    raw_row->addWidget(copy_log_btn);
+    raw_row->addWidget(clear_log_btn);
     con_lay->addWidget(console_log_, 1);
     con_lay->addLayout(raw_row);
 
@@ -1160,15 +1189,17 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
 
     if (link_telemetry_badge_) {
         const QString rtt_str = (st.rtt_ms >= 0.0) ? QString("%1 ms").arg(st.rtt_ms, 0, 'f', 1) : "-- ms";
-        const QString rssi_str = (st.wifi_rssi_dbm != 0) ? QString("%1 dBm").arg(st.wifi_rssi_dbm) : "-- dBm";
+        const QString rssi_str = (st.wifi_rssi_dbm != 0) ? QString("%1 dBm").arg(st.wifi_rssi_dbm) : "N/A";
         const QString health = !st.connected ? "OFFLINE"
+                             : st.token_error ? "TOKEN_ERROR"
+                             : (st.rx_packets == 0 && st.tx_packets > 0) ? "NO REPLY YET"
                              : st.link_stale ? "STALE"
                              : (st.rtt_ms >= 0.0 && st.rtt_ms > 150.0) ? "SLOW" : "LIVE";
         link_telemetry_badge_->setText(
             QString("Link: %1  |  TX: %2  RX: %3  |  RTT: %4  |  WiFi: %5  |  Seq #%6")
                 .arg(health).arg(st.tx_packets).arg(st.rx_packets).arg(rtt_str, rssi_str).arg(st.heartbeat_seq));
         link_telemetry_badge_->setStyleSheet(
-            (!st.connected || st.link_stale)
+            (!st.connected || st.link_stale || st.token_error || (st.rx_packets == 0 && st.tx_packets >= 2))
                 ? "background: #3d2222; color: #ffcdd2; padding: 4px 6px; border-radius: 3px; font-weight: bold;"
                 : "background: #172b22; color: #8ef0b4; padding: 4px 6px; border-radius: 3px; font-weight: bold;");
     }
@@ -1188,27 +1219,34 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
     print_prog_bar_->setFormat(QString("%1%  (Layer %2 / %3)")
         .arg(st.progress_percent, 0, 'f', 1).arg(st.current_layer).arg(st.total_layers));
 
+    const QString z_str    = st.has_z_pos    ? QString("%1 mm").arg(st.z_pos_mm, 0, 'f', 2) : "N/A";
+    const QString led_str  = st.has_led_temp ? QString("%1 C").arg(st.led_temp_c, 0, 'f', 1) : "N/A";
+    const QString vat_str  = st.has_vat_temp ? QString("%1 C").arg(st.vat_temp_c, 0, 'f', 1) : "N/A";
+    const QString uv_str   = st.has_uv_status ? QString("%1 (PWM %2/255)").arg(st.uv_light_on ? "ON (405 nm)" : "OFF").arg(st.uv_pwm) : "N/A";
+    const QString fan_str  = st.has_fan_rpm  ? QString("%1 RPM").arg(st.fan_rpm) : "N/A";
+    const QString stor_str = st.has_storage  ? QString("%1 / %2 MB").arg(st.storage_free_mb, 0, 'f', 0).arg(st.storage_total_mb, 0, 'f', 0) : "N/A";
+    const QString lh_str   = (st.layer_thickness_mm > 0.0) ? QString("%1 mm").arg(st.layer_thickness_mm, 0, 'f', 3) : "--";
+    const QString exp_str  = st.has_print_params
+        ? QString("%1 s (Bot %2 s x%3, Light-Off %4 s, Lift %5 mm @ %6 mm/m)")
+              .arg(st.current_exposure_s, 0, 'f', 2).arg(st.bottom_exposure_s, 0, 'f', 1)
+              .arg(st.bottom_layers).arg(st.light_off_s, 0, 'f', 1)
+              .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0)
+        : "Waiting for printer telemetry...";
+
     telemetry_label_->setText(QString(
         "Printer: %1  (Firmware: %2)  |  Resin: %3\n"
-        "Active File: %4  |  Layer Height: %5 mm\n"
+        "Active File: %4  |  Layer Height: %5\n"
         "Layer Progress: %6 / %7 (%8%)  |  Elapsed: %9  |  Rem: %10\n"
-        "Z Position: %11 mm  |  LED Temp: %12 C  |  Vat Temp: %13 C\n"
-        "UV Light: %14 (PWM %15/255)  |  Fan: %16 RPM\n"
-        "Storage Free: %17 / %18 MB  |  Exp: %19 s (Bot %20 s x%21, Lift %22 mm @ %23 mm/m)\n"
-        "Last RX: %24")
+        "Live Print Params: %11\n"
+        "Sensors (if supported): Z: %12 | LED: %13 | Vat: %14 | UV: %15 | Fan: %16 | Storage: %17\n"
+        "Last RX: %18")
         .arg(st.machine_name, st.firmware, st.resin_name.isEmpty() ? "--" : st.resin_name)
         .arg(st.active_file.isEmpty() ? "--" : st.active_file)
-        .arg(st.layer_thickness_mm, 0, 'f', 3)
+        .arg(lh_str)
         .arg(st.current_layer).arg(st.total_layers).arg(st.progress_percent, 0, 'f', 1)
         .arg(fmt_duration(st.elapsed_s), fmt_duration(st.remaining_s))
-        .arg(st.z_pos_mm, 0, 'f', 2)
-        .arg(st.led_temp_c, 0, 'f', 1)
-        .arg(st.vat_temp_c, 0, 'f', 1)
-        .arg(st.uv_light_on ? "ON (405 nm)" : "OFF").arg(st.uv_pwm).arg(st.fan_rpm)
-        .arg(st.storage_free_mb, 0, 'f', 0).arg(st.storage_total_mb, 0, 'f', 0)
-        .arg(st.current_exposure_s, 0, 'f', 2).arg(st.bottom_exposure_s, 0, 'f', 1)
-        .arg(st.bottom_layers)
-        .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0)
+        .arg(exp_str)
+        .arg(z_str, led_str, vat_str, uv_str, fan_str, stor_str)
         .arg(st.last_rx_preview.isEmpty() ? "--" : st.last_rx_preview));
 }
 

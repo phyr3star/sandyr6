@@ -136,11 +136,19 @@ void test_local_wifi_websocket_and_upload_loopback() {
     cli.request_file_list();
     CHECK(wait_until([&]() { return !cli.remote_files().isEmpty(); }));
 
-    // 2. Upload real .cxdlpv4 file via WebSocket chunked binary frames
+    // 2. Upload real .cxdlpv4 file via native START_FILE + single streaming binary WebSocket frame -> CHECK_DATA
     const QString ref_file = "/home/alia/Documents/Repos/stl-clo/dev-branch/test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    QString captured_start_file_tx;
+    QObject::connect(&cli, &HalotWifiClient::protocol_log, [&](const QString& dir, const QString& payload) {
+        if (dir == "TX" && payload.contains("START_FILE")) captured_start_file_tx = payload;
+    });
     CHECK(cli.upload_cxdlpv4_file(ref_file, UploadTransport::WebSocketChunked, false));
     CHECK(wait_until([&]() { return upload_done; }, 6000));
     CHECK(upload_ok);
+    // Verify START_FILE used a clean lowercase hex transfer key (never Base64 token with '=' or '/')
+    CHECK(!captured_start_file_tx.isEmpty());
+    CHECK(!captured_start_file_tx.contains("="));
+    CHECK(!captured_start_file_tx.contains("/"));
     CHECK(wait_until([&]() { return cli.remote_files().size() >= 2; }));
 
     // 3. Upload via local HTTP POST /upload multipart
