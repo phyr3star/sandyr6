@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.HalotCompanion" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#2F5D8C</item>
+        <item name="colorPrimaryVariant">#161A20</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#2B7A4B</item>
+        <item name="android:windowBackground">#14181F</item>
+        <item name="android:statusBarColor">#10141A</item>
+        <item name="android:navigationBarColor">#10141A</item>
+    </style>
+</resources>

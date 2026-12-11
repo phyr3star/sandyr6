@@ -31,6 +31,12 @@ stl-clo-android/.kotlin/
 stl-clo-android/app/build/
 stl-clo-android/app/.cxx/
 stl-clo-android/local.properties
+halot-r6-companion-android/build-host/
+halot-r6-companion-android/.gradle/
+halot-r6-companion-android/.kotlin/
+halot-r6-companion-android/app/build/
+halot-r6-companion-android/app/.cxx/
+halot-r6-companion-android/local.properties
 *.apk
 *.aab
 *.ap_
