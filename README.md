@@ -1,4 +1,4 @@
-# STL-CLO v0.4 — AVX 3D STL/OBJ Modeler, Sculptor, Resin Supports & Creality Halot R6 Slicer
+# STL-CLO v0.4-r1 — AVX 3D STL/OBJ Modeler, Sculptor, Resin Supports & Creality Halot R6 Slicer
 
 A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed specifically for:
 
