@@ -61,6 +61,8 @@ struct HalotPrinterStatus {
     uint32_t bottom_layers    = 0;
     double layer_thickness_mm = 0.0;
     QString resin_name;
+    int camera_state          = -1; // From Halot GET_PRINT_STATUS "camera" ("0"/"1")
+    int print_mode            = -1; // From Halot GET_PRINT_STATUS "mode" ("0"=Standard, "1"=Fast)
     bool token_error          = false;
 
     // Flags showing which optional hardware telemetry fields the printer firmware actually reports

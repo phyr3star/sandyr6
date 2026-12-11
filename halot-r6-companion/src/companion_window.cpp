@@ -1226,21 +1226,25 @@ void CompanionWindow::on_status_updated(const HalotPrinterStatus& st) {
     const QString fan_str  = st.has_fan_rpm  ? QString("%1 RPM").arg(st.fan_rpm) : "N/A";
     const QString stor_str = st.has_storage  ? QString("%1 / %2 MB").arg(st.storage_free_mb, 0, 'f', 0).arg(st.storage_total_mb, 0, 'f', 0) : "N/A";
     const QString lh_str   = (st.layer_thickness_mm > 0.0) ? QString("%1 mm").arg(st.layer_thickness_mm, 0, 'f', 3) : "--";
+    const QString cam_str  = (st.camera_state >= 0) ? (st.camera_state > 0 ? "Ready (1)" : "Off (0)") : "N/A";
+    const QString mode_str = (st.print_mode >= 0) ? (st.print_mode == 0 ? "Standard (0)" : QString("Fast (%1)").arg(st.print_mode)) : "N/A";
     const QString exp_str  = st.has_print_params
         ? QString("%1 s (Bot %2 s x%3, Light-Off %4 s, Lift %5 mm @ %6 mm/m)")
               .arg(st.current_exposure_s, 0, 'f', 2).arg(st.bottom_exposure_s, 0, 'f', 1)
               .arg(st.bottom_layers).arg(st.light_off_s, 0, 'f', 1)
               .arg(st.lift_height_mm, 0, 'f', 1).arg(st.lift_speed_mm_m, 0, 'f', 0)
-        : "Waiting for printer telemetry...";
+        : (st.connected && st.rx_packets > 0 && st.state == "Idle")
+            ? "Idle (Halot R6 populates exposure/layer telemetry once printing starts)"
+            : "Waiting for printer telemetry...";
 
     telemetry_label_->setText(QString(
-        "Printer: %1  (Firmware: %2)  |  Resin: %3\n"
-        "Active File: %4  |  Layer Height: %5\n"
-        "Layer Progress: %6 / %7 (%8%)  |  Elapsed: %9  |  Rem: %10\n"
-        "Live Print Params: %11\n"
-        "Sensors (if supported): Z: %12 | LED: %13 | Vat: %14 | UV: %15 | Fan: %16 | Storage: %17\n"
-        "Last RX: %18")
-        .arg(st.machine_name, st.firmware, st.resin_name.isEmpty() ? "--" : st.resin_name)
+        "Printer: %1  (Firmware: %2)  |  Camera: %3  |  Mode: %4  |  Resin: %5\n"
+        "Active File: %6  |  Layer Height: %7\n"
+        "Layer Progress: %8 / %9 (%10%)  |  Elapsed: %11  |  Rem: %12\n"
+        "Live Print Params: %13\n"
+        "Sensors (if supported): Z: %14 | LED: %15 | Vat: %16 | UV: %17 | Fan: %18 | Storage: %19\n"
+        "Last RX: %20")
+        .arg(st.machine_name, st.firmware, cam_str, mode_str, st.resin_name.isEmpty() ? "--" : st.resin_name)
         .arg(st.active_file.isEmpty() ? "--" : st.active_file)
         .arg(lh_str)
         .arg(st.current_layer).arg(st.total_layers).arg(st.progress_percent, 0, 'f', 1)

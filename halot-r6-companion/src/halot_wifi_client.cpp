@@ -926,6 +926,8 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     if (cmd == "START_FILE") {
         int ec = 0;
         if (find_val({"errorcode", "errorCode"}, v) && json_as_int(v, ec) && ec != 0) {
+            int ws_st = -1;
+            if (find_val({"wifistate", "wifiState"}, v)) json_as_int(v, ws_st);
             uploading_ = false;
             upload_waiting_ack_ = false;
             upload_stream_started_ = false;
@@ -933,7 +935,10 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
             ws_upload_timer_->stop();
             ws_upload_verify_timer_->stop();
             upload_bytes_.clear();
-            emit upload_finished(false, QString("Halot R6 rejected START_FILE (errorcode=%1).").arg(ec));
+            QString msg = QString("Halot R6 rejected START_FILE (errorcode=%1").arg(ec);
+            if (ws_st >= 0) msg += QString(", wifistate=%1").arg(ws_st);
+            msg += "). Ensure a FAT32 USB drive is inserted (if R6 has no free storage) & printer is on Home/Idle screen.";
+            emit upload_finished(false, msg);
         } else if (uploading_ && upload_native_mode_ && upload_waiting_ack_) {
             double off_d = 0.0;
             if (find_val({"offset"}, v) && json_as_double(v, off_d) && off_d > 0.0 &&
@@ -1120,6 +1125,12 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
     if (find_val({"resin"}, v) && v.isString()) {
         status_.resin_name = v.toString();
     }
+    if (find_val({"camera"}, v) && json_as_int(v, iv)) {
+        status_.camera_state = iv;
+    }
+    if (find_val({"mode"}, v) && json_as_int(v, iv)) {
+        status_.print_mode = iv;
+    }
     if (find_val({"bottomExposureNum", "bottomLayers"}, v) && json_as_int(v, iv) && iv > 0) {
         status_.bottom_layers = static_cast<uint32_t>(iv);
         status_.has_print_params = true;
@@ -1251,20 +1262,23 @@ bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
     upload_native_mode_ = (dialect_ != HalotProtocolDialect::ExtendedSync);
 
     if (upload_native_mode_) {
-        // Exact Creality Halot Box native file transfer protocol (verified against HalotMageProSharp):
-        //   1. Send {"cmd":"START_FILE","filename":"...","key":"<8-char lowercase hex>","offset":"0","size":"<N>"}
+        // Native Creality Halot Box file transfer handshake:
+        //   1. Send START_FILE with filename, 32-char lowercase MD5 key, offset "0", size, compress:false, and token
         //   2. Wait for START_FILE ACK (errorcode=0) or 300ms fallback
         //   3. Stream ONE single RFC 6455 Binary frame (FIN=1, opcode=0x02, payload_len=N) with TCP backpressure
         //   4. Receive START_DATA progress & CHECK_DATA (checkstate=0) verification!
-        upload_transfer_key_ = QString("%1").arg(upload_crc32_, 8, 16, QChar('0'));
+        upload_transfer_key_ = upload_md5_;
         upload_waiting_ack_ = true;
 
+        const QString tok = current_auth_token();
         QJsonObject start_cmd;
         start_cmd["cmd"]      = "START_FILE";
         start_cmd["filename"] = upload_filename_;
         start_cmd["key"]      = upload_transfer_key_;
         start_cmd["offset"]   = "0";
         start_cmd["size"]     = QString::number(upload_bytes_.size());
+        start_cmd["compress"] = false;
+        if (!tok.isEmpty()) start_cmd["token"] = tok;
         send_cmd_json(start_cmd);
 
         emit upload_progress(0, static_cast<quint64>(upload_bytes_.size()),

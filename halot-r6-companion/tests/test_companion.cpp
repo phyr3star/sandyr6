@@ -5,6 +5,8 @@
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 
 #include <cmath>
@@ -145,10 +147,13 @@ void test_local_wifi_websocket_and_upload_loopback() {
     CHECK(cli.upload_cxdlpv4_file(ref_file, UploadTransport::WebSocketChunked, false));
     CHECK(wait_until([&]() { return upload_done; }, 6000));
     CHECK(upload_ok);
-    // Verify START_FILE used a clean lowercase hex transfer key (never Base64 token with '=' or '/')
+    // Verify START_FILE sent a 32-char lowercase hex MD5 "key", exact DES "token", and "compress": false
     CHECK(!captured_start_file_tx.isEmpty());
-    CHECK(!captured_start_file_tx.contains("="));
-    CHECK(!captured_start_file_tx.contains("/"));
+    const QJsonObject sf_obj = QJsonDocument::fromJson(captured_start_file_tx.toUtf8()).object();
+    const QString sf_key = sf_obj.value("key").toString();
+    CHECK(sf_key.size() == 32 && !sf_key.contains("=") && !sf_key.contains("/"));
+    CHECK(sf_obj.value("token").toString() == compute_halot_des_token("halot123"));
+    CHECK(sf_obj.contains("compress") && !sf_obj.value("compress").toBool());
     CHECK(wait_until([&]() { return cli.remote_files().size() >= 2; }));
 
     // 3. Upload via local HTTP POST /upload multipart
