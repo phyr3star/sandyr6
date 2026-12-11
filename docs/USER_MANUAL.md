@@ -1,4 +1,4 @@
-# STL-CLO v0.4-r1 — Complete Beginner's Guide to 3D Modeling & User Manual
+# STL-CLO v0.5 — Complete Beginner's Guide to 3D Modeling & User Manual
 
 Welcome to **STL-CLO**! Whether you have **zero prior 3D modeling experience** or you already design functional parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, deformer, sculpt tool, Boolean operation, strength calculator, support tool, and Creality Halot R6 slicer feature** in the program.
 
@@ -88,7 +88,7 @@ Almost every 3D part you will ever design follows this simple pipeline:
 
 ### Target Hardware
 - **Desktop (`stl-clo`)**: Linux (Manjaro / Wayfire Wayland, automatic X11 fallback), x86-64 CPU with **Intel AVX 1.0 + SSE4.2 + POPCNT** (tuned for **Intel Core i5-2520M Sandy Bridge**, strictly zero AVX2/FMA), **OpenGL 3.3 Core** GPU (Intel HD Graphics 3000+), **10 GB DDR3** RAM budget, Qt 6 + OpenMP.
-- **Android (`stl-clo-v0.4-r1-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
+- **Android (`stl-clo-v0.5-arm64-v8a.apk` & `halot-r6-companion-v0.5-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
 
 ### Build & Launch (Desktop)
 ```bash
@@ -549,9 +549,10 @@ Open **`Diag / HW`**:
 
 ## 18. Android Companion App (vivo V60 Lite 5G)
 
-Pre-built signed `arm64-v8a` APK: **[stl-clo-android/stl-clo-v0.4-r1-arm64-v8a.apk](../stl-clo-android/stl-clo-v0.4-r1-arm64-v8a.apk)**.
+Pre-built signed `arm64-v8a` APKs: **[stl-clo-android/stl-clo-v0.5-arm64-v8a.apk](../stl-clo-android/stl-clo-v0.5-arm64-v8a.apk)** and **[halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk](../halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk)**.
 ```bash
-adb install -r stl-clo-android/stl-clo-v0.4-r1-arm64-v8a.apk
+adb install -r stl-clo-android/stl-clo-v0.5-arm64-v8a.apk
+adb install -r halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk
 ```
 - **Touch**: 1-Finger Drag = Orbit · 2-Finger Drag = Pan · 2-Finger Pinch = Zoom · Tap = Select / Multi-Select / Manual Support.
 - **Toolbar**: `Import STL/OBJ`, `+Box`, `+Cone`, `+Sphere`, `Copy`, `Paste`, `Auto Copy`, `Undo`, `Subdiv`, `Bulge`, `Hollow 2mm`, `Multi-Sel`, `+Auto Sup`, `Sup->Obj`, `Merge+Fix`, `Manual Sup`, `Resin Exp`, `Sup Thick`, `Strength`, `Slice Halot R6`, `Save STL`, `Save OBJ`, `Frame`.

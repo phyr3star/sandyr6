@@ -66,7 +66,7 @@ void test_offline_lan_guard() {
 }
 
 void test_cxdlpv4_open_decode_peak_and_patch() {
-    const std::string ref_path = "/home/alia/Documents/Repos/stl-clo/dev-branch/test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    const std::string ref_path = STLCLO_REF_CXDLP_PATH;
     Cxdlpv4Document doc;
     std::string err;
     CHECK(doc.load_from_file(ref_path, &err));
@@ -140,7 +140,7 @@ void test_local_wifi_websocket_and_upload_loopback() {
     CHECK(wait_until([&]() { return !cli.remote_files().isEmpty(); }));
 
     // 2. Upload real .cxdlpv4 file via native START_FILE + single streaming binary WebSocket frame -> CHECK_DATA
-    const QString ref_file = "/home/alia/Documents/Repos/stl-clo/dev-branch/test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    const QString ref_file = STLCLO_REF_CXDLP_PATH;
     QString captured_start_file_tx;
     QObject::connect(&cli, &HalotWifiClient::protocol_log, [&](const QString& dir, const QString& payload) {
         if (dir == "TX" && payload.contains("START_FILE")) captured_start_file_tx = payload;
@@ -399,7 +399,7 @@ void test_real_halot_firmware_quirks() {
 }
 
 void test_compressed_upload_auto_negotiation() {
-    const QString ref_file = "/home/alia/Documents/Repos/stl-clo/dev-branch/test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    const QString ref_file = STLCLO_REF_CXDLP_PATH;
     QFile rf(ref_file);
     CHECK(rf.open(QIODevice::ReadOnly));
     const QByteArray expected_bytes = rf.readAll();

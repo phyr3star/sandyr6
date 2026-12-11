@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(halot_companion_android VERSION 0.4.1 LANGUAGES CXX)
+project(halot_companion_android VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,6 +50,9 @@ endif()
 if(HALOT_ANDROID_HOST_TESTS)
     enable_testing()
     add_executable(halot_android_core_tests tests/test_android_companion_core.cpp)
+    target_compile_definitions(halot_android_core_tests PRIVATE
+        STLCLO_REF_CXDLP_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../../../../test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4"
+    )
     target_link_libraries(halot_android_core_tests PRIVATE halot_neon_core)
     add_test(NAME halot_android_core_tests COMMAND halot_android_core_tests)
 endif()

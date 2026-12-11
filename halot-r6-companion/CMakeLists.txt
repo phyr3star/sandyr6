@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(halot-r6-companion VERSION 0.4.1 LANGUAGES CXX)
+project(halot-r6-companion VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,6 +83,9 @@ target_link_libraries(halot-r6-companion PRIVATE
 if(HALOT_COMPANION_BUILD_TESTS)
     enable_testing()
     add_executable(halot_companion_tests tests/test_companion.cpp)
+    target_compile_definitions(halot_companion_tests PRIVATE
+        STLCLO_REF_CXDLP_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4"
+    )
     target_link_libraries(halot_companion_tests PRIVATE halot_companion_core Qt6::Core Qt6::Network)
     add_test(NAME halot_companion_unit_tests COMMAND halot_companion_tests)
 endif()

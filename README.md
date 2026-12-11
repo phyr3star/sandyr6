@@ -1,4 +1,4 @@
-# STL-CLO v0.4-r1 — AVX 3D STL/OBJ Modeler, Sculptor, Resin Supports & Creality Halot R6 Slicer
+# STL-CLO v0.5 — AVX 3D STL/OBJ Modeler, Sculptor, Resin Supports, Creality Halot R6 Slicer & Offline WiFi Companion
 
 A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed specifically for:
 
@@ -49,6 +49,9 @@ A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed spe
 - **3D Print Diagnostics & Hardware Monitor**:
   - Watertight / manifold edge checking, degenerate triangle detection, bounding dimensions (mm), surface area (cm²), signed volume (cm³), and estimated PLA filament weight (g).
   - Live CPU/AVX, OpenGL renderer, Wayland platform, and 10 GB DDR3 memory budget tracker.
+- **100% Offline Creality Halot R6 WiFi Companion (Desktop Linux + Android `arm64-v8a`)** *(new in v0.5)*:
+  - Standalone zero-cloud local LAN companion (`halot-r6-companion/` for Manjaro Wayland AVX 1.0 and `halot-r6-companion-android/` for vivo V60 Lite 5G Dimensity 7360-Turbo ARMv8.2-A NEON + HW-CRC32).
+  - Strict RFC-1918 local-LAN guard (`ws://<printer-ip>:18188`), exact Creality Halot DES-CBC (`"a85e9d68"` + `LowerKey`) authentication, live back-and-forth telemetry & sparkline graph (zero upload required), live `PRINT_PARA_SET` parameter tuning, job controls (`START_PRINT`, `PRINT_PAUSE`, `PRINT_STOP`), ACK-paced `Qt qCompress` chunked `.cxdlpv4` upload with `CHECK_DATA` (`checkstate=1`) MD5 verification, built-in `.cxdlpv4` UV layer inspector/patcher/peak-peel scanner, and a `127.0.0.1` Virtual Simulator.
 
 ## Build & Run (Manjaro Linux)
 

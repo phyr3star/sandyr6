@@ -14,8 +14,8 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     std::setlocale(LC_NUMERIC, "C");
     app.setApplicationName("halot-r6-companion");
-    app.setApplicationVersion("0.4-r1");
-    app.setApplicationDisplayName("Halot R6 Offline WiFi Companion (STL-CLO v0.4-r1)");
+    app.setApplicationVersion("0.5");
+    app.setApplicationDisplayName("Halot R6 Offline WiFi Companion (STL-CLO v0.5)");
     app.setOrganizationName("stl-clo");
     QGuiApplication::setDesktopFileName("halot-r6-companion");
 

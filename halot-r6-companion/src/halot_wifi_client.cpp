@@ -645,7 +645,7 @@ void HalotWifiClient::send_telemetry_heartbeat() {
         host_info["seq"] = static_cast<double>(status_.heartbeat_seq);
         host_info["clientTimeMs"] = static_cast<double>(now_ms);
         host_info["hostName"] = QHostInfo::localHostName();
-        host_info["clientVersion"] = "STL-CLO-HalotCompanion-0.4-r1";
+        host_info["clientVersion"] = "STL-CLO-HalotCompanion-0.5";
         host_info["lastRttMs"] = status_.rtt_ms;
         host_info["intervalMs"] = telemetry_interval_ms_;
 

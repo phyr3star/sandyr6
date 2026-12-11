@@ -28,7 +28,7 @@ int main() {
     std::cout << "[PASS] Android NEON core DES KAT & Halot Box token (len4=" << t4 << ", len6=" << t6 << ")\n";
 
     // 3. Load real .cxdlpv4 file, verify CRC-32/IEEE0, thumbnail, layer render, peak peel & offline patch
-    const std::string ref_path = "/home/alia/Documents/Repos/stl-clo/dev-branch/test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    const std::string ref_path = STLCLO_REF_CXDLP_PATH;
     Cxdlpv4AndroidDoc doc;
     std::string err;
     CHECK(doc.load_from_file(ref_path, &err));

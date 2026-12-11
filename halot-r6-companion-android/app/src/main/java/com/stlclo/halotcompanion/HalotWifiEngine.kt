@@ -273,7 +273,7 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                     append("Connection: Upgrade\r\n")
                     append("Sec-WebSocket-Key: $wsKey\r\n")
                     append("Sec-WebSocket-Version: 13\r\n")
-                    append("User-Agent: STL-CLO-HalotR6-Android/0.4-r1\r\n\r\n")
+                    append("User-Agent: STL-CLO-HalotR6-Android/0.5\r\n\r\n")
                 }
                 out.write(req.toByteArray(Charsets.US_ASCII))
                 out.flush()

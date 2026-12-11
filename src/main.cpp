@@ -56,8 +56,8 @@ int main(int argc, char* argv[]) {
     // Keep C numeric locale dot-decimal ('.') so 3D file I/O and C numeric formatting stay consistent
     std::setlocale(LC_NUMERIC, "C");
     app.setApplicationName("stl-clo");
-    app.setApplicationVersion("0.4-r1");
-    app.setApplicationDisplayName("STL-CLO v0.4-r1 — 3D STL/OBJ Modeler, Sculptor, Supports & Halot R6 Slicer");
+    app.setApplicationVersion("0.5");
+    app.setApplicationDisplayName("STL-CLO v0.5 — 3D STL/OBJ Modeler, Sculptor, Supports & Halot R6 Slicer");
     app.setOrganizationName("stl-clo");
     QGuiApplication::setDesktopFileName("stl-clo");
 

@@ -161,7 +161,7 @@ void TelemetryGraphWidget::paintEvent(QPaintEvent*) {
 CompanionWindow::CompanionWindow(QWidget* parent)
     : QMainWindow(parent)
 {
-    setWindowTitle("Halot R6 Offline WiFi Companion — STL-CLO v0.4-r1 (.cxdlpv4 Viewer & Local Control)");
+    setWindowTitle("Halot R6 Offline WiFi Companion — STL-CLO v0.5 (.cxdlpv4 Viewer & Local Control)");
     resize(1340, 840);
     setAcceptDrops(true);
     setup_dark_theme();

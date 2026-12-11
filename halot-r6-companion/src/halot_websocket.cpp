@@ -137,7 +137,7 @@ void HalotWebSocket::on_tcp_connected() {
     req += "Connection: Upgrade\r\n";
     req += "Sec-WebSocket-Key: " + ws_key + "\r\n";
     req += "Sec-WebSocket-Version: 13\r\n";
-    req += "User-Agent: STL-CLO-HalotR6-Companion/0.4-r1\r\n\r\n";
+    req += "User-Agent: STL-CLO-HalotR6-Companion/0.5\r\n\r\n";
     socket_->write(req);
     socket_->flush();
 }
