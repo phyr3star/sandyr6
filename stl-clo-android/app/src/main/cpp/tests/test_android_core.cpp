@@ -106,6 +106,20 @@ int main() {
     CHECK(st1.recommended_settings.top_diameter_mm > st2.recommended_settings.top_diameter_mm);
     CHECK(st1.recommended_lift_speed_mm_m < st2.recommended_lift_speed_mm_m);
 
+    // Anti-Snap Engine v2: Creality presets + 30% PLA / 70% Standard blend + suction cup check
+    SupportThicknessInput st_blend;
+    st_blend.room_temp_c = 22.0f;
+    st_blend.resin_blend = {
+        {CrealityResinPreset::CrealityPlantBasedPla, 30.0f},
+        {CrealityResinPreset::CrealityStandard,      70.0f}
+    };
+    auto bres = estimate_support_thickness(st_blend);
+    CHECK(bres.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+    CHECK(bres.effective_viscosity_mpa_s > 280.0f && bres.effective_viscosity_mpa_s < 450.0f);
+    SupportThicknessInput st_cup = st_blend;
+    st_cup.cavity_type = ModelCavityType::HollowUnventedSuctionCup;
+    CHECK(estimate_support_thickness(st_cup).estimated_peel_force_n > bres.estimated_peel_force_n * 1.4f);
+
     StructuralCalcInput sin;
     sin.resin_type = ResinType::AbsLike;
     sin.shape = StructuralShape::PlateBeam;

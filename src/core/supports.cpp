@@ -856,84 +856,334 @@ int find_closest_support_pin(const std::vector<SupportPin>& pins,
     return best_idx;
 }
 
-// --- Anti-Snap Support Thickness Calculator (Resin Type & Room Temperature) ---
+// --- Anti-Snap Support Thickness Calculator v2 (Creality Presets, Resin Blends & 13 Physical Factors) ---
 
 ResinSupportMechanicalProfile get_resin_support_profile(ResinType type) {
+    // Fields: type, preset, name, ref_T, visc_mPa_s, density, green_MPa, beta, fep_adh, brittle, hygro,
+    //         base_tip, base_mid, base_depth, lift_spd, bot_lift_spd, lift_h, light_off
     switch (type) {
     case ResinType::FastHighSpeed:
-        return {type, "Fast / High-Speed (8K Rapid)", 25.0f, 15.5f, 0.055f, 0.90f, 0.42f, 1.05f, 0.18f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Fast / High-Speed (8K Rapid)",
+                25.0f,  95.0f, 1.12f, 15.5f, 0.055f, 0.90f, 0.30f, 0.06f, 0.42f, 1.05f, 0.18f, 150.0f, 65.0f, 5.0f, 1.0f};
     case ResinType::Standard:
-        return {type, "Standard Photopolymer",        25.0f, 14.0f, 0.068f, 1.00f, 0.48f, 1.15f, 0.20f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Standard Photopolymer",
+                25.0f, 280.0f, 1.12f, 14.0f, 0.068f, 1.00f, 0.38f, 0.08f, 0.48f, 1.15f, 0.20f, 120.0f, 55.0f, 5.5f, 1.5f};
     case ResinType::AbsLike:
-        return {type, "ABS-Like (Tough Rigid)",       25.0f, 15.0f, 0.072f, 1.05f, 0.50f, 1.20f, 0.22f};
+        return {type, CrealityResinPreset::GenericFromResinType, "ABS-Like (Tough Rigid)",
+                25.0f, 420.0f, 1.14f, 15.0f, 0.072f, 1.05f, 0.22f, 0.06f, 0.50f, 1.20f, 0.22f, 105.0f, 50.0f, 5.5f, 1.5f};
     case ResinType::WaterWashable:
-        return {type, "Water-Washable",               25.0f, 11.8f, 0.070f, 1.06f, 0.54f, 1.25f, 0.24f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Water-Washable",
+                25.0f, 260.0f, 1.12f, 11.8f, 0.070f, 1.06f, 0.65f, 0.45f, 0.54f, 1.25f, 0.24f, 100.0f, 50.0f, 5.5f, 1.5f};
     case ResinType::PlantBased:
-        return {type, "Plant-Based / Eco (Soybean)",  25.0f, 11.2f, 0.075f, 1.08f, 0.55f, 1.25f, 0.25f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Plant-Based / Eco (PLA/Soy)",
+                25.0f, 320.0f, 1.12f, 11.2f, 0.076f, 1.08f, 0.60f, 0.38f, 0.55f, 1.25f, 0.25f, 100.0f, 50.0f, 6.0f, 2.0f};
     case ResinType::ToughEngineering:
-        return {type, "Tough / Engineering (Nylon)",  25.0f, 12.0f, 0.085f, 1.20f, 0.62f, 1.40f, 0.28f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Tough / Engineering (Nylon)",
+                25.0f, 480.0f, 1.16f, 12.0f, 0.085f, 1.20f, 0.20f, 0.10f, 0.62f, 1.40f, 0.28f,  85.0f, 45.0f, 6.5f, 2.0f};
     case ResinType::CeramicFilled:
-        return {type, "Ceramic-Filled / High-Density",25.0f, 12.5f, 0.090f, 1.22f, 0.65f, 1.50f, 0.30f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Ceramic-Filled / High-Density",
+                25.0f, 620.0f, 1.45f, 12.5f, 0.090f, 1.22f, 0.55f, 0.05f, 0.65f, 1.50f, 0.30f,  75.0f, 40.0f, 7.0f, 2.5f};
     case ResinType::CastableJewelry:
-        return {type, "Castable / Jewelry Wax-Resin", 25.0f,  8.8f, 0.082f, 1.18f, 0.68f, 1.45f, 0.30f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Castable / Jewelry Wax-Resin",
+                25.0f, 390.0f, 1.13f,  8.8f, 0.082f, 1.18f, 0.45f, 0.10f, 0.68f, 1.45f, 0.30f,  80.0f, 40.0f, 6.5f, 2.0f};
     case ResinType::FlexibleTpu:
-        return {type, "Flexible / Elastomeric (TPU)", 25.0f,  7.5f, 0.092f, 1.28f, 0.75f, 1.60f, 0.35f};
+        return {type, CrealityResinPreset::GenericFromResinType, "Flexible / Elastomeric (TPU)",
+                25.0f, 550.0f, 1.12f,  7.5f, 0.092f, 1.28f, 0.12f, 0.08f, 0.75f, 1.60f, 0.35f,  70.0f, 35.0f, 7.5f, 2.5f};
     }
     return get_resin_support_profile(ResinType::Standard);
 }
 
+ResinSupportMechanicalProfile get_creality_resin_support_profile(CrealityResinPreset preset) {
+    switch (preset) {
+    case CrealityResinPreset::GenericFromResinType:
+        return get_resin_support_profile(ResinType::Standard);
+    case CrealityResinPreset::CrealityStandard:
+        return {ResinType::Standard, preset, "Creality Standard UV",
+                25.0f, 280.0f, 1.12f, 14.0f, 0.068f, 1.00f, 0.40f, 0.08f, 0.48f, 1.15f, 0.20f, 120.0f, 55.0f, 5.5f, 1.5f};
+    case CrealityResinPreset::CrealityStandardPlus:
+        return {ResinType::Standard, preset, "Creality Standard Plus (Rigid)",
+                25.0f, 350.0f, 1.14f, 16.5f, 0.071f, 1.03f, 0.36f, 0.08f, 0.46f, 1.15f, 0.20f, 110.0f, 55.0f, 5.5f, 1.5f};
+    case CrealityResinPreset::CrealityPlantBasedPla:
+        return {ResinType::PlantBased, preset, "Creality Plant-Based PLA",
+                25.0f, 320.0f, 1.12f, 11.4f, 0.078f, 1.09f, 0.62f, 0.38f, 0.56f, 1.26f, 0.26f,  95.0f, 48.0f, 6.0f, 2.0f};
+    case CrealityResinPreset::CrealityWaterWashable:
+        return {ResinType::WaterWashable, preset, "Creality Water-Washable",
+                25.0f, 260.0f, 1.12f, 11.6f, 0.070f, 1.06f, 0.68f, 0.48f, 0.55f, 1.25f, 0.25f, 100.0f, 50.0f, 5.5f, 1.5f};
+    case CrealityResinPreset::CrealityWaterWashablePlus:
+        return {ResinType::WaterWashable, preset, "Creality Water-Washable Plus",
+                25.0f, 280.0f, 1.14f, 13.8f, 0.070f, 1.04f, 0.50f, 0.40f, 0.50f, 1.20f, 0.22f, 110.0f, 52.0f, 5.5f, 1.5f};
+    case CrealityResinPreset::CrealityAbsLike:
+        return {ResinType::AbsLike, preset, "Creality ABS-Like",
+                25.0f, 420.0f, 1.14f, 15.2f, 0.074f, 1.06f, 0.22f, 0.06f, 0.50f, 1.22f, 0.22f, 100.0f, 48.0f, 6.0f, 1.8f};
+    case CrealityResinPreset::CrealityAbsLike2:
+        return {ResinType::AbsLike, preset, "Creality ABS-Like 2.0",
+                25.0f, 500.0f, 1.15f, 16.0f, 0.079f, 1.10f, 0.18f, 0.06f, 0.52f, 1.25f, 0.24f,  90.0f, 45.0f, 6.0f, 2.0f};
+    case CrealityResinPreset::CrealityHighPrecision8K:
+        return {ResinType::Standard, preset, "Creality 8K High-Precision",
+                25.0f, 250.0f, 1.15f, 15.0f, 0.065f, 0.98f, 0.42f, 0.07f, 0.44f, 1.10f, 0.19f, 120.0f, 55.0f, 5.0f, 1.5f};
+    case CrealityResinPreset::CrealityFast:
+        return {ResinType::FastHighSpeed, preset, "Creality Fast / High-Speed",
+                25.0f,  85.0f, 1.13f, 14.5f, 0.054f, 0.89f, 0.34f, 0.06f, 0.42f, 1.05f, 0.18f, 155.0f, 65.0f, 5.0f, 1.0f};
+    case CrealityResinPreset::CrealityToughRigid:
+        return {ResinType::ToughEngineering, preset, "Creality Tough / Engineering",
+                25.0f, 480.0f, 1.16f, 13.0f, 0.084f, 1.18f, 0.20f, 0.10f, 0.60f, 1.38f, 0.27f,  85.0f, 45.0f, 6.5f, 2.0f};
+    case CrealityResinPreset::CrealityFlexible:
+        return {ResinType::FlexibleTpu, preset, "Creality Flexible / Elastomeric",
+                25.0f, 550.0f, 1.12f,  7.8f, 0.092f, 1.28f, 0.10f, 0.08f, 0.74f, 1.58f, 0.34f,  70.0f, 35.0f, 7.5f, 2.5f};
+    }
+    return get_creality_resin_support_profile(CrealityResinPreset::CrealityStandard);
+}
+
+ResinSupportMechanicalProfile blend_resin_support_profiles(const std::vector<ResinBlendComponent>& components,
+                                                           std::string* out_summary) {
+    struct Entry {
+        ResinSupportMechanicalProfile prof;
+        float weight = 0.0f;
+    };
+    std::vector<Entry> valid;
+    float sum_pct = 0.0f;
+    for (const auto& c : components) {
+        if (c.percent <= 0.001f) continue;
+        // Merge duplicate presets cleanly
+        bool merged = false;
+        for (auto& e : valid) {
+            if (e.prof.preset == c.preset) {
+                e.weight += c.percent;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            valid.push_back({get_creality_resin_support_profile(c.preset), c.percent});
+        }
+        sum_pct += c.percent;
+    }
+
+    if (valid.empty() || sum_pct <= 0.001f) {
+        auto p = get_creality_resin_support_profile(CrealityResinPreset::CrealityStandard);
+        if (out_summary) *out_summary = p.name;
+        return p;
+    }
+
+    for (auto& e : valid) e.weight /= sum_pct;
+
+    if (valid.size() == 1) {
+        if (out_summary) *out_summary = std::string("100% ") + valid[0].prof.name;
+        return valid[0].prof;
+    }
+
+    // Grunberg-Nissan logarithmic viscosity mixing + linear/harmonic mechanical blending
+    ResinSupportMechanicalProfile out{};
+    out.type   = valid[0].prof.type;
+    out.preset = valid[0].prof.preset;
+    out.name   = "Custom Resin Blend";
+
+    float log_visc = 0.0f;
+    float lin_green = 0.0f;
+    float inv_green = 0.0f;
+    out.ref_temp_c = 0.0f;
+    out.ref_density_g_ml = 0.0f;
+    out.viscosity_beta_per_c = 0.0f;
+    out.fep_adhesion_factor = 0.0f;
+    out.brittleness_index = 0.0f;
+    out.hygroscopic_sensitivity = 0.0f;
+    out.base_tip_mm = 0.0f;
+    out.base_mid_mm = 0.0f;
+    out.base_contact_depth_mm = 0.0f;
+    out.base_lift_speed_mm_m = 0.0f;
+    out.base_bot_lift_spd_m = 0.0f;
+    out.base_lift_height_mm = 0.0f;
+    out.base_light_off_s = 0.0f;
+
+    float max_w = -1.0f;
+    std::string summary;
+    for (std::size_t i = 0; i < valid.size(); ++i) {
+        const auto& p = valid[i].prof;
+        const float w = valid[i].weight;
+        if (w > max_w) {
+            max_w = w;
+            out.type = p.type;
+        }
+        log_visc                    += w * std::log(std::max(30.0f, p.ref_viscosity_mpa_s));
+        lin_green                   += w * p.green_tensile_mpa;
+        inv_green                   += w / std::max(2.0f, p.green_tensile_mpa);
+        out.ref_temp_c              += w * p.ref_temp_c;
+        out.ref_density_g_ml        += w * p.ref_density_g_ml;
+        out.viscosity_beta_per_c    += w * p.viscosity_beta_per_c;
+        out.fep_adhesion_factor     += w * p.fep_adhesion_factor;
+        out.brittleness_index       += w * p.brittleness_index;
+        out.hygroscopic_sensitivity += w * p.hygroscopic_sensitivity;
+        out.base_tip_mm             += w * p.base_tip_mm;
+        out.base_mid_mm             += w * p.base_mid_mm;
+        out.base_contact_depth_mm   += w * p.base_contact_depth_mm;
+        out.base_lift_speed_mm_m    += w * p.base_lift_speed_mm_m;
+        out.base_bot_lift_spd_m     += w * p.base_bot_lift_spd_m;
+        out.base_lift_height_mm     += w * p.base_lift_height_mm;
+        out.base_light_off_s        += w * p.base_light_off_s;
+
+        if (!summary.empty()) summary += " + ";
+        summary += std::to_string(static_cast<int>(std::round(w * 100.0f))) + "% " + p.name;
+    }
+
+    out.ref_viscosity_mpa_s = std::exp(log_visc);
+    // Conservative blend tensile strength: 65% rule-of-mixtures + 35% harmonic bound with 0.97 miscibility factor
+    const float harm_green = (inv_green > 1e-6f) ? (1.0f / inv_green) : lin_green;
+    out.green_tensile_mpa = 0.97f * (0.65f * lin_green + 0.35f * harm_green);
+
+    if (out_summary) *out_summary = summary;
+    return out;
+}
+
 SupportThicknessEstimate estimate_support_thickness(const SupportThicknessInput& input) {
-    const ResinSupportMechanicalProfile prof = get_resin_support_profile(input.resin_type);
-    const ResinChemistryProfile chem = get_resin_chemistry_profile(input.resin_type);
+    // Resolve resin mechanical profile: Custom Blend > Creality Preset > Generic ResinType
+    std::string blend_summary;
+    ResinSupportMechanicalProfile prof{};
+    bool has_blend = false;
+    for (const auto& c : input.resin_blend) {
+        if (c.percent > 0.001f) { has_blend = true; break; }
+    }
+    if (has_blend) {
+        prof = blend_resin_support_profiles(input.resin_blend, &blend_summary);
+    } else if (input.creality_preset != CrealityResinPreset::GenericFromResinType) {
+        prof = get_creality_resin_support_profile(input.creality_preset);
+        blend_summary = prof.name;
+    } else {
+        prof = get_resin_support_profile(input.resin_type);
+        blend_summary = prof.name;
+    }
 
-    const float temp_c = std::clamp(input.room_temp_c, 10.0f, 38.0f);
-    const float footprint = std::clamp(input.model_footprint_mm2, 25.0f, 12000.0f);
-    const float vol_ml = std::clamp(input.model_volume_ml, 0.2f, 800.0f);
-    const float height_mm = std::clamp(input.model_height_mm, 5.0f, 200.0f);
-    const float density = (input.resin_density_g_ml > 0.5f)
+    const float temp_c       = std::clamp(input.room_temp_c, 10.0f, 38.0f);
+    const float humidity_pct = std::clamp(input.room_humidity_pct, 20.0f, 90.0f);
+    const float footprint    = std::clamp(input.model_footprint_mm2, 25.0f, 12000.0f);
+    const float vol_ml       = std::clamp(input.model_volume_ml, 0.2f, 800.0f);
+    const float height_mm    = std::clamp(input.model_height_mm, 5.0f, 200.0f);
+    const float layer_h_mm   = std::clamp(input.layer_height_mm, 0.02f, 0.10f);
+    const float exp_margin   = std::clamp(input.exposure_margin_pct, -25.0f, 25.0f);
+    const float tilt_deg     = std::clamp(input.model_tilt_deg, 0.0f, 60.0f);
+    const int   fep_age      = std::clamp(input.fep_age_prints, 0, 250);
+    const float density      = (input.resin_density_g_ml > 0.5f)
         ? std::clamp(input.resin_density_g_ml, 0.80f, 2.50f)
-        : chem.ref_density_g_ml;
+        : prof.ref_density_g_ml;
 
-    // 1. Vat release film peel-force multiplier
+    // 1. Vat release film + FEP wear/slack age factor
     float film_mult = 1.00f;
     switch (input.vat_film) {
     case VatFilmType::StandardFep: film_mult = 1.00f; break;
-    case VatFilmType::WornFep:     film_mult = 1.22f; break;
+    case VatFilmType::WornFep:     film_mult = 1.24f; break;
     case VatFilmType::NfepPfa:     film_mult = 0.82f; break;
     case VatFilmType::AcfFilm:     film_mult = 0.72f; break;
     }
+    // Progressive FEP micro-clouding & tension loss over print cycles (+0% at 0..10 prints up to +18% at 200+)
+    const float fep_age_mult = 1.0f + std::clamp(static_cast<float>(std::max(0, fep_age - 10)) / 190.0f, 0.0f, 1.0f) * 0.18f;
+    const float total_film_mult = film_mult * fep_age_mult;
 
-    // 2. Model cross-section suction & suspended weight load factor
-    const float area_factor = std::clamp(std::pow(std::max(80.0f, footprint) / 600.0f, 0.22f), 0.82f, 1.45f);
-    const float weight_g = vol_ml * density;
+    // 2. Model geometry: cross-section suction, suspended weight, hollowing/suction-cup & tilt orientation
+    float cavity_peel_mult = 1.00f;
+    float cavity_mass_mult = 1.00f;
+    switch (input.cavity_type) {
+    case ModelCavityType::Solid:
+        cavity_peel_mult = 1.00f;
+        cavity_mass_mult = 1.00f;
+        break;
+    case ModelCavityType::HollowVented:
+        cavity_peel_mult = 0.78f; // Vented hollow ring slashes XY peel cross-section & suction
+        cavity_mass_mult = 0.45f;
+        break;
+    case ModelCavityType::HollowUnventedSuctionCup:
+        cavity_peel_mult = 1.55f; // Trapped air/resin vacuum cup creates severe FEP snap shock!
+        cavity_mass_mult = 0.75f;
+        break;
+    }
+
+    // Orientation factor: flat 0 deg peels entire face at once (1.16x); 25-45 deg zipper-peels smoothly (0.88x)
+    const float tilt_rad_norm = std::clamp(tilt_deg / 40.0f, 0.0f, 1.25f);
+    const float orient_mult = (tilt_deg < 25.0f)
+        ? (1.16f - (tilt_deg / 25.0f) * 0.16f)                  // 0 deg -> 1.16x, 25 deg -> 1.00x
+        : (1.00f - std::min(1.0f, (tilt_deg - 25.0f) / 20.0f) * 0.12f); // 45 deg -> 0.88x
+    (void)tilt_rad_norm;
+
+    const float area_factor = std::clamp(std::pow(std::max(80.0f, footprint) / 600.0f, 0.22f), 0.82f, 1.48f);
+    const float weight_g = vol_ml * cavity_mass_mult * density;
     const float mass_factor = std::clamp(1.0f + std::max(0.0f, weight_g - 15.0f) * 0.0025f, 1.0f, 1.32f);
-    const float model_factor = area_factor * mass_factor;
-    const float film_and_model = film_mult * model_factor;
 
-    // 3. Pack 8 room-temperature reference points + [target room_temp_c] into a 32-byte aligned
-    //    16-float batch and evaluate simultaneously with strict Sandy Bridge AVX 1.0!
+    // 3. Pigment optical bond, layer height fatigue, exposure margin, lift speed hydrodynamic drag & rest time
+    float pigment_mult = 1.00f;
+    switch (input.pigment) {
+    case ResinPigment::ClearTranslucent: pigment_mult = 0.94f; break;
+    case ResinPigment::LightWhite:       pigment_mult = 1.00f; break;
+    case ResinPigment::StandardGray:     pigment_mult = 1.02f; break;
+    case ResinPigment::DarkBlack:        pigment_mult = 1.10f; break; // Shallower Dp -> slightly softer tip root
+    }
+
+    // Thinner layers (<0.05 mm) endure more peel cycles per mm with thinner green bridges
+    const float layer_mult = std::clamp(std::pow(0.05f / layer_h_mm, 0.14f), 0.92f, 1.14f);
+
+    // Exposure margin: under-exposure sharply weakens green tips; over-exposure increases FEP stick slightly
+    const float exp_peel_mult = (exp_margin > 0.0f) ? (1.0f + exp_margin * 0.0048f) : 1.0f;
+    const float exp_green_fac = (exp_margin < 0.0f)
+        ? std::clamp(1.0f + exp_margin * 0.013f, 0.65f, 1.0f)
+        : std::clamp(1.0f + exp_margin * 0.004f, 1.0f, 1.10f);
+
+    // Hydrodynamic Stefan squeeze-film / lift-speed shock: scales as (v / v_ref)^0.38
+    const float active_lift_spd = (input.active_lift_speed_mm_m > 1.0f)
+        ? std::clamp(input.active_lift_speed_mm_m, 25.0f, 260.0f)
+        : prof.base_lift_speed_mm_m;
+    const float lift_speed_mult = std::clamp(std::pow(active_lift_spd / std::max(40.0f, prof.base_lift_speed_mm_m), 0.38f),
+                                             0.84f, 1.48f);
+
+    // Light-off settle delay penalty (when user's delay is shorter than what viscous resin needs)
+    const float dt = std::clamp(prof.ref_temp_c - temp_c, -6.0f, 18.0f);
+    const float visc_only = std::exp(prof.viscosity_beta_per_c * dt);
+    const float eff_visc_mpa_s = prof.ref_viscosity_mpa_s * visc_only;
+    const float visc_drag_norm = std::clamp(std::pow(prof.ref_viscosity_mpa_s / 280.0f, 0.16f), 0.84f, 1.18f);
+
+    const float needed_rest_s = std::clamp(prof.base_light_off_s +
+                                           (temp_c < 22.0f ? (22.0f - temp_c) * 0.22f : 0.0f) +
+                                           (eff_visc_mpa_s > 600.0f ? 0.5f : 0.0f),
+                                           0.8f, 6.0f);
+    float light_off_mult = 1.00f;
+    if (input.active_light_off_s >= 0.0f && input.active_light_off_s < needed_rest_s) {
+        const float deficit = (needed_rest_s - input.active_light_off_s) / std::max(0.5f, needed_rest_s);
+        light_off_mult = 1.0f + std::clamp(deficit, 0.0f, 1.0f) * 0.16f;
+    }
+
+    // Relative humidity impact on hygroscopic resins (Water-Washable & Plant-Based PLA soften above 60% RH)
+    const float hum_excess = std::max(0.0f, humidity_pct - 55.0f) / 35.0f; // 0 at <=55%, 1 at 90%
+    const float humidity_green_fac = std::clamp(1.0f - hum_excess * prof.hygroscopic_sensitivity * 0.28f, 0.85f, 1.0f);
+
+    // Combined non-temperature load factor passed into Sandy Bridge AVX 1.0 / ARM NEON kernel
+    const float combined_load = total_film_mult * area_factor * mass_factor *
+                                cavity_peel_mult * orient_mult * pigment_mult *
+                                layer_mult * exp_peel_mult * lift_speed_mult *
+                                light_off_mult * visc_drag_norm /
+                                std::sqrt(exp_green_fac * humidity_green_fac);
+
+    // 4. Pack 8 room-temperature curve points + target room_temp_c into a 32-byte aligned 16-float batch
+    //    and evaluate simultaneously with strict Sandy Bridge AVX 1.0 (or ARM64 NEON on Android)!
     alignas(32) float batch_temps[16] = {};
     alignas(32) float batch_tips[16]  = {};
     alignas(32) float batch_mult[16]  = {};
     for (std::size_t i = 0; i < 8; ++i) {
         batch_temps[i] = SupportThicknessEstimate::kTempCurveC[i];
     }
-    batch_temps[8] = temp_c;
-    for (std::size_t i = 9; i < 16; ++i) {
+    for (std::size_t i = 8; i < 16; ++i) {
         batch_temps[i] = temp_c;
     }
 
     avx_eval_support_thickness_curve(batch_temps, batch_tips, batch_mult, 16,
                                      prof.ref_temp_c, prof.viscosity_beta_per_c,
-                                     prof.base_tip_mm, film_and_model);
+                                     prof.base_tip_mm, combined_load);
 
     auto round_02 = [](float v) { return std::round(v * 50.0f) / 50.0f; };
     auto round_05 = [](float v) { return std::round(v * 20.0f) / 20.0f; };
     auto round_5  = [](float v) { return std::round(v / 5.0f) * 5.0f; };
 
     SupportThicknessEstimate out;
+    out.effective_blend_summary   = blend_summary;
+    out.effective_viscosity_mpa_s = eff_visc_mpa_s;
+    out.effective_density_g_ml    = density;
     for (std::size_t i = 0; i < 8; ++i) {
-        out.curve_tip_diam_mm[i] = std::clamp(round_02(batch_tips[i]), 0.30f, 1.60f);
+        out.curve_tip_diam_mm[i] = std::clamp(round_02(batch_tips[i]), 0.30f, 1.70f);
         out.curve_peel_mult[i]   = batch_mult[i];
     }
 
@@ -941,80 +1191,128 @@ SupportThicknessEstimate estimate_support_thickness(const SupportThicknessInput&
     const float raw_tip_mm = batch_tips[8];
     out.viscosity_peel_multiplier = total_load;
 
-    // 4. Derive complete anti-snap SupportSettings (tip, contact depth, neck, mid shaft, foot, braces, raft)
+    // 5. Derive complete anti-snap SupportSettings
     SupportSettings s = SupportSettings::from_preset(SupportPreset::Medium);
-    const float height_buckling = std::clamp(std::pow(std::max(20.0f, height_mm) / 35.0f, 0.25f), 0.92f, 1.38f);
+    const float height_buckling = std::clamp(std::pow(std::max(20.0f, height_mm) / 35.0f, 0.25f), 0.92f, 1.40f);
+    const float brittle_depth_boost = 1.0f + prof.brittleness_index * 0.14f;
 
-    s.top_diameter_mm    = std::clamp(round_02(raw_tip_mm), 0.30f, 1.60f);
-    s.contact_depth_mm   = std::clamp(round_02(prof.base_contact_depth_mm * std::pow(total_load, 0.35f)), 0.14f, 0.56f);
-    s.top_length_mm      = std::clamp(round_05(2.2f + (s.top_diameter_mm - 0.35f) * 2.0f), 2.0f, 4.8f);
-    s.mid_diameter_mm    = std::clamp(round_05(prof.base_mid_mm * std::pow(total_load, 0.38f) * height_buckling), 0.85f, 2.80f);
-    s.bottom_diameter_mm = std::clamp(round_05(3.2f + s.mid_diameter_mm * 1.45f), 3.2f, 8.5f);
-    s.bottom_height_mm   = std::clamp(round_05(0.80f + (s.mid_diameter_mm - 1.0f) * 0.35f), 0.80f, 1.80f);
-    s.brace_diameter_mm  = std::clamp(round_05(s.mid_diameter_mm * 0.58f), 0.55f, 1.40f);
+    s.top_diameter_mm    = std::clamp(round_02(raw_tip_mm), 0.30f, 1.70f);
+    s.contact_depth_mm   = std::clamp(round_02(prof.base_contact_depth_mm * std::pow(total_load, 0.35f) * brittle_depth_boost), 0.14f, 0.60f);
+    s.top_length_mm      = std::clamp(round_05(2.2f + (s.top_diameter_mm - 0.35f) * 2.0f), 2.0f, 5.0f);
+    s.mid_diameter_mm    = std::clamp(round_05(prof.base_mid_mm * std::pow(total_load, 0.38f) * height_buckling), 0.85f, 2.90f);
+    s.bottom_diameter_mm = std::clamp(round_05(3.2f + s.mid_diameter_mm * 1.45f), 3.2f, 8.8f);
+    s.bottom_height_mm   = std::clamp(round_05(0.80f + (s.mid_diameter_mm - 1.0f) * 0.35f), 0.80f, 1.85f);
+    s.brace_diameter_mm  = std::clamp(round_05(s.mid_diameter_mm * 0.58f), 0.55f, 1.45f);
     s.density_percent    = std::clamp(round_5(45.0f + (total_load - 1.0f) * 28.0f), 35.0f, 95.0f);
-    s.min_spacing_mm     = std::clamp(round_05(5.8f / std::pow(total_load, 0.25f)), 3.0f, 6.5f);
+    s.min_spacing_mm     = std::clamp(round_05(5.8f / std::pow(total_load, 0.25f)), 2.8f, 6.5f);
     s.z_lift_mm          = (total_load >= 1.50f) ? 6.0f : 5.0f;
 
-    s.cross_bracing = (temp_c < 22.0f || height_mm > 25.0f || total_load >= 1.15f);
+    s.cross_bracing = (temp_c < 22.0f || height_mm > 25.0f || total_load >= 1.15f ||
+                       input.cavity_type == ModelCavityType::HollowUnventedSuctionCup);
     s.add_raft      = (total_load >= 1.35f || temp_c < 20.0f || footprint >= 1200.0f ||
-                       input.resin_type == ResinType::FlexibleTpu ||
-                       input.resin_type == ResinType::CeramicFilled);
+                       input.cavity_type == ModelCavityType::HollowUnventedSuctionCup ||
+                       prof.type == ResinType::FlexibleTpu ||
+                       prof.type == ResinType::CeramicFilled);
     out.recommended_settings = s;
 
-    // 5. Peel force vs. green-state tip tensile capacity & vat-sticking risk classification
-    const float dt = std::clamp(prof.ref_temp_c - temp_c, -6.0f, 18.0f);
-    const float visc_only = std::exp(prof.viscosity_beta_per_c * dt);
-    const float green_fac = std::max(0.68f, 1.0f - 0.015f * std::max(0.0f, 22.0f - temp_c));
-    const float eff_green_mpa = prof.green_tensile_mpa * green_fac;
+    // 6. Peel force vs. green-state tip tensile capacity & dominant risk identification
+    const float cold_green_fac = std::max(0.68f, 1.0f - 0.015f * std::max(0.0f, 22.0f - temp_c));
+    const float eff_green_mpa = prof.green_tensile_mpa * cold_green_fac * exp_green_fac * humidity_green_fac;
+    out.effective_green_mpa = eff_green_mpa;
 
-    // Typical FEP peel stress ~0.015 N/mm^2 at 25 C on Standard FEP (scales with viscosity, adhesion, film)
-    out.estimated_peel_force_n = footprint * 0.015f * prof.fep_adhesion_factor * film_mult * visc_only;
+    // Typical FEP peel stress ~0.015 N/mm^2 at 25 C Standard FEP, modulated by all physical peel multipliers
+    out.estimated_peel_force_n = footprint * 0.015f * prof.fep_adhesion_factor *
+                                 total_film_mult * visc_only * visc_drag_norm *
+                                 cavity_peel_mult * orient_mult * lift_speed_mult * exp_peel_mult;
     const float tip_area_mm2 = 0.25f * kPi * s.top_diameter_mm * s.top_diameter_mm;
     out.single_tip_capacity_n = std::max(0.25f, tip_area_mm2 * eff_green_mpa);
 
-    // Require >= 2.2x safety factor against snapping off the vat film
-    const float needed_pins = std::ceil((out.estimated_peel_force_n * 2.2f) / out.single_tip_capacity_n);
-    out.min_recommended_pins = static_cast<uint32_t>(std::clamp(needed_pins, 4.0f, 250.0f));
+    // Higher safety factor for brittle resins or unvented suction cups
+    float sf = 2.2f + prof.brittleness_index * 0.35f;
+    if (input.cavity_type == ModelCavityType::HollowUnventedSuctionCup) sf += 0.35f;
+    out.target_safety_factor = std::clamp(std::round(sf * 10.0f) / 10.0f, 2.2f, 2.8f);
+
+    const float needed_pins = std::ceil((out.estimated_peel_force_n * out.target_safety_factor) / out.single_tip_capacity_n);
+    out.min_recommended_pins = static_cast<uint32_t>(std::clamp(needed_pins, 4.0f, 300.0f));
 
     if (total_load >= 2.20f)      out.risk_level = SupportRiskLevel::Critical;
     else if (total_load >= 1.65f) out.risk_level = SupportRiskLevel::High;
     else if (total_load >= 1.25f) out.risk_level = SupportRiskLevel::Moderate;
     else                          out.risk_level = SupportRiskLevel::Low;
 
-    // 6. Companion anti-snap Halot R6 motion recommendations (slower peel + higher lift + rest time)
-    const float speed_div = std::clamp(std::pow(visc_only * film_mult, 0.55f), 0.85f, 2.20f);
-    out.recommended_lift_speed_mm_m  = std::clamp(round_5(chem.lift_speed_mm_m / speed_div), 35.0f, 160.0f);
-    out.recommended_bot_lift_speed_m = std::clamp(round_5(chem.bot_lift_spd_m / std::sqrt(speed_div)), 25.0f, 75.0f);
+    // Identify #1 dominant risk contributor
+    struct FactorScore { float score; const char* name; };
+    const FactorScore factors[] = {
+        {visc_only * visc_drag_norm,                   "Cold / High Resin Viscosity"},
+        {cavity_peel_mult,                             "Unvented Hollow Suction Cup"},
+        {total_film_mult,                              "FEP Film Stick / Wear"},
+        {lift_speed_mult,                              "Fast Lift Speed Shock"},
+        {orient_mult,                                  "Flat 0-deg Orientation Peel"},
+        {area_factor * mass_factor,                    "Large Peel Footprint / Weight"},
+        {1.0f / std::max(0.5f, exp_green_fac),         "Under-Exposed Green Tips"},
+        {light_off_mult,                               "Short Light-Off Settle Delay"},
+        {pigment_mult,                                 "Dark Pigment Shallow Cure"},
+        {1.0f / std::max(0.5f, humidity_green_fac),    "High Room Humidity (Hygroscopic)"}
+    };
+    float top_score = 1.08f;
+    const char* top_name = "Balanced (Nominal)";
+    for (const auto& f : factors) {
+        if (f.score > top_score) {
+            top_score = f.score;
+            top_name = f.name;
+        }
+    }
+    out.dominant_risk_factor = top_name;
+
+    // 7. Companion anti-snap Halot R6 motion recommendations
+    const float speed_div = std::clamp(std::pow(visc_only * total_film_mult * cavity_peel_mult * visc_drag_norm, 0.52f),
+                                       0.82f, 2.35f);
+    out.recommended_lift_speed_mm_m  = std::clamp(round_5(prof.base_lift_speed_mm_m / speed_div), 35.0f, 165.0f);
+    out.recommended_bot_lift_speed_m = std::clamp(round_5(prof.base_bot_lift_spd_m / std::sqrt(speed_div)), 25.0f, 75.0f);
     const float extra_lift = (visc_only > 1.5f ? 1.5f : (visc_only > 1.2f ? 0.5f : 0.0f)) +
                              (input.vat_film == VatFilmType::WornFep ? 1.5f : 0.0f) +
+                             (fep_age >= 80 ? 1.0f : (fep_age >= 40 ? 0.5f : 0.0f)) +
+                             (input.cavity_type == ModelCavityType::HollowUnventedSuctionCup ? 2.0f : 0.0f) +
                              (footprint > 2000.0f ? 1.5f : (footprint > 1000.0f ? 0.5f : 0.0f));
-    out.recommended_lift_height_mm   = std::clamp(std::round((chem.lift_height_mm + extra_lift) * 2.0f) / 2.0f, 4.5f, 12.0f);
-    const float cold_rest = (temp_c < 22.0f) ? ((22.0f - temp_c) * 0.25f) : 0.0f;
-    out.recommended_light_off_s      = std::clamp(std::round((chem.base_light_off_s + cold_rest) * 2.0f) / 2.0f, 1.0f, 7.0f);
+    out.recommended_lift_height_mm   = std::clamp(std::round((prof.base_lift_height_mm + extra_lift) * 2.0f) / 2.0f, 4.5f, 12.0f);
+    out.recommended_light_off_s      = std::clamp(std::round(needed_rest_s * 2.0f) / 2.0f, 1.0f, 7.0f);
 
-    // 7. Actionable anti-snap & vat-sticking advice
+    // 8. Actionable multi-factor advice
     std::string advice;
+    if (input.cavity_type == ModelCavityType::HollowUnventedSuctionCup) {
+        advice += "SUCTION CUP WARNING: Add >= 2 drain/vent holes near the build-plate side of hollow cavities to cut +55% vacuum peel shock! ";
+    }
     if (temp_c < 18.0f) {
-        advice += "Cold room (<18 C) sharply thickens resin (~" +
-                  std::to_string(static_cast<int>(std::round(visc_only * 100.0f))) +
-                  "% peel suction) and weakens freshly cured tips. Warming the vat to 24-26 C cuts snapping dramatically! ";
+        advice += "Cold room (<18 C) spikes viscosity to ~" + std::to_string(static_cast<int>(std::round(eff_visc_mpa_s))) +
+                  " mPa.s: pre-warm resin bottle in a 35 C water bath to reach 25-28 C vat temp! ";
     } else if (temp_c < 22.0f) {
-        advice += "Cool room (18-22 C): thickened tips, deeper contact bite, and slower lift compensate for higher viscosity. ";
+        advice += "Cool room (18-22 C, ~" + std::to_string(static_cast<int>(std::round(eff_visc_mpa_s))) +
+                  " mPa.s): thickened tips, deeper contact bite & slower lift compensate for viscosity. ";
     }
-    if (input.vat_film == VatFilmType::WornFep) {
-        advice += "Worn/cloudy FEP increases vat sticking (+22%): raise lift height or replace with nFEP/PFA film. ";
+    if (exp_margin < -5.0f) {
+        advice += "Under-exposure weakens green tips severely — raise normal exposure or thicken tips. ";
     }
-    if (input.resin_type == ResinType::FlexibleTpu || input.resin_type == ResinType::CastableJewelry) {
-        advice += "Soft green-state resin: heavy tips, denser spacing, and cross-bracing are essential to avoid stretch/tear. ";
-    } else if (input.resin_type == ResinType::PlantBased || input.resin_type == ResinType::WaterWashable) {
-        advice += "Brittle/soft green state: deeper tip contact depth and gentler lift speed prevent clean tip snaps onto the vat. ";
+    if (lift_speed_mult > 1.15f) {
+        advice += "Active lift speed (" + std::to_string(static_cast<int>(std::round(active_lift_spd))) +
+                  " mm/m) adds peel shock — click 'Apply Safe Lift' (" +
+                  std::to_string(static_cast<int>(std::round(out.recommended_lift_speed_mm_m))) + " mm/m). ";
     }
-    if (footprint >= 1500.0f) {
-        advice += "Large XY cross-section: tilt the model 25-45 deg (and hollow if solid) to slash FEP suction area. ";
+    if (tilt_deg < 15.0f && footprint >= 400.0f) {
+        advice += "Flat orientation (<15 deg): tilting 30-45 deg turns simultaneous peel into gradual zipper release. ";
+    }
+    if (input.vat_film == VatFilmType::WornFep || fep_age >= 80) {
+        advice += "Aged/worn FEP stretches & sticks: increase lift height or swap to fresh nFEP/PFA. ";
+    }
+    if (humidity_pct >= 68.0f && prof.hygroscopic_sensitivity >= 0.30f) {
+        advice += "High humidity (>" + std::to_string(static_cast<int>(std::round(humidity_pct))) +
+                  "%) softens hygroscopic PLA/Water-Washable green tips: keep exposure dialed in. ";
+    }
+    if (has_blend) {
+        advice += "Mix thoroughly & let blend rest 5 min before printing so bubbles clear (" + blend_summary + "). ";
     }
     if (advice.empty()) {
-        advice = "Good room temperature & peel margin. Apply these thicknesses and keep lift speed smooth to prevent vat sticking.";
+        advice = "Optimal thermal & peel balance (~" + std::to_string(static_cast<int>(std::round(eff_visc_mpa_s))) +
+                 " mPa.s). Apply thickness & safe lift for reliable prints.";
     }
     out.advice = advice;
     return out;

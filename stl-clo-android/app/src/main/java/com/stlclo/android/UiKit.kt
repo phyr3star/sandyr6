@@ -36,9 +36,31 @@ object UiKit {
         "Dark / Black"
     )
 
+    val CREALITY_RESINS = arrayOf(
+        "Creality Standard UV (~280 mPa·s)",
+        "Creality Standard Plus Rigid (~350)",
+        "Creality Plant-Based PLA (~320)",
+        "Creality Water-Washable (~260)",
+        "Creality Water-Washable Plus (~280)",
+        "Creality ABS-Like (~420)",
+        "Creality ABS-Like 2.0 Tough (~500)",
+        "Creality 8K High-Precision (~250)",
+        "Creality Fast / High-Speed (~85)",
+        "Creality Tough / Engineering (~480)",
+        "Creality Flexible / TPU (~550)"
+    )
+
+    val CREALITY_PRESETS_WITH_GENERIC = arrayOf("Generic Chemistry") + CREALITY_RESINS
+
+    val CAVITY_TYPES = arrayOf(
+        "Solid Model",
+        "Hollow + Drain Holes (-22%)",
+        "Hollow UNVENTED Suction Cup (+55%!)"
+    )
+
     val VAT_FILMS = arrayOf(
         "Standard FEP",
-        "Worn / Cloudy FEP (+22%)",
+        "Worn / Cloudy FEP (+24%)",
         "nFEP / PFA (-18%)",
         "ACF Fast-Release (-28%)"
     )

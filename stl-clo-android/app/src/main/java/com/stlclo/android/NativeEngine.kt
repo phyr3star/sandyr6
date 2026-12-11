@@ -86,6 +86,18 @@ object NativeEngine {
     @JvmStatic external fun nativeEstimateResinExposure(
         resinType: Int, densityGml: Float, pigment: Int, layerH: Float
     ): String
+    @JvmStatic external fun nativeEstimateSupportThicknessV2Json(
+        crealityPreset: Int, resinType: Int,
+        blendEnabled: Boolean,
+        b1Preset: Int, b1Pct: Float,
+        b2Preset: Int, b2Pct: Float,
+        b3Preset: Int, b3Pct: Float,
+        roomTempC: Float, humidityPct: Float,
+        vatFilm: Int, fepAgePrints: Int,
+        pigment: Int, cavityType: Int,
+        tiltDeg: Float, expMarginPct: Float,
+        applyToSelected: Boolean
+    ): String
     @JvmStatic external fun nativeEstimateSupportThicknessJson(
         resinType: Int, roomTempC: Float, vatFilm: Int, applyToSelected: Boolean
     ): String

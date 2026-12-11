@@ -28,10 +28,24 @@ class SupportsTabController(
     private val braceCb = UiKit.makeCheck(ctx, "X-Bracing", true)
     private val overhangCb = UiKit.makeCheck(ctx, "Red Overhangs", false)
 
+    private val crealitySp = UiKit.makeSpinner(ctx, UiKit.CREALITY_PRESETS_WITH_GENERIC, 1)
     private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 0)
-    private val tempEd = UiKit.makeNumEdit(ctx, "20")
+    private val blendCb = UiKit.makeCheck(ctx, "Custom Resin Mix (% Blend)", false)
+    private val b1Sp = UiKit.makeSpinner(ctx, UiKit.CREALITY_RESINS, 2) // Creality Plant-Based PLA
+    private val b1PctEd = UiKit.makeNumEdit(ctx, "30", decimal = false)
+    private val b2Sp = UiKit.makeSpinner(ctx, UiKit.CREALITY_RESINS, 0) // Creality Standard UV
+    private val b2PctEd = UiKit.makeNumEdit(ctx, "70", decimal = false)
+    private val b3Sp = UiKit.makeSpinner(ctx, UiKit.CREALITY_RESINS, 6) // Optional 3rd (ABS-Like 2.0)
+    private val b3PctEd = UiKit.makeNumEdit(ctx, "0", decimal = false)
+    private val tempEd = UiKit.makeNumEdit(ctx, "22")
+    private val humEd = UiKit.makeNumEdit(ctx, "45", decimal = false)
     private val vatSp = UiKit.makeSpinner(ctx, UiKit.VAT_FILMS, 0)
-    private val antiSnapResult = UiKit.makeResultBox(ctx, "Tap Calculate to compute anti-snap support diameters for resin & room temperature.")
+    private val fepAgeEd = UiKit.makeNumEdit(ctx, "10", decimal = false)
+    private val pigmentSp = UiKit.makeSpinner(ctx, UiKit.PIGMENT_NAMES, 2)
+    private val cavitySp = UiKit.makeSpinner(ctx, UiKit.CAVITY_TYPES, 0)
+    private val tiltEd = UiKit.makeNumEdit(ctx, "25", decimal = false)
+    private val expMarginEd = UiKit.makeNumEdit(ctx, "0", decimal = false)
+    private val antiSnapResult = UiKit.makeResultBox(ctx, "Anti-Snap Engine v2: choose Creality resin or custom % blend, then tap Calculate.")
 
     fun buildView(): View {
         val scroll = ScrollView(ctx)
@@ -83,15 +97,57 @@ class SupportsTabController(
         ))
         col.addView(supCard)
 
-        val antiCard = UiKit.makeCard(ctx, "Anti-Snap Support Thickness Calculator (NEON Arrhenius Peel)")
-        antiCard.addView(UiKit.makeLabeled(ctx, "Resin Type", resinSp))
+        val antiCard = UiKit.makeCard(ctx, "Anti-Snap Engine v2 (Creality Presets, Blends & 13 Factors)")
+        antiCard.addView(UiKit.makeLabeled(ctx, "Creality Resin Preset", crealitySp))
+        antiCard.addView(UiKit.makeLabeled(ctx, "Generic Chemistry (when Generic selected)", resinSp))
+        antiCard.addView(blendCb)
+
+        val blendBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(UiKit.dp(ctx, 4), UiKit.dp(ctx, 4), UiKit.dp(ctx, 4), UiKit.dp(ctx, 4))
+            background = UiKit.roundBg(ctx, "#131820", "#2A3444")
+        }
+        blendBox.addView(UiKit.makeRow(ctx, 2,
+            UiKit.makeLabeled(ctx, "Resin A", b1Sp),
+            UiKit.makeLabeled(ctx, "A %", b1PctEd)
+        ))
+        blendBox.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Resin B", b2Sp),
+            UiKit.makeLabeled(ctx, "B %", b2PctEd)
+        ))
+        blendBox.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Resin C (opt)", b3Sp),
+            UiKit.makeLabeled(ctx, "C %", b3PctEd)
+        ))
+        blendBox.addView(UiKit.makeRow(ctx, 5,
+            UiKit.makeBtn(ctx, "30 PLA/70 Std", "#293240") { setQuickMix(2, 30, 0, 70, 6, 0) },
+            UiKit.makeBtn(ctx, "50 PLA/50 Std+", "#293240") { setQuickMix(2, 50, 1, 50, 6, 0) },
+            UiKit.makeBtn(ctx, "20 ABS2/80 Std", "#293240") { setQuickMix(6, 20, 0, 80, 2, 0) },
+            UiKit.makeBtn(ctx, "15 Flx/85 ABS2", "#293240") { setQuickMix(10, 15, 6, 85, 0, 0) }
+        ))
+        blendCb.setOnCheckedChangeListener { _, on ->
+            blendBox.visibility = if (on) View.VISIBLE else View.GONE
+        }
+        antiCard.addView(blendBox)
+
         antiCard.addView(UiKit.makeRow(ctx, 5,
-            UiKit.makeLabeled(ctx, "Room Temp (°C)", tempEd),
-            UiKit.makeLabeled(ctx, "Vat Release Film", vatSp)
+            UiKit.makeLabeled(ctx, "Temp (°C)", tempEd),
+            UiKit.makeLabeled(ctx, "Humidity (%)", humEd),
+            UiKit.makeLabeled(ctx, "FEP Prints", fepAgeEd)
+        ))
+        antiCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Vat Release Film", vatSp),
+            UiKit.makeLabeled(ctx, "Pigment", pigmentSp)
+        ))
+        antiCard.addView(UiKit.makeLabeled(ctx, "Cavity / Suction Cup", cavitySp))
+        antiCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Model Tilt (°)", tiltEd),
+            UiKit.makeLabeled(ctx, "Exp Margin (%)", expMarginEd)
         ))
         antiCard.addView(UiKit.makeRow(ctx, 6,
-            UiKit.makeBtn(ctx, "Calculate Thickness", "#5C4B7A") { runAntiSnap(false) },
-            UiKit.makeBtn(ctx, "Apply to Supports & Lift", "#6E4B2B") { runAntiSnap(true) }
+            UiKit.makeBtn(ctx, "Calculate Anti-Snap", "#5C4B7A") { runAntiSnap(false) },
+            UiKit.makeBtn(ctx, "Apply Thickness & Lift", "#6E4B2B") { runAntiSnap(true) }
         ))
         antiCard.addView(antiSnapResult, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -102,12 +158,37 @@ class SupportsTabController(
         return scroll
     }
 
+    private fun setQuickMix(p1: Int, pct1: Int, p2: Int, pct2: Int, p3: Int, pct3: Int) {
+        b1Sp.setSelection(p1); b1PctEd.setText(pct1.toString())
+        b2Sp.setSelection(p2); b2PctEd.setText(pct2.toString())
+        b3Sp.setSelection(p3); b3PctEd.setText(pct3.toString())
+        runAntiSnap(false)
+    }
+
     private fun runAntiSnap(applyNow: Boolean) {
+        val cIdx = crealitySp.selectedItemPosition
         val rIdx = resinSp.selectedItemPosition
-        val temp = tempEd.text.toString().toFloatOrNull() ?: 20f
+        val useBlend = blendCb.isChecked
+        val p1 = b1Sp.selectedItemPosition + 1
+        val pct1 = b1PctEd.text.toString().toFloatOrNull() ?: 0f
+        val p2 = b2Sp.selectedItemPosition + 1
+        val pct2 = b2PctEd.text.toString().toFloatOrNull() ?: 0f
+        val p3 = b3Sp.selectedItemPosition + 1
+        val pct3 = b3PctEd.text.toString().toFloatOrNull() ?: 0f
+        val temp = tempEd.text.toString().toFloatOrNull() ?: 22f
+        val hum = humEd.text.toString().toFloatOrNull() ?: 45f
         val vatIdx = vatSp.selectedItemPosition
+        val fepAge = fepAgeEd.text.toString().toIntOrNull() ?: 10
+        val pigIdx = pigmentSp.selectedItemPosition
+        val cavIdx = cavitySp.selectedItemPosition
+        val tilt = tiltEd.text.toString().toFloatOrNull() ?: 25f
+        val expM = expMarginEd.text.toString().toFloatOrNull() ?: 0f
+
         onRunAsync {
-            val json = JSONObject(NativeEngine.nativeEstimateSupportThicknessJson(rIdx, temp, vatIdx, applyNow))
+            val json = JSONObject(NativeEngine.nativeEstimateSupportThicknessV2Json(
+                cIdx, rIdx, useBlend, p1, pct1, p2, pct2, p3, pct3,
+                temp, hum, vatIdx, fepAge, pigIdx, cavIdx, tilt, expM, applyNow
+            ))
             val tip = json.optDouble("tipDia", 0.5).toFloat()
             val mid = json.optDouble("midDia", 1.2).toFloat()
             val bot = json.optDouble("botDia", 4.2).toFloat()
@@ -119,11 +200,16 @@ class SupportsTabController(
 
             val summary = String.format(
                 Locale.US,
-                "Risk: %s | Peel Mult: %.2fx (%.1f N)\n" +
+                "Resin: %s\n" +
+                "Risk: %s (%.2fx peel, %.1f N) | Top Driver: %s\n" +
+                "State: ~%.0f mPa·s | Green %.1f MPa | %.2f g/mL | %.1fx SF\n" +
                 "Tip: %.2f mm (depth %.2f mm) | Shaft: %.2f mm | Foot: %.2f mm\n" +
                 "Density: %d%% | Min Pins: %d | Raft: %s\n" +
                 "Safe Lift: %.1f mm @ %.0f mm/m | Light-Off: %.1f s\n%s",
+                json.optString("blendSummary"),
                 json.optString("risk"), json.optDouble("peelMult"), json.optDouble("peelForceN"),
+                json.optString("dominantRisk"),
+                json.optDouble("viscMpaS"), json.optDouble("greenMpa"), json.optDouble("density"), json.optDouble("safetyFactor"),
                 tip, json.optDouble("contactDepth"), mid, bot,
                 den, json.optInt("minPins"), if (raft) "YES" else "Optional",
                 liftH, liftSpd, loff, json.optString("advice")
@@ -139,8 +225,8 @@ class SupportsTabController(
                     onMotionSynced(liftH, liftSpd, loff)
                 }
             }
-            if (applyNow) "Applied anti-snap thickness (${json.optString("risk")} risk) & safe lift."
-            else "Calculated anti-snap supports (${json.optString("risk")} risk)."
+            if (applyNow) "Applied Anti-Snap v2 (${json.optString("risk")} risk) & safe lift."
+            else "Calculated Anti-Snap v2 (${json.optString("risk")} risk)."
         }
     }
 }

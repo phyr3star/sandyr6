@@ -781,9 +781,28 @@ void MainWindow::setup_docks() {
     preset_row->addWidget(b_heavy);
     sup_lay->addWidget(preset_box);
 
-    // Anti-Snap / Vat-Stick Support Thickness Calculator (Resin Type & Room Temp, AVX 1.0)
-    auto* calc_box = new QGroupBox("Anti-Snap Support Thickness (Resin & Room Temp)");
+    // Anti-Snap / Vat-Stick Support Thickness Calculator v2 (Creality Presets, Resin Blends & 13 Physical Factors)
+    auto* calc_box = new QGroupBox("Anti-Snap Support Engine v2 (Creality Presets & Blends)");
     auto* calc_form = new QFormLayout(calc_box);
+
+    const QStringList kCrealityResinItems = {
+        "Creality Standard UV (~280 mPa.s)",
+        "Creality Standard Plus Rigid (~350 mPa.s)",
+        "Creality Plant-Based PLA (~320 mPa.s)",
+        "Creality Water-Washable (~260 mPa.s)",
+        "Creality Water-Washable Plus (~280 mPa.s)",
+        "Creality ABS-Like (~420 mPa.s)",
+        "Creality ABS-Like 2.0 Tough (~500 mPa.s)",
+        "Creality 8K High-Precision (~250 mPa.s)",
+        "Creality Fast / High-Speed (~85 mPa.s)",
+        "Creality Tough / Engineering (~480 mPa.s)",
+        "Creality Flexible / Elastomeric (~550 mPa.s)"
+    };
+
+    sup_creality_preset_combo_ = new QComboBox();
+    sup_creality_preset_combo_->addItem("Generic Chemistry (Use Resin Type Below)");
+    sup_creality_preset_combo_->addItems(kCrealityResinItems);
+    sup_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
 
     sup_resin_type_combo_ = new QComboBox();
     sup_resin_type_combo_->addItems({
@@ -797,15 +816,134 @@ void MainWindow::setup_docks() {
         "Ceramic-Filled / High-Density",
         "Castable / Jewelry Wax-Resin"
     });
+
+    // Custom Resin Blend Mixer (e.g., 30% Creality Plant-Based PLA + 70% Creality Standard)
+    sup_blend_enable_cb_ = new QCheckBox("Enable Custom Resin Mix (% Blend)");
+    sup_blend_enable_cb_->setChecked(false);
+
+    sup_blend_container_ = new QWidget();
+    auto* blend_v = new QVBoxLayout(sup_blend_container_);
+    blend_v->setContentsMargins(0, 2, 0, 2);
+    blend_v->setSpacing(4);
+
+    auto make_blend_row = [&](QComboBox*& cb, QSpinBox*& sp, int def_preset_idx, int def_pct) {
+        auto* row = new QHBoxLayout();
+        row->setSpacing(4);
+        cb = new QComboBox();
+        cb->addItems(kCrealityResinItems);
+        cb->setCurrentIndex(def_preset_idx);
+        sp = new QSpinBox();
+        sp->setRange(0, 100);
+        sp->setSingleStep(5);
+        sp->setSuffix(" %");
+        sp->setValue(def_pct);
+        sp->setFixedWidth(68);
+        row->addWidget(cb, 1);
+        row->addWidget(sp);
+        blend_v->addLayout(row);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::update_support_thickness_estimate);
+        connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, &MainWindow::update_support_thickness_estimate);
+    };
+    // Default blend ready to test: 30% Creality Plant-Based PLA + 70% Creality Standard
+    make_blend_row(sup_blend1_combo_, sup_blend1_pct_, 2, 30); // Creality Plant-Based PLA
+    make_blend_row(sup_blend2_combo_, sup_blend2_pct_, 0, 70); // Creality Standard UV
+    make_blend_row(sup_blend3_combo_, sup_blend3_pct_, 6,  0); // Optional 3rd resin (e.g., ABS-Like 2.0)
+
+    auto* qmix_row = new QHBoxLayout();
+    qmix_row->setSpacing(3);
+    auto add_qmix = [&](const char* lbl, int p1, int pct1, int p2, int pct2, int p3, int pct3) {
+        auto* b = new QPushButton(lbl);
+        b->setStyleSheet("padding: 2px 5px; font-size: 10px;");
+        connect(b, &QPushButton::clicked, this, [this, p1, pct1, p2, pct2, p3, pct3]() {
+            sup_blend1_combo_->setCurrentIndex(p1); sup_blend1_pct_->setValue(pct1);
+            sup_blend2_combo_->setCurrentIndex(p2); sup_blend2_pct_->setValue(pct2);
+            sup_blend3_combo_->setCurrentIndex(p3); sup_blend3_pct_->setValue(pct3);
+            update_support_thickness_estimate();
+        });
+        qmix_row->addWidget(b);
+    };
+    add_qmix("30 PLA/70 Std", 2, 30, 0, 70, 6, 0);
+    add_qmix("50 PLA/50 Std+", 2, 50, 1, 50, 6, 0);
+    add_qmix("20 ABS2/80 Std", 6, 20, 0, 80, 2, 0);
+    add_qmix("15 Flx/85 ABS2", 10, 15, 6, 85, 0, 0);
+    blend_v->addLayout(qmix_row);
+    sup_blend_container_->setVisible(false);
+
+    connect(sup_blend_enable_cb_, &QCheckBox::toggled, this, [this](bool on) {
+        sup_blend_container_->setVisible(on);
+        sup_creality_preset_combo_->setEnabled(!on);
+        sup_resin_type_combo_->setEnabled(!on && sup_creality_preset_combo_->currentIndex() == 0);
+        update_support_thickness_estimate();
+    });
+    connect(sup_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        sup_resin_type_combo_->setEnabled(!sup_blend_enable_cb_->isChecked() && idx == 0);
+        if (idx > 0) {
+            const auto p = get_creality_resin_support_profile(static_cast<CrealityResinPreset>(idx));
+            if (est_density_spin_) {
+                est_density_spin_->blockSignals(true);
+                est_density_spin_->setValue(p.ref_density_g_ml);
+                est_density_spin_->blockSignals(false);
+            }
+        }
+        update_support_thickness_estimate();
+    });
+    sup_resin_type_combo_->setEnabled(false); // Creality preset selected by default
+
+    auto* env_row = new QHBoxLayout();
     sup_room_temp_spin_ = make_spin(10.0, 38.0, 1.0, 0, " C");
     sup_room_temp_spin_->setValue(22.0);
+    sup_humidity_spin_ = new QSpinBox();
+    sup_humidity_spin_->setRange(20, 90);
+    sup_humidity_spin_->setSingleStep(5);
+    sup_humidity_spin_->setValue(45);
+    sup_humidity_spin_->setSuffix(" %RH");
+    env_row->addWidget(sup_room_temp_spin_, 1);
+    env_row->addWidget(sup_humidity_spin_, 1);
+
+    auto* vat_row = new QHBoxLayout();
     sup_vat_film_combo_ = new QComboBox();
     sup_vat_film_combo_->addItems({
-        "Standard FEP Film",
-        "Aged / Worn FEP (+22% peel)",
-        "nFEP / PFA Low-Release (-18%)",
-        "ACF Fast-Release (-28%)"
+        "Standard FEP",
+        "Worn/Cloudy FEP (+24%)",
+        "nFEP / PFA (-18%)",
+        "ACF Matte (-28%)"
     });
+    sup_fep_age_spin_ = new QSpinBox();
+    sup_fep_age_spin_->setRange(0, 250);
+    sup_fep_age_spin_->setSingleStep(10);
+    sup_fep_age_spin_->setValue(10);
+    sup_fep_age_spin_->setSuffix(" prints");
+    sup_fep_age_spin_->setToolTip("Number of prints on current FEP sheet (film clouds & stretches with age)");
+    vat_row->addWidget(sup_vat_film_combo_, 1);
+    vat_row->addWidget(sup_fep_age_spin_);
+
+    sup_pigment_combo_ = new QComboBox();
+    sup_pigment_combo_->addItems({"Clear / Translucent", "Light / White", "Standard Gray", "Dark / Black"});
+    sup_pigment_combo_->setCurrentIndex(2);
+
+    sup_cavity_combo_ = new QComboBox();
+    sup_cavity_combo_->addItems({
+        "Solid Model",
+        "Hollow + Drain/Vent Holes (-22% peel)",
+        "Hollow UNVENTED Suction Cup (+55%!)"
+    });
+
+    auto* geom_row = new QHBoxLayout();
+    sup_tilt_spin_ = new QSpinBox();
+    sup_tilt_spin_->setRange(0, 60);
+    sup_tilt_spin_->setSingleStep(5);
+    sup_tilt_spin_->setValue(25);
+    sup_tilt_spin_->setSuffix(" deg tilt");
+    sup_tilt_spin_->setToolTip("Model orientation angle relative to build plate (0 deg = flat snap, 30-45 deg = gradual peel)");
+    sup_exp_margin_spin_ = new QSpinBox();
+    sup_exp_margin_spin_->setRange(-25, 25);
+    sup_exp_margin_spin_->setSingleStep(5);
+    sup_exp_margin_spin_->setValue(0);
+    sup_exp_margin_spin_->setPrefix("Exp ");
+    sup_exp_margin_spin_->setSuffix("%");
+    sup_exp_margin_spin_->setToolTip("Exposure margin vs optimal (-% under-exposed weakens tips, +% over-exposed adds FEP adhesion)");
+    geom_row->addWidget(sup_tilt_spin_, 1);
+    geom_row->addWidget(sup_exp_margin_spin_, 1);
 
     sup_risk_badge_ = new QLabel("VAT-STICK RISK: --");
     sup_risk_badge_->setAlignment(Qt::AlignCenter);
@@ -831,12 +969,30 @@ void MainWindow::setup_docks() {
             this, &MainWindow::on_sup_resin_type_changed);
     connect(sup_room_temp_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, &MainWindow::on_sup_room_temp_changed);
+    connect(sup_humidity_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_support_thickness_estimate);
     connect(sup_vat_film_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_fep_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_cavity_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_tilt_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_exp_margin_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_support_thickness_estimate);
 
-    calc_form->addRow("Resin Type:", sup_resin_type_combo_);
-    calc_form->addRow("Room Temp:", sup_room_temp_spin_);
-    calc_form->addRow("Vat Film:", sup_vat_film_combo_);
+    calc_form->addRow("Creality Resin:", sup_creality_preset_combo_);
+    calc_form->addRow("Generic Type:", sup_resin_type_combo_);
+    calc_form->addRow(sup_blend_enable_cb_);
+    calc_form->addRow(sup_blend_container_);
+    calc_form->addRow("Temp / Hum:", env_row);
+    calc_form->addRow("Vat / FEP Age:", vat_row);
+    calc_form->addRow("Pigment:", sup_pigment_combo_);
+    calc_form->addRow("Cavity / Vent:", sup_cavity_combo_);
+    calc_form->addRow("Tilt / Exp:", geom_row);
     calc_form->addRow(sup_risk_badge_);
     calc_form->addRow(sup_calc_result_label_);
     calc_form->addRow(calc_btn_row);
@@ -3685,11 +3841,38 @@ void MainWindow::update_support_thickness_estimate() {
 
     SupportThicknessInput in;
     in.resin_type = static_cast<ResinType>(std::clamp(sup_resin_type_combo_->currentIndex(), 0, 8));
+    if (sup_creality_preset_combo_) {
+        in.creality_preset = static_cast<CrealityResinPreset>(
+            std::clamp(sup_creality_preset_combo_->currentIndex(), 0, kCrealityResinPresetCount - 1));
+    }
+    if (sup_blend_enable_cb_ && sup_blend_enable_cb_->isChecked()) {
+        auto add_comp = [&](QComboBox* cb, QSpinBox* sp) {
+            if (!cb || !sp || sp->value() <= 0) return;
+            in.resin_blend.push_back({
+                static_cast<CrealityResinPreset>(std::clamp(cb->currentIndex() + 1, 1, kCrealityResinPresetCount - 1)),
+                static_cast<float>(sp->value())
+            });
+        };
+        add_comp(sup_blend1_combo_, sup_blend1_pct_);
+        add_comp(sup_blend2_combo_, sup_blend2_pct_);
+        add_comp(sup_blend3_combo_, sup_blend3_pct_);
+    }
+
     in.room_temp_c = static_cast<float>(sup_room_temp_spin_->value());
+    if (sup_humidity_spin_) in.room_humidity_pct = static_cast<float>(sup_humidity_spin_->value());
     in.vat_film = sup_vat_film_combo_
         ? static_cast<VatFilmType>(std::clamp(sup_vat_film_combo_->currentIndex(), 0, 3))
         : VatFilmType::StandardFep;
-    if (est_density_spin_) {
+    if (sup_fep_age_spin_)    in.fep_age_prints = sup_fep_age_spin_->value();
+    if (sup_pigment_combo_)   in.pigment = static_cast<ResinPigment>(std::clamp(sup_pigment_combo_->currentIndex(), 0, 3));
+    if (sup_cavity_combo_)    in.cavity_type = static_cast<ModelCavityType>(std::clamp(sup_cavity_combo_->currentIndex(), 0, 2));
+    if (sup_tilt_spin_)       in.model_tilt_deg = static_cast<float>(sup_tilt_spin_->value());
+    if (sup_exp_margin_spin_) in.exposure_margin_pct = static_cast<float>(sup_exp_margin_spin_->value());
+    if (slice_lh_spin_)       in.layer_height_mm = static_cast<float>(slice_lh_spin_->value());
+    if (slice_lift_spd_spin_) in.active_lift_speed_mm_m = static_cast<float>(slice_lift_spd_spin_->value());
+    if (slice_loff_spin_)     in.active_light_off_s = static_cast<float>(slice_loff_spin_->value());
+    if (est_density_spin_ && !sup_blend_enable_cb_->isChecked() &&
+        (!sup_creality_preset_combo_ || sup_creality_preset_combo_->currentIndex() == 0)) {
         in.resin_density_g_ml = static_cast<float>(est_density_spin_->value());
     }
 
@@ -3738,22 +3921,30 @@ void MainWindow::update_support_thickness_estimate() {
     }
 
     QString pin_line = (current_pins > 0)
-        ? QString("Pins: %1 placed (rec >= %2 for 2.2x safety)")
-              .arg(current_pins).arg(e.min_recommended_pins)
-        : QString("Rec. Min Pins: >= %1 (tip cap %2 N vs ~%3 N peel)")
-              .arg(e.min_recommended_pins)
-              .arg(e.single_tip_capacity_n, 0, 'f', 1)
-              .arg(e.estimated_peel_force_n, 0, 'f', 1);
+        ? QString("Pins: %1 placed (rec >= %2 for %3x SF | tip %4 N vs ~%5 N peel)")
+              .arg(current_pins).arg(e.min_recommended_pins).arg(e.target_safety_factor, 0, 'f', 1)
+              .arg(e.single_tip_capacity_n, 0, 'f', 1).arg(e.estimated_peel_force_n, 0, 'f', 1)
+        : QString("Rec. Min Pins: >= %1 (%2x SF | tip %3 N vs ~%4 N peel)")
+              .arg(e.min_recommended_pins).arg(e.target_safety_factor, 0, 'f', 1)
+              .arg(e.single_tip_capacity_n, 0, 'f', 1).arg(e.estimated_peel_force_n, 0, 'f', 1);
 
     sup_calc_result_label_->setText(QString(
-        "Model: %1\n"
-        "Top Tip: %2 mm (Depth %3 mm) | Mid Shaft: %4 mm\n"
-        "Foot: %5 mm | Brace: %6 mm | Density: %7% (Space %8 mm)\n"
-        "Structure: %9%10\n"
-        "%11\n"
-        "Safe Lift: %12 mm @ %13 mm/min | Light-Off: %14 s\n"
-        "AVX Temp Curve [14/18/22/26 C]: %15 / %16 / %17 / %18 mm\n"
-        "Tip: %19")
+        "Resin: %1\n"
+        "State @ %2 C: ~%3 mPa.s | Green %4 MPa | Density %5 g/mL\n"
+        "Top Risk Driver: %6 | Model: %7\n"
+        "Top Tip: %8 mm (Depth %9 mm) | Mid Shaft: %10 mm\n"
+        "Foot: %11 mm | Brace: %12 mm | Density: %13% (Space %14 mm)\n"
+        "Structure: %15%16\n"
+        "%17\n"
+        "Safe Lift: %18 mm @ %19 mm/min | Light-Off: %20 s\n"
+        "AVX Temp Curve [14/18/22/26 C]: %21 / %22 / %23 / %24 mm\n"
+        "Tip: %25")
+        .arg(QString::fromStdString(e.effective_blend_summary))
+        .arg(in.room_temp_c, 0, 'f', 0)
+        .arg(e.effective_viscosity_mpa_s, 0, 'f', 0)
+        .arg(e.effective_green_mpa, 0, 'f', 1)
+        .arg(e.effective_density_g_ml, 0, 'f', 2)
+        .arg(QString::fromStdString(e.dominant_risk_factor))
         .arg(model_tag)
         .arg(rs.top_diameter_mm, 0, 'f', 2)
         .arg(rs.contact_depth_mm, 0, 'f', 2)

@@ -1286,10 +1286,106 @@ void test_anti_snap_support_thickness() {
     double vol_after = std::fabs(sup_after->mesh.last_metrics.signed_volume_mm3);
     CHECK(vol_after > vol_before * 1.5);
 
-    std::cout << "[PASS] Anti-Snap Support Thickness Calculator (Plant@15C tip="
-              << e_cold.recommended_settings.top_diameter_mm << "mm vs @25C tip="
-              << e_warm.recommended_settings.top_diameter_mm << "mm, Flex@21C="
-              << r_flex.recommended_settings.top_diameter_mm << "mm)\n";
+    // 6. Creality Resin Presets ordering & TDS viscosity/strength physics
+    auto eval_creality = [](CrealityResinPreset p) {
+        SupportThicknessInput in;
+        in.creality_preset = p;
+        in.room_temp_c = 22.0f;
+        return estimate_support_thickness(in);
+    };
+    auto cr_fast  = eval_creality(CrealityResinPreset::CrealityFast);
+    auto cr_8k    = eval_creality(CrealityResinPreset::CrealityHighPrecision8K);
+    auto cr_std   = eval_creality(CrealityResinPreset::CrealityStandard);
+    auto cr_pla   = eval_creality(CrealityResinPreset::CrealityPlantBasedPla);
+    auto cr_ww    = eval_creality(CrealityResinPreset::CrealityWaterWashable);
+    auto cr_wwp   = eval_creality(CrealityResinPreset::CrealityWaterWashablePlus);
+    auto cr_abs2  = eval_creality(CrealityResinPreset::CrealityAbsLike2);
+    auto cr_tough = eval_creality(CrealityResinPreset::CrealityToughRigid);
+    auto cr_flex  = eval_creality(CrealityResinPreset::CrealityFlexible);
+    CHECK(cr_fast.effective_viscosity_mpa_s < cr_std.effective_viscosity_mpa_s);
+    CHECK(cr_std.effective_viscosity_mpa_s < cr_abs2.effective_viscosity_mpa_s);
+    CHECK(cr_fast.recommended_settings.top_diameter_mm < cr_std.recommended_settings.top_diameter_mm);
+    CHECK(cr_8k.recommended_settings.top_diameter_mm < cr_pla.recommended_settings.top_diameter_mm);
+    CHECK(cr_std.recommended_settings.top_diameter_mm < cr_pla.recommended_settings.top_diameter_mm);
+    CHECK(cr_pla.recommended_settings.top_diameter_mm < cr_tough.recommended_settings.top_diameter_mm);
+    CHECK(cr_tough.recommended_settings.top_diameter_mm < cr_flex.recommended_settings.top_diameter_mm);
+    CHECK(cr_wwp.effective_green_mpa > cr_ww.effective_green_mpa);
+
+    // 7. Custom Resin Blend Mixing (30% Creality Plant-Based PLA + 70% Creality Standard)
+    SupportThicknessInput blend_in;
+    blend_in.room_temp_c = 22.0f;
+    blend_in.resin_blend = {
+        {CrealityResinPreset::CrealityPlantBasedPla, 30.0f},
+        {CrealityResinPreset::CrealityStandard,      70.0f}
+    };
+    auto cr_blend = estimate_support_thickness(blend_in);
+    CHECK(cr_blend.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+    CHECK(cr_blend.effective_blend_summary.find("70% Creality Standard UV") != std::string::npos);
+    CHECK(cr_blend.effective_viscosity_mpa_s > cr_std.effective_viscosity_mpa_s);
+    CHECK(cr_blend.effective_viscosity_mpa_s < cr_pla.effective_viscosity_mpa_s);
+    CHECK(cr_blend.recommended_settings.top_diameter_mm >= cr_std.recommended_settings.top_diameter_mm);
+    CHECK(cr_blend.recommended_settings.top_diameter_mm <= cr_pla.recommended_settings.top_diameter_mm);
+
+    // Arbitrary positive weights normalize identically (3:7 == 30:70)
+    SupportThicknessInput blend_unnorm = blend_in;
+    blend_unnorm.resin_blend = {
+        {CrealityResinPreset::CrealityPlantBasedPla, 3.0f},
+        {CrealityResinPreset::CrealityStandard,      7.0f}
+    };
+    auto cr_blend_norm = estimate_support_thickness(blend_unnorm);
+    CHECK(std::fabs(cr_blend_norm.effective_viscosity_mpa_s - cr_blend.effective_viscosity_mpa_s) < 1e-3f);
+    CHECK(std::fabs(cr_blend_norm.estimated_peel_force_n - cr_blend.estimated_peel_force_n) < 1e-3f);
+
+    // 8. Expanded Multi-Factor Physics Checks (suction cup, tilt, lift speed, FEP age, exposure, pigment, humidity, layer height, light-off)
+    auto eval_mod = [](auto mutator) {
+        SupportThicknessInput in;
+        in.creality_preset = CrealityResinPreset::CrealityPlantBasedPla;
+        in.room_temp_c = 22.0f;
+        mutator(in);
+        return estimate_support_thickness(in);
+    };
+    auto m_base    = eval_mod([](SupportThicknessInput&) {});
+    auto m_hollow  = eval_mod([](SupportThicknessInput& i) { i.cavity_type = ModelCavityType::HollowVented; });
+    auto m_suction = eval_mod([](SupportThicknessInput& i) { i.cavity_type = ModelCavityType::HollowUnventedSuctionCup; });
+    CHECK(m_hollow.estimated_peel_force_n < m_base.estimated_peel_force_n);
+    CHECK(m_suction.estimated_peel_force_n > m_base.estimated_peel_force_n * 1.4f);
+    CHECK(m_suction.recommended_settings.add_raft);
+
+    auto m_flat = eval_mod([](SupportThicknessInput& i) { i.model_tilt_deg = 0.0f; });
+    auto m_tilt = eval_mod([](SupportThicknessInput& i) { i.model_tilt_deg = 45.0f; });
+    CHECK(m_flat.estimated_peel_force_n > m_tilt.estimated_peel_force_n * 1.25f);
+
+    auto m_slow_lift = eval_mod([](SupportThicknessInput& i) { i.active_lift_speed_mm_m = 60.0f; });
+    auto m_fast_lift = eval_mod([](SupportThicknessInput& i) { i.active_lift_speed_mm_m = 180.0f; });
+    CHECK(m_fast_lift.estimated_peel_force_n > m_slow_lift.estimated_peel_force_n * 1.35f);
+
+    auto m_new_fep = eval_mod([](SupportThicknessInput& i) { i.fep_age_prints = 5; });
+    auto m_old_fep = eval_mod([](SupportThicknessInput& i) { i.fep_age_prints = 180; });
+    CHECK(m_old_fep.estimated_peel_force_n > m_new_fep.estimated_peel_force_n * 1.12f);
+
+    auto m_under_exp = eval_mod([](SupportThicknessInput& i) { i.exposure_margin_pct = -20.0f; });
+    CHECK(m_under_exp.effective_green_mpa < m_base.effective_green_mpa * 0.80f);
+    CHECK(m_under_exp.min_recommended_pins > m_base.min_recommended_pins);
+
+    auto m_clear = eval_mod([](SupportThicknessInput& i) { i.pigment = ResinPigment::ClearTranslucent; });
+    auto m_black = eval_mod([](SupportThicknessInput& i) { i.pigment = ResinPigment::DarkBlack; });
+    CHECK(m_black.viscosity_peel_multiplier > m_clear.viscosity_peel_multiplier * 1.12f);
+
+    auto m_dry   = eval_mod([](SupportThicknessInput& i) { i.room_humidity_pct = 35.0f; });
+    auto m_humid = eval_mod([](SupportThicknessInput& i) { i.room_humidity_pct = 88.0f; });
+    CHECK(m_humid.effective_green_mpa < m_dry.effective_green_mpa);
+
+    auto m_thin_lh  = eval_mod([](SupportThicknessInput& i) { i.layer_height_mm = 0.025f; });
+    auto m_thick_lh = eval_mod([](SupportThicknessInput& i) { i.layer_height_mm = 0.08f; });
+    CHECK(m_thin_lh.viscosity_peel_multiplier > m_thick_lh.viscosity_peel_multiplier);
+
+    auto m_zero_rest = eval_mod([](SupportThicknessInput& i) { i.active_light_off_s = 0.0f; });
+    auto m_good_rest = eval_mod([](SupportThicknessInput& i) { i.active_light_off_s = 3.0f; });
+    CHECK(m_zero_rest.viscosity_peel_multiplier > m_good_rest.viscosity_peel_multiplier * 1.10f);
+
+    std::cout << "[PASS] Anti-Snap Engine v2 (Creality presets, 30% PLA + 70% Std blend tip="
+              << cr_blend.recommended_settings.top_diameter_mm << "mm @ "
+              << cr_blend.effective_viscosity_mpa_s << " mPa.s, 13 physical factors verified)\n";
 }
 
 void test_structural_thickness_and_load_capacity() {

@@ -713,6 +713,99 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateRes
         env, nullptr, resinType, densityGml, pigment, layerH, 24.0f, 5.0f, JNI_TRUE);
 }
 
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSupportThicknessV2Json(
+    JNIEnv* env, jclass,
+    jint crealityPreset, jint resinType,
+    jboolean blendEnabled,
+    jint b1Preset, jfloat b1Pct,
+    jint b2Preset, jfloat b2Pct,
+    jint b3Preset, jfloat b3Pct,
+    jfloat roomTempC, jfloat humidityPct,
+    jint vatFilm, jint fepAgePrints,
+    jint pigment, jint cavityType,
+    jfloat tiltDeg, jfloat expMarginPct,
+    jboolean applyToSelected)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    stlclo::SupportThicknessInput in;
+    in.resin_type = static_cast<stlclo::ResinType>(std::clamp<int>(resinType, 0, 8));
+    in.creality_preset = static_cast<stlclo::CrealityResinPreset>(
+        std::clamp<int>(crealityPreset, 0, stlclo::kCrealityResinPresetCount - 1));
+    if (blendEnabled != JNI_FALSE) {
+        if (b1Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b1Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b1Pct});
+        if (b2Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b2Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b2Pct});
+        if (b3Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b3Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b3Pct});
+    }
+    in.room_temp_c = std::clamp(roomTempC, 10.0f, 38.0f);
+    in.room_humidity_pct = std::clamp(humidityPct, 20.0f, 90.0f);
+    in.vat_film = static_cast<stlclo::VatFilmType>(std::clamp<int>(vatFilm, 0, 3));
+    in.fep_age_prints = std::clamp<int>(fepAgePrints, 0, 250);
+    in.pigment = static_cast<stlclo::ResinPigment>(std::clamp<int>(pigment, 0, 3));
+    in.cavity_type = static_cast<stlclo::ModelCavityType>(std::clamp<int>(cavityType, 0, 2));
+    in.model_tilt_deg = std::clamp(tiltDeg, 0.0f, 60.0f);
+    in.exposure_margin_pct = std::clamp(expMarginPct, -25.0f, 25.0f);
+    in.layer_height_mm = eng().slice_settings.layer_height_mm;
+    in.active_lift_speed_mm_m = eng().slice_settings.lift_speed_mm_m;
+    in.active_light_off_s = eng().slice_settings.light_off_delay_s;
+
+    auto* target = eng().scene.resolve_support_target(eng().scene.selected_id());
+    if (target && !target->mesh.empty()) {
+        auto wb = target->world_aabb();
+        auto sz = wb.size();
+        double det3 = std::fabs(static_cast<double>(target->world_matrix().determinant_3x3()));
+        double vol_ml = (std::fabs(target->mesh.last_metrics.signed_volume_mm3) * det3) / 1000.0;
+        in.model_footprint_mm2 = std::max(25.0f, sz.x * sz.y * 0.75f);
+        in.model_volume_ml = std::max(0.5f, static_cast<float>(vol_ml));
+        in.model_height_mm = std::max(5.0f, sz.z);
+    }
+
+    auto e = stlclo::estimate_support_thickness(in);
+    if (applyToSelected != JNI_FALSE) {
+        eng().support_settings = e.recommended_settings;
+        eng().slice_settings.lift_speed_mm_m        = e.recommended_lift_speed_mm_m;
+        eng().slice_settings.bottom_lift_speed_mm_m = e.recommended_bot_lift_speed_m;
+        eng().slice_settings.lift_height_mm         = e.recommended_lift_height_mm;
+        eng().slice_settings.light_off_delay_s      = e.recommended_light_off_s;
+        eng().slice_settings.resin_density_g_ml     = e.effective_density_g_ml;
+        if (target && !target->support_pins.empty()) {
+            eng().scene.push_undo_state("Apply Anti-Snap Support Thickness");
+            stlclo::apply_thickness_to_pins(target->support_pins, e.recommended_settings);
+            eng().scene.sync_support_mesh_for(target->id, e.recommended_settings);
+        }
+    }
+
+    const char* risk_str = (e.risk_level == stlclo::SupportRiskLevel::Critical) ? "CRITICAL"
+                         : (e.risk_level == stlclo::SupportRiskLevel::High)     ? "HIGH"
+                         : (e.risk_level == stlclo::SupportRiskLevel::Moderate) ? "MODERATE" : "LOW";
+    const auto& rs = e.recommended_settings;
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"risk\":\"" << risk_str << "\","
+       << "\"blendSummary\":\"" << json_esc(e.effective_blend_summary) << "\","
+       << "\"dominantRisk\":\"" << json_esc(e.dominant_risk_factor) << "\","
+       << "\"viscMpaS\":" << e.effective_viscosity_mpa_s << ","
+       << "\"greenMpa\":" << e.effective_green_mpa << ","
+       << "\"density\":" << e.effective_density_g_ml << ","
+       << "\"safetyFactor\":" << e.target_safety_factor << ","
+       << "\"peelMult\":" << e.viscosity_peel_multiplier << ","
+       << "\"peelForceN\":" << e.estimated_peel_force_n << ","
+       << "\"tipCapN\":" << e.single_tip_capacity_n << ","
+       << "\"minPins\":" << e.min_recommended_pins << ","
+       << "\"tipDia\":" << rs.top_diameter_mm << ","
+       << "\"contactDepth\":" << rs.contact_depth_mm << ","
+       << "\"midDia\":" << rs.mid_diameter_mm << ","
+       << "\"botDia\":" << rs.bottom_diameter_mm << ","
+       << "\"densityPct\":" << rs.density_percent << ","
+       << "\"addRaft\":" << (rs.add_raft ? "true" : "false") << ","
+       << "\"liftH\":" << e.recommended_lift_height_mm << ","
+       << "\"liftSpd\":" << e.recommended_lift_speed_mm_m << ","
+       << "\"lightOff\":" << e.recommended_light_off_s << ","
+       << "\"advice\":\"" << json_esc(e.advice) << "\""
+       << "}";
+    return env->NewStringUTF(ss.str().c_str());
+}
+
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSupportThicknessJson(
     JNIEnv* env, jclass, jint resinType, jfloat roomTempC, jint vatFilm, jboolean applyToSelected)
 {
