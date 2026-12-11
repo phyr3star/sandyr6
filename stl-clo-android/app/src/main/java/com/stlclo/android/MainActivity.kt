@@ -201,15 +201,21 @@ class MainActivity : AppCompatActivity() {
             sliceLiftSpdEd.setText(String.format(Locale.US, "%.0f", lS))
         }
         strengthCtrl = StrengthTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
+        val resinLabCtrl = ResinLabTabController(
+            this,
+            supportsCtrl.buildAntiSnapView(),
+            estimateCtrl.buildExposureView(),
+            strengthCtrl.buildView()
+        )
 
         tabViews.addAll(listOf(
             buildSceneTab(),
             buildCreateTab(),
             buildTransformTab(),
             buildMorphsTab(),
-            supportsCtrl.buildView(),
-            estimateCtrl.buildView(),
-            strengthCtrl.buildView(),
+            supportsCtrl.buildSupportsPlacementView(),
+            estimateCtrl.buildPrintEstimateView(),
+            resinLabCtrl.buildView(),
             buildSliceTab()
         ))
         for (v in tabViews) {
@@ -236,7 +242,7 @@ class MainActivity : AppCompatActivity() {
 
         val tabScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val titles = listOf("Scene", "Create", "Transform", "Morphs", "Supports", "Estimate", "Strength", "Slice")
+        val titles = listOf("Scene", "Create", "Transform", "Morphs", "Supports", "Print Est.", "Resin Lab", "Slice")
         titles.forEachIndexed { idx, label ->
             val b = UiKit.makeBtn(this, label, "#232A35") { toggleTab(idx) }
             tabButtons.add(b)

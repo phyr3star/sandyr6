@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -60,7 +62,7 @@ class SupportsTabController(
     private val expMarginEd = UiKit.makeNumEdit(ctx, "0", decimal = false)
     private val antiSnapResult = UiKit.makeResultBox(ctx, "Anti-Snap Engine v2: choose Creality resin or custom % blend, then tap Calculate.")
 
-    fun buildView(): View {
+    fun buildSupportsPlacementView(): View {
         val scroll = ScrollView(ctx)
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
@@ -109,6 +111,13 @@ class SupportsTabController(
             }
         ))
         col.addView(supCard)
+        scroll.addView(col)
+        return scroll
+    }
+
+    fun buildAntiSnapView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         val antiCard = UiKit.makeCard(ctx, "Anti-Snap Engine v2 (Creality Presets, Blends & 13 Factors)")
         antiCard.addView(UiKit.makeLabeled(ctx, "Creality Resin Preset", crealitySp))
@@ -286,7 +295,7 @@ class EstimateTabController(
     private val lcdHrsEd = UiKit.makeNumEdit(ctx, "0", decimal = false)
     private val expResult = UiKit.makeResultBox(ctx, "NEON Jacobs' Exposure v2: choose Creality resin or active blend + vat/LCD state.")
 
-    fun buildView(): View {
+    fun buildPrintEstimateView(): View {
         val scroll = ScrollView(ctx)
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
@@ -313,6 +322,13 @@ class EstimateTabController(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = UiKit.dp(ctx, 6) })
         col.addView(estCard)
+        scroll.addView(col)
+        return scroll
+    }
+
+    fun buildExposureView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         val jacobsCard = UiKit.makeCard(ctx, "NEON Resin Exposure v2 (Creality Presets, Blends & Viscosity)")
         jacobsCard.addView(UiKit.makeLabeled(ctx, "Creality Resin Preset", crealitySp))
@@ -597,6 +613,52 @@ class StrengthTabController(
                 }
             }
             "Strength: $status — Safe ${String.format(Locale.US, "%.1f N (%.2f kg)", j.optDouble("govSafeN"), j.optDouble("govSafeKg"))}"
+        }
+    }
+}
+
+class ResinLabTabController(
+    private val ctx: Context,
+    private val antiSnapView: View,
+    private val exposureView: View,
+    private val strengthView: View
+) {
+    private val subBtns = ArrayList<Button>()
+    private val subViews = listOf(antiSnapView, exposureView, strengthView)
+
+    fun buildView(): View {
+        val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(ctx, 2), 0, UiKit.dp(ctx, 4))
+        }
+        val labels = listOf("Anti-Snap", "Exposure Time", "Strength")
+        labels.forEachIndexed { idx, lbl ->
+            val b = UiKit.makeBtn(ctx, lbl, "#232A35") { selectSub(idx) }
+            subBtns.add(b)
+            bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx > 0) leftMargin = UiKit.dp(ctx, 4)
+            })
+        }
+        root.addView(bar)
+
+        val frame = FrameLayout(ctx)
+        for (v in subViews) {
+            frame.addView(v, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+        }
+        root.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        selectSub(0)
+        return root
+    }
+
+    private fun selectSub(idx: Int) {
+        subViews.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
+        subBtns.forEachIndexed { i, b ->
+            val sel = (i == idx)
+            b.background = UiKit.roundBg(ctx, if (sel) "#2F5D8C" else "#232A35", if (sel) "#66B2FF" else null)
+            b.setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#B5C2D6"))
         }
     }
 }

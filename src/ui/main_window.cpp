@@ -349,6 +349,15 @@ void MainWindow::setup_menus_and_toolbar() {
 
     tb->addSeparator();
     tb->addAction("Frame All", viewport_, &ViewportWidget::frame_all);
+    tb->addSeparator();
+    act_eng_lab_ = tb->addAction("Engineering Lab (F6)");
+    act_eng_lab_->setShortcut(QKeySequence(Qt::Key_F6));
+    act_eng_lab_->setCheckable(true);
+    act_eng_lab_->setChecked(true);
+    act_eng_lab_->setToolTip("Show/hide the separate Resin & Engineering Lab panel (Anti-Snap, Exposure Time, Strength)");
+    connect(act_eng_lab_, &QAction::toggled, this, [this](bool on) {
+        if (eng_lab_dock_) eng_lab_dock_->setVisible(on);
+    });
 }
 
 void MainWindow::setup_docks() {
@@ -781,236 +790,15 @@ void MainWindow::setup_docks() {
     preset_row->addWidget(b_heavy);
     sup_lay->addWidget(preset_box);
 
-    // Anti-Snap / Vat-Stick Support Thickness Calculator v2 (Creality Presets, Resin Blends & 13 Physical Factors)
-    auto* calc_box = new QGroupBox("Anti-Snap Support Engine v2 (Creality Presets & Blends)");
-    auto* calc_form = new QFormLayout(calc_box);
-
-    const QStringList kCrealityResinItems = {
-        "Creality Standard UV (~280 mPa.s)",
-        "Creality Standard Plus Rigid (~350 mPa.s)",
-        "Creality Plant-Based PLA (~320 mPa.s)",
-        "Creality Water-Washable (~260 mPa.s)",
-        "Creality Water-Washable Plus (~280 mPa.s)",
-        "Creality ABS-Like (~420 mPa.s)",
-        "Creality ABS-Like 2.0 Tough (~500 mPa.s)",
-        "Creality 8K High-Precision (~250 mPa.s)",
-        "Creality Fast / High-Speed (~85 mPa.s)",
-        "Creality Tough / Engineering (~480 mPa.s)",
-        "Creality Flexible / Elastomeric (~550 mPa.s)"
-    };
-
-    sup_creality_preset_combo_ = new QComboBox();
-    sup_creality_preset_combo_->addItem("Generic Chemistry (Use Resin Type Below)");
-    sup_creality_preset_combo_->addItems(kCrealityResinItems);
-    sup_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
-
-    sup_resin_type_combo_ = new QComboBox();
-    sup_resin_type_combo_->addItems({
-        "Standard Photopolymer",
-        "Plant-Based / Eco (Soybean)",
-        "ABS-Like (Tough Rigid)",
-        "Water-Washable",
-        "Fast / High-Speed (8K Rapid)",
-        "Tough / Engineering (Nylon)",
-        "Flexible / Elastomeric (TPU)",
-        "Ceramic-Filled / High-Density",
-        "Castable / Jewelry Wax-Resin"
-    });
-
-    // Custom Resin Blend Mixer (e.g., 30% Creality Plant-Based PLA + 70% Creality Standard)
-    sup_blend_enable_cb_ = new QCheckBox("Enable Custom Resin Mix (% Blend)");
-    sup_blend_enable_cb_->setChecked(false);
-
-    sup_blend_container_ = new QWidget();
-    auto* blend_v = new QVBoxLayout(sup_blend_container_);
-    blend_v->setContentsMargins(0, 2, 0, 2);
-    blend_v->setSpacing(4);
-
-    auto make_blend_row = [&](QComboBox*& cb, QSpinBox*& sp, int def_preset_idx, int def_pct) {
-        auto* row = new QHBoxLayout();
-        row->setSpacing(4);
-        cb = new QComboBox();
-        cb->addItems(kCrealityResinItems);
-        cb->setCurrentIndex(def_preset_idx);
-        sp = new QSpinBox();
-        sp->setRange(0, 100);
-        sp->setSingleStep(5);
-        sp->setSuffix(" %");
-        sp->setValue(def_pct);
-        sp->setFixedWidth(68);
-        row->addWidget(cb, 1);
-        row->addWidget(sp);
-        blend_v->addLayout(row);
-        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
-            update_support_thickness_estimate();
-            update_exposure_estimate();
-            update_structural_estimate();
-        });
-        connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
-            update_support_thickness_estimate();
-            update_exposure_estimate();
-            update_structural_estimate();
-        });
-    };
-    // Default blend ready to test: 30% Creality Plant-Based PLA + 70% Creality Standard
-    make_blend_row(sup_blend1_combo_, sup_blend1_pct_, 2, 30); // Creality Plant-Based PLA
-    make_blend_row(sup_blend2_combo_, sup_blend2_pct_, 0, 70); // Creality Standard UV
-    make_blend_row(sup_blend3_combo_, sup_blend3_pct_, 6,  0); // Optional 3rd resin (e.g., ABS-Like 2.0)
-
-    auto* qmix_row = new QHBoxLayout();
-    qmix_row->setSpacing(3);
-    auto add_qmix = [&](const char* lbl, int p1, int pct1, int p2, int pct2, int p3, int pct3) {
-        auto* b = new QPushButton(lbl);
-        b->setStyleSheet("padding: 2px 5px; font-size: 10px;");
-        connect(b, &QPushButton::clicked, this, [this, p1, pct1, p2, pct2, p3, pct3]() {
-            sup_blend1_combo_->setCurrentIndex(p1); sup_blend1_pct_->setValue(pct1);
-            sup_blend2_combo_->setCurrentIndex(p2); sup_blend2_pct_->setValue(pct2);
-            sup_blend3_combo_->setCurrentIndex(p3); sup_blend3_pct_->setValue(pct3);
-            update_support_thickness_estimate();
-            update_exposure_estimate();
-            update_structural_estimate();
-        });
-        qmix_row->addWidget(b);
-    };
-    add_qmix("30 PLA/70 Std", 2, 30, 0, 70, 6, 0);
-    add_qmix("50 PLA/50 Std+", 2, 50, 1, 50, 6, 0);
-    add_qmix("20 ABS2/80 Std", 6, 20, 0, 80, 2, 0);
-    add_qmix("15 Flx/85 ABS2", 10, 15, 6, 85, 0, 0);
-    blend_v->addLayout(qmix_row);
-    sup_blend_container_->setVisible(false);
-
-    connect(sup_blend_enable_cb_, &QCheckBox::toggled, this, [this](bool on) {
-        sync_blend_enabled_across_tabs(on);
-    });
-    connect(sup_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        sync_creality_preset_across_tabs(idx);
-    });
-    sup_resin_type_combo_->setEnabled(false); // Creality preset selected by default
-
-    auto* env_row = new QHBoxLayout();
-    sup_room_temp_spin_ = make_spin(10.0, 38.0, 1.0, 0, " C");
-    sup_room_temp_spin_->setValue(22.0);
-    sup_humidity_spin_ = new QSpinBox();
-    sup_humidity_spin_->setRange(20, 90);
-    sup_humidity_spin_->setSingleStep(5);
-    sup_humidity_spin_->setValue(45);
-    sup_humidity_spin_->setSuffix(" %RH");
-    env_row->addWidget(sup_room_temp_spin_, 1);
-    env_row->addWidget(sup_humidity_spin_, 1);
-
-    auto* vat_row = new QHBoxLayout();
-    sup_vat_film_combo_ = new QComboBox();
-    sup_vat_film_combo_->addItems({
-        "Standard FEP",
-        "Worn/Cloudy FEP (+24%)",
-        "nFEP / PFA (-18%)",
-        "ACF Matte (-28%)"
-    });
-    sup_fep_age_spin_ = new QSpinBox();
-    sup_fep_age_spin_->setRange(0, 250);
-    sup_fep_age_spin_->setSingleStep(10);
-    sup_fep_age_spin_->setValue(10);
-    sup_fep_age_spin_->setSuffix(" prints");
-    sup_fep_age_spin_->setToolTip("Number of prints on current FEP sheet (film clouds & stretches with age)");
-    vat_row->addWidget(sup_vat_film_combo_, 1);
-    vat_row->addWidget(sup_fep_age_spin_);
-
-    sup_pigment_combo_ = new QComboBox();
-    sup_pigment_combo_->addItems({"Clear / Translucent", "Light / White", "Standard Gray", "Dark / Black"});
-    sup_pigment_combo_->setCurrentIndex(2);
-
-    sup_cavity_combo_ = new QComboBox();
-    sup_cavity_combo_->addItems({
-        "Solid Model",
-        "Hollow + Drain/Vent Holes (-22% peel)",
-        "Hollow UNVENTED Suction Cup (+55%!)"
-    });
-
-    auto* geom_row = new QHBoxLayout();
-    sup_tilt_spin_ = new QSpinBox();
-    sup_tilt_spin_->setRange(0, 60);
-    sup_tilt_spin_->setSingleStep(5);
-    sup_tilt_spin_->setValue(25);
-    sup_tilt_spin_->setSuffix(" deg tilt");
-    sup_tilt_spin_->setToolTip("Model orientation angle relative to build plate (0 deg = flat snap, 30-45 deg = gradual peel)");
-    sup_exp_margin_spin_ = new QSpinBox();
-    sup_exp_margin_spin_->setRange(-25, 25);
-    sup_exp_margin_spin_->setSingleStep(5);
-    sup_exp_margin_spin_->setValue(0);
-    sup_exp_margin_spin_->setPrefix("Exp ");
-    sup_exp_margin_spin_->setSuffix("%");
-    sup_exp_margin_spin_->setToolTip("Exposure margin vs optimal (-% under-exposed weakens tips, +% over-exposed adds FEP adhesion)");
-    geom_row->addWidget(sup_tilt_spin_, 1);
-    geom_row->addWidget(sup_exp_margin_spin_, 1);
-
-    sup_risk_badge_ = new QLabel("VAT-STICK RISK: --");
-    sup_risk_badge_->setAlignment(Qt::AlignCenter);
-    sup_risk_badge_->setStyleSheet("padding: 4px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
-
-    sup_calc_result_label_ = new QLabel();
-    sup_calc_result_label_->setWordWrap(true);
-    sup_calc_result_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 6px; border-radius: 4px;");
-
-    auto* calc_btn_row = new QHBoxLayout();
-    auto* b_apply_thick = new QPushButton("Apply Thickness");
-    b_apply_thick->setStyleSheet("background-color: #2b7a4b; font-weight: bold; padding: 5px;");
-    b_apply_thick->setToolTip("Apply calculated tip, contact depth, shaft, foot, density & raft settings (and thicken existing supports)");
-    auto* b_apply_lift = new QPushButton("Apply Safe Lift");
-    b_apply_lift->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 5px;");
-    b_apply_lift->setToolTip("Apply recommended anti-snap lift speed, lift height & light-off delay to Halot R6 slicer");
-    connect(b_apply_thick, &QPushButton::clicked, this, &MainWindow::on_apply_support_thickness);
-    connect(b_apply_lift,  &QPushButton::clicked, this, &MainWindow::on_apply_support_safe_lift);
-    calc_btn_row->addWidget(b_apply_thick);
-    calc_btn_row->addWidget(b_apply_lift);
-
-    connect(sup_resin_type_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &MainWindow::on_sup_resin_type_changed);
-    connect(sup_room_temp_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-            this, &MainWindow::on_sup_room_temp_changed);
-    connect(sup_humidity_spin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
-        update_support_thickness_estimate();
-        update_exposure_estimate();
-        update_structural_estimate();
-    });
-    connect(sup_vat_film_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
-        update_support_thickness_estimate();
-        update_exposure_estimate();
-    });
-    connect(sup_fep_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
-        update_support_thickness_estimate();
-        update_exposure_estimate();
-    });
-    connect(sup_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        if (est_pigment_combo_ && est_pigment_combo_->currentIndex() != idx) {
-            est_pigment_combo_->blockSignals(true);
-            est_pigment_combo_->setCurrentIndex(idx);
-            est_pigment_combo_->blockSignals(false);
-        }
-        update_support_thickness_estimate();
-        update_exposure_estimate();
-    });
-    connect(sup_cavity_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &MainWindow::update_support_thickness_estimate);
-    connect(sup_tilt_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
-            this, &MainWindow::update_support_thickness_estimate);
-    connect(sup_exp_margin_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
-            this, &MainWindow::update_support_thickness_estimate);
-
-    calc_form->addRow("Creality Resin:", sup_creality_preset_combo_);
-    calc_form->addRow("Generic Type:", sup_resin_type_combo_);
-    calc_form->addRow(sup_blend_enable_cb_);
-    calc_form->addRow(sup_blend_container_);
-    calc_form->addRow("Temp / Hum:", env_row);
-    calc_form->addRow("Vat / FEP Age:", vat_row);
-    calc_form->addRow("Pigment:", sup_pigment_combo_);
-    calc_form->addRow("Cavity / Vent:", sup_cavity_combo_);
-    calc_form->addRow("Tilt / Exp:", geom_row);
-    calc_form->addRow(sup_risk_badge_);
-    calc_form->addRow(sup_calc_result_label_);
-    calc_form->addRow(calc_btn_row);
-    sup_lay->addWidget(calc_box);
-
     // Quick Z-Lift + Overhang Detection
+    auto* b_open_antisnap = new QPushButton("Open Anti-Snap Engine (Engineering Lab)...");
+    b_open_antisnap->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 5px;");
+    connect(b_open_antisnap, &QPushButton::clicked, this, [this]() {
+        if (eng_lab_dock_) { eng_lab_dock_->show(); eng_lab_dock_->raise(); }
+        if (eng_lab_tabs_) eng_lab_tabs_->setCurrentIndex(0);
+    });
+    sup_lay->addWidget(b_open_antisnap);
+
     auto* det_box = new QGroupBox("Overhang Detection & Z-Lift");
     auto* det_form = new QFormLayout(det_box);
     auto* zlift_row = new QHBoxLayout();
@@ -1268,11 +1056,71 @@ void MainWindow::setup_docks() {
     resin_v->addWidget(est_bottle_bar_);
     est_lay->addWidget(resin_box);
 
-    auto* mat_box = new QGroupBox("Resin Chemistry, Viscosity & Exposure Estimator v2 (AVX)");
-    auto* mat_form = new QFormLayout(mat_box);
+    // Resin Cost & Bottle Parameters (kept cleanly in Print Estimate tab)
+    auto* cost_box = new QGroupBox("Bottle Size, Cost & Wash Loss");
+    auto* cost_form = new QFormLayout(cost_box);
+    est_price_spin_ = make_spin(0.0, 500.0, 1.0, 2, " /L");
+    est_price_spin_->setValue(30.0);
+    est_bottle_ml_spin_ = make_spin(100.0, 5000.0, 100.0, 0, " mL");
+    est_bottle_ml_spin_->setValue(1000.0);
+    est_wash_loss_spin_ = make_spin(0.0, 30.0, 1.0, 1, " %");
+    est_wash_loss_spin_->setValue(5.0);
+    for (auto* sp : {est_price_spin_, est_bottle_ml_spin_, est_wash_loss_spin_}) {
+        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, &MainWindow::update_print_estimate);
+    }
+    cost_form->addRow("Resin Price:", est_price_spin_);
+    cost_form->addRow("Bottle Size:", est_bottle_ml_spin_);
+    cost_form->addRow("Wash/Coat Loss:", est_wash_loss_spin_);
+    auto* b_open_exp_lab = new QPushButton("Open Exposure Time Core (Engineering Lab)...");
+    b_open_exp_lab->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 5px;");
+    connect(b_open_exp_lab, &QPushButton::clicked, this, [this]() {
+        if (eng_lab_dock_) { eng_lab_dock_->show(); eng_lab_dock_->raise(); }
+        if (eng_lab_tabs_) eng_lab_tabs_->setCurrentIndex(1);
+    });
+    cost_form->addRow(b_open_exp_lab);
+    est_lay->addWidget(cost_box);
 
-    const QStringList kEstCrealityItems = {
-        "Generic Chemistry (Use Resin Type Below)",
+    auto* exact_box = new QGroupBox("Exact Sliced Comparison");
+    auto* exact_v = new QVBoxLayout(exact_box);
+    est_exact_slice_label_ = new QLabel("Not sliced yet — live estimate uses AVX 3D mesh volume + active Halot R6 settings.");
+    est_exact_slice_label_->setWordWrap(true);
+    est_exact_slice_label_->setStyleSheet("color: #aebcd0;");
+    auto* b_recalc_slice = new QPushButton("Compute Exact Slice & Preview...");
+    b_recalc_slice->setStyleSheet("background-color: #2c6aa0; font-weight: bold; padding: 6px;");
+    connect(b_recalc_slice, &QPushButton::clicked, this, &MainWindow::on_slice_and_preview_halot_r6);
+    exact_v->addWidget(est_exact_slice_label_);
+    exact_v->addWidget(b_recalc_slice);
+    est_lay->addWidget(exact_box);
+    est_lay->addStretch();
+    est_scroll->setWidget(tab_est);
+
+    // General Inspector Tabs (focused on 3D modeling, supports placement, slicing & diagnostics)
+    tabs->addTab(tab_tr, "Transform");
+    tabs->addTab(mod_scroll, "Modifiers");
+    tabs->addTab(sup_scroll, "Supports");
+    tabs->addTab(slice_scroll, "Halot R6");
+    tabs->addTab(est_scroll, "Print Est.");
+    tabs->addTab(tab_hw, "Diag / HW");
+
+    right_dock->setWidget(tabs);
+    right_dock->setMinimumWidth(340);
+    addDockWidget(Qt::RightDockWidgetArea, right_dock);
+
+    // =========================================================================
+    // SEPARATE TABBED ZONE (OUTSIDE GENERAL INSPECTOR): Resin & Engineering Lab
+    // Houses the 3 dedicated physics cores under one unified tabbed dock:
+    //   Tab 1: Anti-Snap   |   Tab 2: Exposure Time   |   Tab 3: Strength
+    // =========================================================================
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+
+    eng_lab_dock_ = new QDockWidget("Resin & Engineering Lab (Anti-Snap  •  Exposure Time  •  Strength)", this);
+    eng_lab_dock_->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea |
+                                   Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+    eng_lab_tabs_ = new QTabWidget();
+
+    const QStringList kCrealityResinItems = {
         "Creality Standard UV (~280 mPa.s)",
         "Creality Standard Plus Rigid (~350 mPa.s)",
         "Creality Plant-Based PLA (~320 mPa.s)",
@@ -1285,14 +1133,7 @@ void MainWindow::setup_docks() {
         "Creality Tough / Engineering (~480 mPa.s)",
         "Creality Flexible / Elastomeric (~550 mPa.s)"
     };
-    est_creality_preset_combo_ = new QComboBox();
-    est_creality_preset_combo_->addItems(kEstCrealityItems);
-    est_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
-    est_use_blend_cb_ = new QCheckBox("Use Active Custom Mix (% Blend from Supports Tab)");
-    est_use_blend_cb_->setChecked(false);
-
-    est_resin_type_combo_ = new QComboBox();
-    est_resin_type_combo_->addItems({
+    const QStringList kGenericResinItems = {
         "Standard Photopolymer",
         "Plant-Based / Eco (Soybean)",
         "ABS-Like (Tough Rigid)",
@@ -1302,16 +1143,233 @@ void MainWindow::setup_docks() {
         "Flexible / Elastomeric (TPU)",
         "Ceramic-Filled / High-Density",
         "Castable / Jewelry Wax-Resin"
+    };
+    QStringList kCrealityWithGeneric;
+    kCrealityWithGeneric << "Generic Chemistry (Use Generic Type)" << kCrealityResinItems;
+
+    // --- ENGINEERING LAB TAB 1: Anti-Snap Support Engine v2 ---
+    auto* lab_anti_scroll = new QScrollArea();
+    lab_anti_scroll->setWidgetResizable(true);
+    auto* lab_anti_w = new QWidget();
+    auto* lab_anti_row = new QHBoxLayout(lab_anti_w);
+    lab_anti_row->setSpacing(10);
+
+    auto* anti_in_box = new QGroupBox("Resin Preset / Blend & Print Factors (13 Physical Factors)");
+    auto* calc_form = new QFormLayout(anti_in_box);
+
+    sup_creality_preset_combo_ = new QComboBox();
+    sup_creality_preset_combo_->addItems(kCrealityWithGeneric);
+    sup_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
+
+    sup_resin_type_combo_ = new QComboBox();
+    sup_resin_type_combo_->addItems(kGenericResinItems);
+    sup_resin_type_combo_->setEnabled(false);
+
+    sup_blend_enable_cb_ = new QCheckBox("Enable Custom Resin Mix (% Blend)");
+    sup_blend_enable_cb_->setChecked(false);
+
+    sup_blend_container_ = new QWidget();
+    auto* blend_v = new QVBoxLayout(sup_blend_container_);
+    blend_v->setContentsMargins(0, 2, 0, 2);
+    blend_v->setSpacing(4);
+    auto make_blend_row = [&](QComboBox*& cb, QSpinBox*& sp, int def_preset_idx, int def_pct) {
+        auto* row = new QHBoxLayout();
+        row->setSpacing(4);
+        cb = new QComboBox();
+        cb->addItems(kCrealityResinItems);
+        cb->setCurrentIndex(def_preset_idx);
+        sp = new QSpinBox();
+        sp->setRange(0, 100);
+        sp->setSingleStep(5);
+        sp->setSuffix(" %");
+        sp->setValue(def_pct);
+        sp->setFixedWidth(68);
+        row->addWidget(cb, 1);
+        row->addWidget(sp);
+        blend_v->addLayout(row);
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
+            update_support_thickness_estimate();
+            update_exposure_estimate();
+            update_structural_estimate();
+        });
+        connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
+            update_support_thickness_estimate();
+            update_exposure_estimate();
+            update_structural_estimate();
+        });
+    };
+    make_blend_row(sup_blend1_combo_, sup_blend1_pct_, 2, 30);
+    make_blend_row(sup_blend2_combo_, sup_blend2_pct_, 0, 70);
+    make_blend_row(sup_blend3_combo_, sup_blend3_pct_, 6,  0);
+
+    auto* qmix_row = new QHBoxLayout();
+    qmix_row->setSpacing(3);
+    auto add_qmix = [&](const char* lbl, int p1, int pct1, int p2, int pct2, int p3, int pct3) {
+        auto* b = new QPushButton(lbl);
+        b->setStyleSheet("padding: 2px 5px; font-size: 10px;");
+        connect(b, &QPushButton::clicked, this, [this, p1, pct1, p2, pct2, p3, pct3]() {
+            sup_blend1_combo_->setCurrentIndex(p1); sup_blend1_pct_->setValue(pct1);
+            sup_blend2_combo_->setCurrentIndex(p2); sup_blend2_pct_->setValue(pct2);
+            sup_blend3_combo_->setCurrentIndex(p3); sup_blend3_pct_->setValue(pct3);
+            update_support_thickness_estimate();
+            update_exposure_estimate();
+            update_structural_estimate();
+        });
+        qmix_row->addWidget(b);
+    };
+    add_qmix("30 PLA/70 Std", 2, 30, 0, 70, 6, 0);
+    add_qmix("50 PLA/50 Std+", 2, 50, 1, 50, 6, 0);
+    add_qmix("20 ABS2/80 Std", 6, 20, 0, 80, 2, 0);
+    add_qmix("15 Flx/85 ABS2", 10, 15, 6, 85, 0, 0);
+    blend_v->addLayout(qmix_row);
+    sup_blend_container_->setVisible(false);
+
+    connect(sup_blend_enable_cb_, &QCheckBox::toggled, this, [this](bool on) {
+        sync_blend_enabled_across_tabs(on);
     });
+    connect(sup_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        sync_creality_preset_across_tabs(idx);
+    });
+
+    auto* env_row = new QHBoxLayout();
+    sup_room_temp_spin_ = make_spin(10.0, 38.0, 1.0, 0, " C");
+    sup_room_temp_spin_->setValue(22.0);
+    sup_humidity_spin_ = new QSpinBox();
+    sup_humidity_spin_->setRange(20, 90);
+    sup_humidity_spin_->setSingleStep(5);
+    sup_humidity_spin_->setValue(45);
+    sup_humidity_spin_->setSuffix(" %RH");
+    env_row->addWidget(sup_room_temp_spin_, 1);
+    env_row->addWidget(sup_humidity_spin_, 1);
+
+    auto* vat_row = new QHBoxLayout();
+    sup_vat_film_combo_ = new QComboBox();
+    sup_vat_film_combo_->addItems({"Standard FEP", "Worn/Cloudy FEP (+24%)", "nFEP / PFA (-18%)", "ACF Matte (-28%)"});
+    sup_fep_age_spin_ = new QSpinBox();
+    sup_fep_age_spin_->setRange(0, 250);
+    sup_fep_age_spin_->setSingleStep(10);
+    sup_fep_age_spin_->setValue(10);
+    sup_fep_age_spin_->setSuffix(" prints");
+    vat_row->addWidget(sup_vat_film_combo_, 1);
+    vat_row->addWidget(sup_fep_age_spin_);
+
+    sup_pigment_combo_ = new QComboBox();
+    sup_pigment_combo_->addItems({"Clear / Translucent", "Light / White", "Standard Gray", "Dark / Black"});
+    sup_pigment_combo_->setCurrentIndex(2);
+
+    sup_cavity_combo_ = new QComboBox();
+    sup_cavity_combo_->addItems({
+        "Solid Model",
+        "Hollow + Drain/Vent Holes (-22% peel)",
+        "Hollow UNVENTED Suction Cup (+55%!)"
+    });
+
+    auto* geom_row = new QHBoxLayout();
+    sup_tilt_spin_ = new QSpinBox();
+    sup_tilt_spin_->setRange(0, 60);
+    sup_tilt_spin_->setSingleStep(5);
+    sup_tilt_spin_->setValue(25);
+    sup_tilt_spin_->setSuffix(" deg tilt");
+    sup_exp_margin_spin_ = new QSpinBox();
+    sup_exp_margin_spin_->setRange(-25, 25);
+    sup_exp_margin_spin_->setSingleStep(5);
+    sup_exp_margin_spin_->setValue(0);
+    sup_exp_margin_spin_->setPrefix("Exp ");
+    sup_exp_margin_spin_->setSuffix("%");
+    geom_row->addWidget(sup_tilt_spin_, 1);
+    geom_row->addWidget(sup_exp_margin_spin_, 1);
+
+    calc_form->addRow("Creality Resin:", sup_creality_preset_combo_);
+    calc_form->addRow("Generic Type:", sup_resin_type_combo_);
+    calc_form->addRow(sup_blend_enable_cb_);
+    calc_form->addRow(sup_blend_container_);
+    calc_form->addRow("Temp / Hum:", env_row);
+    calc_form->addRow("Vat / FEP Age:", vat_row);
+    calc_form->addRow("Pigment:", sup_pigment_combo_);
+    calc_form->addRow("Cavity / Vent:", sup_cavity_combo_);
+    calc_form->addRow("Tilt / Exp:", geom_row);
+
+    auto* anti_out_box = new QGroupBox("Anti-Snap Support Diagnosis & Actions (AVX 1.0)");
+    auto* anti_out_v = new QVBoxLayout(anti_out_box);
+    sup_risk_badge_ = new QLabel("VAT-STICK RISK: --");
+    sup_risk_badge_->setAlignment(Qt::AlignCenter);
+    sup_risk_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
+    sup_calc_result_label_ = new QLabel();
+    sup_calc_result_label_->setWordWrap(true);
+    sup_calc_result_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 8px; border-radius: 4px;");
+    auto* calc_btn_row = new QHBoxLayout();
+    auto* b_apply_thick = new QPushButton("Apply Thickness to Supports");
+    b_apply_thick->setStyleSheet("background-color: #2b7a4b; font-weight: bold; padding: 6px;");
+    auto* b_apply_lift = new QPushButton("Apply Safe Lift to Halot R6");
+    b_apply_lift->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 6px;");
+    connect(b_apply_thick, &QPushButton::clicked, this, &MainWindow::on_apply_support_thickness);
+    connect(b_apply_lift,  &QPushButton::clicked, this, &MainWindow::on_apply_support_safe_lift);
+    calc_btn_row->addWidget(b_apply_thick);
+    calc_btn_row->addWidget(b_apply_lift);
+    anti_out_v->addWidget(sup_risk_badge_);
+    anti_out_v->addWidget(sup_calc_result_label_, 1);
+    anti_out_v->addLayout(calc_btn_row);
+
+    connect(sup_resin_type_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::on_sup_resin_type_changed);
+    connect(sup_room_temp_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, &MainWindow::on_sup_room_temp_changed);
+    connect(sup_humidity_spin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+        update_structural_estimate();
+    });
+    connect(sup_vat_film_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+    });
+    connect(sup_fep_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+    });
+    connect(sup_pigment_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (est_pigment_combo_ && est_pigment_combo_->currentIndex() != idx) {
+            est_pigment_combo_->blockSignals(true);
+            est_pigment_combo_->setCurrentIndex(idx);
+            est_pigment_combo_->blockSignals(false);
+        }
+        update_support_thickness_estimate();
+        update_exposure_estimate();
+    });
+    connect(sup_cavity_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_tilt_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+    connect(sup_exp_margin_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_support_thickness_estimate);
+
+    lab_anti_row->addWidget(anti_in_box, 1);
+    lab_anti_row->addWidget(anti_out_box, 1);
+    lab_anti_scroll->setWidget(lab_anti_w);
+
+    // --- ENGINEERING LAB TAB 2: Exposure Time Engine v2 ---
+    auto* lab_exp_scroll = new QScrollArea();
+    lab_exp_scroll->setWidgetResizable(true);
+    auto* lab_exp_w = new QWidget();
+    auto* lab_exp_row = new QHBoxLayout(lab_exp_w);
+    lab_exp_row->setSpacing(10);
+
+    auto* exp_in_box = new QGroupBox("Resin Chemistry, Viscosity & UV Optics");
+    auto* mat_form = new QFormLayout(exp_in_box);
+
+    est_creality_preset_combo_ = new QComboBox();
+    est_creality_preset_combo_->addItems(kCrealityWithGeneric);
+    est_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
+    est_use_blend_cb_ = new QCheckBox("Use Active Custom Mix (% Blend from Anti-Snap Tab)");
+    est_use_blend_cb_->setChecked(false);
+
+    est_resin_type_combo_ = new QComboBox();
+    est_resin_type_combo_->addItems(kGenericResinItems);
     est_resin_type_combo_->setEnabled(false);
+
     est_pigment_combo_ = new QComboBox();
-    est_pigment_combo_->addItems({
-        "Clear / Translucent",
-        "Light / White",
-        "Standard Gray",
-        "Dark / Black"
-    });
-    est_pigment_combo_->setCurrentIndex(2); // Standard Gray
+    est_pigment_combo_->addItems({"Clear / Translucent", "Light / White", "Standard Gray", "Dark / Black"});
+    est_pigment_combo_->setCurrentIndex(2);
 
     est_density_spin_ = make_spin(0.80, 2.50, 0.02, 2, " g/mL");
     est_density_spin_->setValue(1.12);
@@ -1325,12 +1383,6 @@ void MainWindow::setup_docks() {
     est_lcd_age_spin_->setValue(0);
     est_lcd_age_spin_->setSuffix(" hrs");
     est_lcd_age_spin_->setToolTip("Mono LCD / 405 nm UV LED printing hours (~10% UV decay per 1000 hrs)");
-    est_price_spin_ = make_spin(0.0, 500.0, 1.0, 2, " /L");
-    est_price_spin_->setValue(30.0);
-    est_bottle_ml_spin_ = make_spin(100.0, 5000.0, 100.0, 0, " mL");
-    est_bottle_ml_spin_->setValue(1000.0);
-    est_wash_loss_spin_ = make_spin(0.0, 30.0, 1.0, 1, " %");
-    est_wash_loss_spin_->setValue(5.0);
 
     connect(est_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         sync_creality_preset_across_tabs(idx);
@@ -1364,10 +1416,8 @@ void MainWindow::setup_docks() {
             this, &MainWindow::update_exposure_estimate);
     connect(est_lcd_age_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
             this, &MainWindow::update_exposure_estimate);
-    for (auto* sp : {est_density_spin_, est_price_spin_, est_bottle_ml_spin_, est_wash_loss_spin_}) {
-        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-                this, &MainWindow::update_print_estimate);
-    }
+    connect(est_density_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, &MainWindow::update_print_estimate);
 
     mat_form->addRow("Creality Resin:", est_creality_preset_combo_);
     mat_form->addRow(est_use_blend_cb_);
@@ -1377,72 +1427,40 @@ void MainWindow::setup_docks() {
     mat_form->addRow("Resin Temp:", est_temp_spin_);
     mat_form->addRow("UV Intensity:", est_uv_mw_spin_);
     mat_form->addRow("LCD / UV Age:", est_lcd_age_spin_);
-    mat_form->addRow("Resin Price:", est_price_spin_);
-    mat_form->addRow("Bottle Size:", est_bottle_ml_spin_);
-    mat_form->addRow("Wash/Coat Loss:", est_wash_loss_spin_);
 
+    auto* exp_out_box = new QGroupBox("Jacobs' Working Curve Calibration (AVX 1.0)");
+    auto* exp_out_v = new QVBoxLayout(exp_out_box);
     est_exposure_result_label_ = new QLabel();
     est_exposure_result_label_->setWordWrap(true);
-    est_exposure_result_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 7px; border-radius: 4px;");
-    auto* b_apply_exp = new QPushButton("Apply Recommended Exposure to Halot R6");
+    est_exposure_result_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 8px; border-radius: 4px;");
+    auto* b_apply_exp = new QPushButton("Apply Recommended Exposure & Lift to Halot R6");
     b_apply_exp->setStyleSheet("background-color: #2b7a4b; font-weight: bold; padding: 6px;");
     connect(b_apply_exp, &QPushButton::clicked, this, &MainWindow::on_apply_estimated_exposure);
-    mat_form->addRow(est_exposure_result_label_);
-    mat_form->addRow(b_apply_exp);
-    est_lay->addWidget(mat_box);
+    exp_out_v->addWidget(est_exposure_result_label_, 1);
+    exp_out_v->addWidget(b_apply_exp);
 
-    auto* exact_box = new QGroupBox("Exact Sliced Comparison");
-    auto* exact_v = new QVBoxLayout(exact_box);
-    est_exact_slice_label_ = new QLabel("Not sliced yet — live estimate uses AVX 3D mesh volume + active Halot R6 settings.");
-    est_exact_slice_label_->setWordWrap(true);
-    est_exact_slice_label_->setStyleSheet("color: #aebcd0;");
-    auto* b_recalc_slice = new QPushButton("Compute Exact Slice & Preview...");
-    b_recalc_slice->setStyleSheet("background-color: #2c6aa0; font-weight: bold; padding: 6px;");
-    connect(b_recalc_slice, &QPushButton::clicked, this, &MainWindow::on_slice_and_preview_halot_r6);
-    exact_v->addWidget(est_exact_slice_label_);
-    exact_v->addWidget(b_recalc_slice);
-    est_lay->addWidget(exact_box);
-    est_lay->addStretch();
-    est_scroll->setWidget(tab_est);
+    lab_exp_row->addWidget(exp_in_box, 1);
+    lab_exp_row->addWidget(exp_out_box, 1);
+    lab_exp_scroll->setWidget(lab_exp_w);
 
-    // TAB 5.5: Structural Thickness & Load Capacity Calculator (Newtons & Kilograms, AVX 1.0)
-    auto* str_scroll = new QScrollArea();
-    str_scroll->setWidgetResizable(true);
-    auto* tab_str = new QWidget();
-    auto* str_lay = new QVBoxLayout(tab_str);
-
-    str_status_badge_ = new QLabel("STRUCTURAL CHECK");
-    str_status_badge_->setAlignment(Qt::AlignCenter);
-    str_status_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
-    str_lay->addWidget(str_status_badge_);
-
-    str_headline_label_ = new QLabel("Adequate Thickness & Load Capacity: --");
-    str_headline_label_->setAlignment(Qt::AlignCenter);
-    str_headline_label_->setWordWrap(true);
-    str_headline_label_->setStyleSheet("background: #232b38; color: #8ec5fc; padding: 8px; border-radius: 4px; font-size: 13px; font-weight: bold;");
-    str_lay->addWidget(str_headline_label_);
+    // --- ENGINEERING LAB TAB 3: Structural Strength Engine v2 ---
+    auto* lab_str_scroll = new QScrollArea();
+    lab_str_scroll->setWidgetResizable(true);
+    auto* lab_str_w = new QWidget();
+    auto* lab_str_row = new QHBoxLayout(lab_str_w);
+    lab_str_row->setSpacing(10);
 
     auto* str_in_box = new QGroupBox("Geometric Figure, Resin Blend & Real-World Load Factors");
     auto* str_form = new QFormLayout(str_in_box);
 
     str_creality_preset_combo_ = new QComboBox();
-    str_creality_preset_combo_->addItems(kEstCrealityItems);
+    str_creality_preset_combo_->addItems(kCrealityWithGeneric);
     str_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
-    str_use_blend_cb_ = new QCheckBox("Use Active Custom Mix (% Blend from Supports Tab)");
+    str_use_blend_cb_ = new QCheckBox("Use Active Custom Mix (% Blend from Anti-Snap Tab)");
     str_use_blend_cb_->setChecked(false);
 
     str_resin_combo_ = new QComboBox();
-    str_resin_combo_->addItems({
-        "Standard Photopolymer",
-        "Plant-Based / Eco (Soybean)",
-        "ABS-Like (Tough Rigid)",
-        "Water-Washable",
-        "Fast / High-Speed (8K Rapid)",
-        "Tough / Engineering (Nylon)",
-        "Flexible / Elastomeric (TPU)",
-        "Ceramic-Filled / High-Density",
-        "Castable / Jewelry Wax-Resin"
-    });
+    str_resin_combo_->addItems(kGenericResinItems);
     str_resin_combo_->setEnabled(false);
 
     str_post_cure_combo_ = new QComboBox();
@@ -1467,7 +1485,7 @@ void MainWindow::setup_docks() {
     str_svc_temp_spin_->setSingleStep(5);
     str_svc_temp_spin_->setValue(22);
     str_svc_temp_spin_->setSuffix(" C");
-    str_svc_temp_spin_->setToolTip("Part operating temperature (softens rapidly near resin HDT ~52-72 C)");
+
     str_shape_combo_ = new QComboBox();
     str_shape_combo_->addItems({
         "Flat Plate / Beam / Shelf",
@@ -1487,17 +1505,22 @@ void MainWindow::setup_docks() {
         "Combined Worst-Case"
     });
     str_orient_combo_ = new QComboBox();
-    str_orient_combo_->addItems({
-        "XY In-Plane (100%)",
-        "Angled 45 deg (92%)",
-        "Z Across Layers (82%)"
-    });
+    str_orient_combo_->addItems({"XY In-Plane (100%)", "Angled 45 deg (92%)", "Z Across Layers (82%)"});
     str_orient_combo_->setCurrentIndex(1);
 
+    auto* dims_row = new QHBoxLayout();
     str_span_spin_   = make_spin(2.0, 400.0, 2.0, 1, " mm"); str_span_spin_->setValue(50.0);
     str_width_spin_  = make_spin(2.0, 400.0, 2.0, 1, " mm"); str_width_spin_->setValue(30.0);
     str_height_spin_ = make_spin(2.0, 400.0, 2.0, 1, " mm"); str_height_spin_->setValue(30.0);
-    str_thick_spin_  = make_spin(0.2, 100.0, 0.2, 1, " mm"); str_thick_spin_->setValue(2.5);
+    dims_row->addWidget(str_span_spin_);
+    dims_row->addWidget(str_width_spin_);
+    dims_row->addWidget(str_height_spin_);
+
+    auto* tw_row = new QHBoxLayout();
+    str_thick_spin_ = make_spin(0.2, 100.0, 0.2, 1, " mm"); str_thick_spin_->setValue(2.5);
+    str_sf_spin_    = make_spin(1.0, 8.0, 0.2, 1, " x SF"); str_sf_spin_->setValue(2.4);
+    tw_row->addWidget(str_thick_spin_);
+    tw_row->addWidget(str_sf_spin_);
 
     auto* load_row = new QHBoxLayout();
     str_target_kg_spin_ = make_spin(0.05, 2000.0, 0.5, 2, " kg");
@@ -1506,9 +1529,6 @@ void MainWindow::setup_docks() {
     str_target_n_spin_->setValue(2.0 * StructuralCalcResult::kGravityMs2);
     load_row->addWidget(str_target_kg_spin_);
     load_row->addWidget(str_target_n_spin_);
-
-    str_sf_spin_ = make_spin(1.0, 8.0, 0.2, 1, " x");
-    str_sf_spin_->setValue(2.5);
 
     auto* b_str_read = new QPushButton("Read Dimensions From Selected Model");
     b_str_read->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 5px;");
@@ -1549,51 +1569,59 @@ void MainWindow::setup_docks() {
     str_form->addRow("Post-Cure State:", str_post_cure_combo_);
     str_form->addRow("Load Duration:", str_load_dur_combo_);
     str_form->addRow("Service Temp:", str_svc_temp_spin_);
-    str_form->addRow("Geometric Figure:", str_shape_combo_);
+    str_form->addRow("Figure:", str_shape_combo_);
     str_form->addRow("Load Mode:", str_load_mode_combo_);
-    str_form->addRow("Print Orientation:", str_orient_combo_);
-    str_form->addRow("Span / Length (L):", str_span_spin_);
-    str_form->addRow("Width / Outer D:", str_width_spin_);
-    str_form->addRow("Box Height (H):", str_height_spin_);
-    str_form->addRow("Wall / Rod Thick:", str_thick_spin_);
+    str_form->addRow("Print Orient:", str_orient_combo_);
+    str_form->addRow("L / W(D) / H:", dims_row);
+    str_form->addRow("Wall / SF:", tw_row);
     str_form->addRow("Target Load:", load_row);
-    str_form->addRow("Safety Factor:", str_sf_spin_);
     str_form->addRow(b_str_read);
-    str_lay->addWidget(str_in_box);
 
     auto* str_res_box = new QGroupBox("Strength & Load Capacity Breakdown (AVX 1.0)");
     auto* str_res_v = new QVBoxLayout(str_res_box);
+    str_status_badge_ = new QLabel("STRUCTURAL CHECK");
+    str_status_badge_->setAlignment(Qt::AlignCenter);
+    str_status_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
+    str_headline_label_ = new QLabel("Adequate Thickness & Load Capacity: --");
+    str_headline_label_->setAlignment(Qt::AlignCenter);
+    str_headline_label_->setWordWrap(true);
+    str_headline_label_->setStyleSheet("background: #232b38; color: #8ec5fc; padding: 7px; border-radius: 4px; font-size: 13px; font-weight: bold;");
     str_detail_label_ = new QLabel();
     str_detail_label_->setWordWrap(true);
-    str_detail_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 7px; border-radius: 4px;");
-    str_res_v->addWidget(str_detail_label_);
-
+    str_detail_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 8px; border-radius: 4px;");
     auto* str_act_row = new QHBoxLayout();
     auto* b_str_use_rec = new QPushButton("Use Recommended Thickness");
-    b_str_use_rec->setStyleSheet("background-color: #2b7a4b; font-weight: bold; padding: 5px;");
+    b_str_use_rec->setStyleSheet("background-color: #2b7a4b; font-weight: bold; padding: 6px;");
     auto* b_str_hollow = new QPushButton("Send to Hollow Wall");
-    b_str_hollow->setStyleSheet("background-color: #3b5998; font-weight: bold; padding: 5px;");
-    b_str_hollow->setToolTip("Set the Modifiers -> Hollow Shell wall thickness to this recommended value");
+    b_str_hollow->setStyleSheet("background-color: #3b5998; font-weight: bold; padding: 6px;");
     connect(b_str_use_rec, &QPushButton::clicked, this, &MainWindow::on_str_set_recommended_thickness);
     connect(b_str_hollow,  &QPushButton::clicked, this, &MainWindow::on_str_apply_wall_to_hollow);
     str_act_row->addWidget(b_str_use_rec);
     str_act_row->addWidget(b_str_hollow);
+    str_res_v->addWidget(str_status_badge_);
+    str_res_v->addWidget(str_headline_label_);
+    str_res_v->addWidget(str_detail_label_, 1);
     str_res_v->addLayout(str_act_row);
-    str_lay->addWidget(str_res_box);
-    str_lay->addStretch();
-    str_scroll->setWidget(tab_str);
 
-    tabs->addTab(tab_tr, "Transform");
-    tabs->addTab(mod_scroll, "Modifiers");
-    tabs->addTab(sup_scroll, "Supports");
-    tabs->addTab(slice_scroll, "Halot R6");
-    tabs->addTab(est_scroll, "Estimate");
-    tabs->addTab(str_scroll, "Strength");
-    tabs->addTab(tab_hw, "Diag / HW");
+    lab_str_row->addWidget(str_in_box, 1);
+    lab_str_row->addWidget(str_res_box, 1);
+    lab_str_scroll->setWidget(lab_str_w);
 
-    right_dock->setWidget(tabs);
-    right_dock->setMinimumWidth(360);
-    addDockWidget(Qt::RightDockWidgetArea, right_dock);
+    eng_lab_tabs_->addTab(lab_anti_scroll, "Anti-Snap");
+    eng_lab_tabs_->addTab(lab_exp_scroll,  "Exposure Time");
+    eng_lab_tabs_->addTab(lab_str_scroll,  "Strength");
+
+    eng_lab_dock_->setWidget(eng_lab_tabs_);
+    eng_lab_dock_->setMinimumHeight(230);
+    connect(eng_lab_dock_, &QDockWidget::visibilityChanged, this, [this](bool vis) {
+        if (act_eng_lab_) {
+            act_eng_lab_->blockSignals(true);
+            act_eng_lab_->setChecked(vis);
+            act_eng_lab_->blockSignals(false);
+        }
+    });
+    addDockWidget(Qt::BottomDockWidgetArea, eng_lab_dock_);
+    resizeDocks({eng_lab_dock_}, {275}, Qt::Vertical);
 }
 
 void MainWindow::setup_status_bar() {

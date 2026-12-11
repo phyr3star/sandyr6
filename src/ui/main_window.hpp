@@ -330,6 +330,9 @@ private:
     QAction* act_tool_sup_add_ = nullptr;
     QAction* act_tool_sup_del_ = nullptr;
     QComboBox* shading_combo_ = nullptr;
+    QDockWidget* eng_lab_dock_ = nullptr;
+    QTabWidget* eng_lab_tabs_ = nullptr;
+    QAction* act_eng_lab_ = nullptr;
     QLabel* status_tris_label_ = nullptr;
     QLabel* status_ram_label_ = nullptr;
     QLabel* status_avx_label_ = nullptr;
