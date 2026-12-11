@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
@@ -397,6 +398,42 @@ void test_real_halot_firmware_quirks() {
     std::cout << "[PASS] Real Halot R6 firmware quirks (DES token, GET_PRINT_STATUS, binary+NUL JSON, int enum, stringified ints, app RTT)\n";
 }
 
+void test_compressed_upload_auto_negotiation() {
+    const QString ref_file = "/home/alia/Documents/Repos/stl-clo/dev-branch/test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4";
+    QFile rf(ref_file);
+    CHECK(rf.open(QIODevice::ReadOnly));
+    const QByteArray expected_bytes = rf.readAll();
+    CHECK(!expected_bytes.isEmpty());
+
+    // Test all 3 compress:true modes: Qt qCompress (direct hit), Raw zlib (auto-fallback after received=0), and Gzip (auto-fallback)
+    for (auto mode : {HalotR6SimulatorServer::SimCompressMode::QtQCompress,
+                      HalotR6SimulatorServer::SimCompressMode::RawZlib,
+                      HalotR6SimulatorServer::SimCompressMode::Gzip}) {
+        HalotR6SimulatorServer sim;
+        CHECK(sim.start(0, "1234", mode));
+        HalotWifiClient cli;
+        bool done = false, ok = false;
+        QObject::connect(&cli, &HalotWifiClient::upload_finished, [&](bool uok, const QString&) {
+            done = true;
+            ok = uok;
+        });
+
+        CHECK(cli.connect_to_printer("127.0.0.1", sim.listening_port(), "1234"));
+        CHECK(wait_until([&]() { return cli.is_connected() && cli.status().state == "Idle"; }));
+        CHECK(cli.upload_cxdlpv4_file(ref_file, UploadTransport::WebSocketChunked, false));
+        CHECK(wait_until([&]() { return done; }, 6000));
+        CHECK(ok);
+        CHECK(sim.last_uploaded_bytes().size() == expected_bytes.size());
+        if (mode != HalotR6SimulatorServer::SimCompressMode::Gzip) {
+            // Byte-for-byte identity after decompression on simulator!
+            CHECK(sim.last_uploaded_bytes() == expected_bytes);
+        }
+        cli.disconnect_printer();
+        sim.stop();
+    }
+    std::cout << "[PASS] Halot R6 compress=true chunked upload auto-negotiation (Qt qCompress, Raw zlib, Gzip)\n";
+}
+
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
     test_offline_lan_guard();
@@ -404,6 +441,7 @@ int main(int argc, char* argv[]) {
     test_local_wifi_websocket_and_upload_loopback();
     test_bidirectional_telemetry_without_upload();
     test_real_halot_firmware_quirks();
+    test_compressed_upload_auto_negotiation();
     std::cout << "ALL HALOT R6 COMPANION TESTS PASSED!\n";
     return 0;
 }

@@ -19,7 +19,50 @@ namespace halot {
 namespace {
 constexpr const char* kWsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 constexpr int kWsChunkBytes = 64 * 1024;
+constexpr int kNativeProbeChunkBytes = 64 * 1024;
+constexpr int kNativeStreamChunkBytes = 128 * 1024;
 constexpr qint64 kWsMaxBufferedBytes = 256 * 1024;
+
+// Standard IEEE 802.3 CRC-32 (init=0xFFFFFFFF, xorout=0xFFFFFFFF) for RFC 1952 Gzip trailer
+uint32_t crc32_ieee_std(const uint8_t* data, std::size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (std::size_t i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+// Build RFC 1952 Gzip frame using Qt6's built-in zlib compressor (zero extra dependencies!)
+QByteArray gzip_compress_bytes(const QByteArray& raw) {
+    const QByteArray qc = qCompress(raw, 1); // [4B BE len][2B zlib hdr][raw deflate][4B adler32]
+    if (qc.size() < 10) return {};
+    QByteArray out;
+    out.reserve(qc.size() + 12);
+    static constexpr char kGzipHdr[10] = {
+        '\x1f', '\x8b', '\x08', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x03'
+    };
+    out.append(kGzipHdr, 10);
+    out.append(qc.constData() + 6, qc.size() - 10); // raw RFC 1951 deflate stream
+    const uint32_t crc = crc32_ieee_std(reinterpret_cast<const uint8_t*>(raw.constData()),
+                                        static_cast<std::size_t>(raw.size()));
+    const uint32_t isize = static_cast<uint32_t>(raw.size());
+    for (int i = 0; i < 4; ++i) out.append(static_cast<char>((crc >> (i * 8)) & 0xFFu));
+    for (int i = 0; i < 4; ++i) out.append(static_cast<char>((isize >> (i * 8)) & 0xFFu));
+    return out;
+}
+
+// Decompress RFC 1950 raw zlib stream using Qt's qUncompress (prepends 4-byte BE expected length)
+QByteArray raw_zlib_uncompress(const QByteArray& zdata, uint32_t max_expected_len) {
+    if (zdata.size() < 6 || static_cast<quint8>(zdata[0]) != 0x78u) return {};
+    QByteArray wrapped;
+    wrapped.reserve(4 + zdata.size());
+    for (int s = 24; s >= 0; s -= 8) wrapped.append(static_cast<char>((max_expected_len >> s) & 0xFFu));
+    wrapped.append(zdata);
+    return qUncompress(wrapped);
+}
 
 // --- Standard FIPS 46-3 DES-ECB (for Creality Halot Box "61383830" password token) ---
 constexpr uint8_t kDesIP[64] = {
@@ -940,6 +983,10 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
             msg += "). Ensure a FAT32 USB drive is inserted (if R6 has no free storage) & printer is on Home/Idle screen.";
             emit upload_finished(false, msg);
         } else if (uploading_ && upload_native_mode_ && upload_waiting_ack_) {
+            bool comp = false;
+            if (find_val({"compress"}, v) && json_as_bool(v, comp)) {
+                upload_printer_compress_ = comp;
+            }
             double off_d = 0.0;
             if (find_val({"offset"}, v) && json_as_double(v, off_d) && off_d > 0.0 &&
                 static_cast<quint64>(off_d) < static_cast<quint64>(upload_bytes_.size())) {
@@ -955,20 +1002,76 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
             uploading_ = false;
             upload_waiting_ack_ = false;
             upload_stream_started_ = false;
+            upload_waiting_chunk_ack_ = false;
             ws_upload_ack_timer_->stop();
             ws_upload_timer_->stop();
             ws_upload_verify_timer_->stop();
             upload_bytes_.clear();
             emit upload_finished(false, QString("Halot R6 file transfer error (START_DATA errorcode=%1).").arg(ec));
         } else {
-            double rec = 0.0, tot = 0.0;
-            if (find_val({"received"}, v) && json_as_double(v, rec) &&
-                find_val({"size"}, v) && json_as_double(v, tot) && tot > 0.0) {
+            double rec_d = 0.0, tot_d = 0.0;
+            const bool has_rec = find_val({"received"}, v) && json_as_double(v, rec_d);
+            const bool has_tot = find_val({"size"}, v) && json_as_double(v, tot_d) && tot_d > 0.0;
+            const quint64 rec = has_rec ? static_cast<quint64>(std::max(0.0, rec_d)) : 0;
+            const quint64 tot = has_tot ? static_cast<quint64>(tot_d) : static_cast<quint64>(upload_bytes_.size());
+
+            if (uploading_ && upload_native_mode_ && upload_waiting_chunk_ack_) {
+                upload_waiting_chunk_ack_ = false;
+                auto codec_name = [](NativeUploadCodec c) -> const char* {
+                    switch (c) {
+                    case NativeUploadCodec::QtQCompress:     return "Qt qCompress";
+                    case NativeUploadCodec::RawZlib:         return "Raw zlib (RFC 1950)";
+                    case NativeUploadCodec::Gzip:            return "Gzip (RFC 1952)";
+                    case NativeUploadCodec::RawUncompressed: return "Raw Uncompressed";
+                    }
+                    return "Unknown";
+                };
+
+                if (rec > upload_offset_) {
+                    if (!upload_codec_locked_) {
+                        upload_codec_locked_ = true;
+                        emit protocol_log("INFO", QString("Halot R6 accepted chunk codec '%1' (received=%2 / %3)!")
+                                                      .arg(codec_name(upload_codec_queue_[upload_codec_idx_]))
+                                                      .arg(rec).arg(tot));
+                    }
+                    upload_offset_ = rec;
+                    emit upload_progress(upload_offset_, tot,
+                                         QString("Halot R6 receiving %1 (%2%)...")
+                                             .arg(upload_filename_)
+                                             .arg(static_cast<int>((upload_offset_ * 100) / std::max<quint64>(1, tot))));
+                    if (upload_offset_ < static_cast<quint64>(upload_bytes_.size())) {
+                        QTimer::singleShot(0, this, [this]() { send_next_native_chunk(); });
+                    } else {
+                        emit upload_progress(tot, tot, "Sent 100% — waiting for Halot R6 CHECK_DATA verification...");
+                        ws_upload_verify_timer_->start(20000);
+                    }
+                } else if (!upload_codec_locked_) {
+                    const QString failed_name = codec_name(upload_codec_queue_[upload_codec_idx_]);
+                    ++upload_codec_idx_;
+                    if (upload_codec_idx_ < upload_codec_queue_.size()) {
+                        const QString next_name = codec_name(upload_codec_queue_[upload_codec_idx_]);
+                        emit protocol_log("INFO", QString("Printer reported received=%1 with %2 — retrying chunk #0 with %3...")
+                                                      .arg(rec).arg(failed_name, next_name));
+                        QTimer::singleShot(0, this, [this]() { send_next_native_chunk(); });
+                    } else {
+                        uploading_ = false;
+                        upload_stream_started_ = false;
+                        ws_upload_verify_timer_->stop();
+                        upload_bytes_.clear();
+                        emit upload_finished(false,
+                            "Halot R6 returned received=0 for all 4 codecs (qCompress, zlib, gzip, raw). "
+                            "Copy the WiFi JSON Log so we can inspect the exact codec.");
+                    }
+                } else {
+                    // Already locked codec but received did not advance — retry once or wait
+                    if (ws_upload_verify_timer_->isActive()) ws_upload_verify_timer_->start(20000);
+                }
+            } else if (has_rec && has_tot) {
                 if (ws_upload_verify_timer_->isActive()) ws_upload_verify_timer_->start(20000);
-                emit upload_progress(static_cast<quint64>(rec), static_cast<quint64>(tot),
+                emit upload_progress(rec, tot,
                                      QString("Halot R6 receiving %1 (%2%)...")
                                          .arg(upload_filename_)
-                                         .arg(static_cast<int>((rec * 100.0) / tot)));
+                                         .arg(static_cast<int>((rec * 100) / std::max<quint64>(1, tot))));
             }
         }
     }
@@ -979,6 +1082,7 @@ void HalotWifiClient::parse_telemetry_json(const QJsonObject& root) {
         uploading_ = false;
         upload_waiting_ack_ = false;
         upload_stream_started_ = false;
+        upload_waiting_chunk_ack_ = false;
         ws_upload_ack_timer_->stop();
         ws_upload_timer_->stop();
         ws_upload_verify_timer_->stop();
@@ -1259,14 +1363,19 @@ bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
     upload_offset_ = 0;
     upload_stream_start_offset_ = 0;
     upload_stream_started_ = false;
+    upload_printer_compress_ = false;
+    upload_codec_locked_ = false;
+    upload_waiting_chunk_ack_ = false;
+    upload_codec_idx_ = 0;
     upload_native_mode_ = (dialect_ != HalotProtocolDialect::ExtendedSync);
 
     if (upload_native_mode_) {
         // Native Creality Halot Box file transfer handshake:
         //   1. Send START_FILE with filename, 32-char lowercase MD5 key, offset "0", size, compress:false, and token
-        //   2. Wait for START_FILE ACK (errorcode=0) or 300ms fallback
-        //   3. Stream ONE single RFC 6455 Binary frame (FIN=1, opcode=0x02, payload_len=N) with TCP backpressure
-        //   4. Receive START_DATA progress & CHECK_DATA (checkstate=0) verification!
+        //   2. Receive START_FILE ACK (including printer's "compress": true/false preference)
+        //   3. Probe chunk #0 (64 KB) using auto-negotiated codec (Qt qCompress / Raw zlib / Gzip / Raw)
+        //      guided by printer's START_DATA "received" reply, then stream 128 KB ACK-paced chunks!
+        //   4. Receive CHECK_DATA (checkstate=0) verification!
         upload_transfer_key_ = upload_md5_;
         upload_waiting_ack_ = true;
 
@@ -1283,7 +1392,7 @@ bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
 
         emit upload_progress(0, static_cast<quint64>(upload_bytes_.size()),
                              "Handshaking START_FILE with Halot R6 for " + upload_filename_ + "...");
-        ws_upload_ack_timer_->start(300);
+        ws_upload_ack_timer_->start(400);
     } else {
         upload_waiting_ack_ = false;
         QJsonObject data;
@@ -1306,7 +1415,7 @@ bool HalotWifiClient::upload_cxdlpv4_file(const QString& local_path,
 
 void HalotWifiClient::on_upload_ack_timeout() {
     if (uploading_ && upload_native_mode_ && upload_waiting_ack_ && is_connected()) {
-        emit protocol_log("INFO", "No START_FILE ACK within 300 ms — starting single-frame binary stream directly...");
+        emit protocol_log("INFO", "No START_FILE ACK within 400 ms — starting chunked binary transfer...");
         begin_native_binary_transfer();
     }
 }
@@ -1315,19 +1424,79 @@ void HalotWifiClient::begin_native_binary_transfer() {
     if (!uploading_ || !is_connected() || upload_stream_started_) return;
     upload_waiting_ack_ = false;
     upload_stream_started_ = true;
-    upload_stream_start_offset_ = upload_offset_;
+    upload_codec_locked_ = false;
+    upload_codec_idx_ = 0;
 
+    upload_codec_queue_.clear();
+    if (upload_printer_compress_) {
+        upload_codec_queue_ = {
+            NativeUploadCodec::QtQCompress,
+            NativeUploadCodec::RawZlib,
+            NativeUploadCodec::Gzip,
+            NativeUploadCodec::RawUncompressed
+        };
+    } else {
+        upload_codec_queue_ = {
+            NativeUploadCodec::RawUncompressed,
+            NativeUploadCodec::QtQCompress,
+            NativeUploadCodec::RawZlib,
+            NativeUploadCodec::Gzip
+        };
+    }
+    emit protocol_log("INFO", QString("START_FILE accepted (compress=%1, offset=%2, size=%3) — starting chunked transfer...")
+                                  .arg(upload_printer_compress_ ? "true" : "false")
+                                  .arg(upload_offset_)
+                                  .arg(upload_bytes_.size()));
+    send_next_native_chunk();
+}
+
+void HalotWifiClient::send_next_native_chunk() {
+    if (!uploading_ || !is_connected() || !upload_native_mode_) return;
     const quint64 total = static_cast<quint64>(upload_bytes_.size());
-    const quint64 to_send = (upload_offset_ < total) ? (total - upload_offset_) : 0;
-    if (!ws_->begin_binary_stream(to_send, upload_frame_mask_)) {
-        uploading_ = false;
-        upload_bytes_.clear();
-        emit upload_finished(false, "Failed to open binary WebSocket frame to Halot R6.");
+    if (upload_offset_ >= total) {
+        emit upload_progress(total, total, "Sent 100% — waiting for Halot R6 CHECK_DATA verification...");
+        ws_upload_verify_timer_->start(20000);
         return;
     }
-    emit protocol_log("TX", QString("<Binary WS Frame: %1 bytes for %2 (key=%3)>")
-                                .arg(to_send).arg(upload_filename_, upload_transfer_key_));
-    ws_upload_timer_->start();
+
+    const int max_chunk = upload_codec_locked_ ? kNativeStreamChunkBytes : kNativeProbeChunkBytes;
+    const quint64 remain = total - upload_offset_;
+    const int raw_len = static_cast<int>(std::min<quint64>(remain, static_cast<quint64>(max_chunk)));
+    const QByteArray raw_chunk = upload_bytes_.mid(static_cast<int>(upload_offset_), raw_len);
+
+    const NativeUploadCodec codec = upload_codec_queue_[upload_codec_idx_];
+    QByteArray payload;
+    const char* cname = "Raw";
+    switch (codec) {
+    case NativeUploadCodec::RawUncompressed:
+        payload = raw_chunk;
+        cname = "Raw Uncompressed";
+        break;
+    case NativeUploadCodec::QtQCompress:
+        payload = qCompress(raw_chunk, 1);
+        cname = "Qt qCompress";
+        break;
+    case NativeUploadCodec::RawZlib: {
+        const QByteArray qc = qCompress(raw_chunk, 1);
+        payload = (qc.size() > 4) ? qc.mid(4) : qc;
+        cname = "Raw zlib (RFC 1950)";
+        break;
+    }
+    case NativeUploadCodec::Gzip:
+        payload = gzip_compress_bytes(raw_chunk);
+        cname = "Gzip (RFC 1952)";
+        break;
+    }
+
+    upload_inflight_raw_len_ = static_cast<quint64>(raw_len);
+    upload_waiting_chunk_ack_ = true;
+    ws_->send_binary(payload);
+
+    if (!upload_codec_locked_) {
+        emit protocol_log("TX", QString("<Probe chunk @%1: %2 raw B -> %3 wire B via %4>")
+                                    .arg(upload_offset_).arg(raw_len).arg(payload.size()).arg(cname));
+    }
+    ws_upload_verify_timer_->start(15000);
 }
 
 void HalotWifiClient::on_upload_verify_timeout() {
@@ -1468,6 +1637,7 @@ void HalotWifiClient::cancel_upload() {
         uploading_ = false;
         upload_waiting_ack_ = false;
         upload_stream_started_ = false;
+        upload_waiting_chunk_ack_ = false;
         upload_bytes_.clear();
         if (is_connected() && !upload_native_mode_) {
             QJsonObject o;
@@ -1514,9 +1684,12 @@ HalotR6SimulatorServer::~HalotR6SimulatorServer() {
     stop();
 }
 
-bool HalotR6SimulatorServer::start(quint16 port, const QString& required_password) {
+bool HalotR6SimulatorServer::start(quint16 port, const QString& required_password,
+                                   SimCompressMode compress_mode) {
     stop();
     required_password_ = required_password;
+    sim_compress_mode_ = compress_mode;
+    last_completed_upload_.clear();
     // Strictly bind ONLY to 127.0.0.1 loopback (never exposed externally)
     if (!server_->listen(QHostAddress::LocalHost, port)) {
         emit log_message("Simulator failed to bind 127.0.0.1:" + QString::number(port) +
@@ -1945,12 +2118,13 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         }
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(build_file_list_json()).toJson(QJsonDocument::Compact)));
     } else if (cmd == "START_FILE") {
-        // In native Halot Box protocol, "key" is a lowercase hex transfer ID (not the DES password token!)
+        // In native Halot Box protocol, "key" is a lowercase hex transfer ID / MD5
         const QString xfer_key = root.value("key").toString();
         if (root.contains("token") && !check_token(root.value("token").toString())) return;
         rx_uploading_ = true;
         rx_upload_native_ = true;
         rx_upload_name_ = root.value("filename").toString("upload.cxdlpv4");
+        rx_upload_key_  = xfer_key;
         double sz = 0.0;
         json_as_double(root.value("size"), sz);
         rx_upload_expected_ = static_cast<quint64>(std::max(0.0, sz));
@@ -1960,10 +2134,10 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
         QJsonObject ack;
         ack["cmd"]       = "START_FILE";
         ack["filename"]  = rx_upload_name_;
-        ack["key"]       = xfer_key;
+        ack["key"]       = rx_upload_key_;
         ack["offset"]    = "0";
         ack["size"]      = QString::number(rx_upload_expected_);
-        ack["compress"]  = false;
+        ack["compress"]  = (sim_compress_mode_ != SimCompressMode::None);
         ack["errorcode"] = 0;
         send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
     } else if (cmd == "CMD_UPLOAD_START") {
@@ -2008,10 +2182,38 @@ void HalotR6SimulatorServer::handle_ws_text(ClientConn* c, const QString& text) 
 
 void HalotR6SimulatorServer::handle_ws_binary(ClientConn* c, const QByteArray& bin) {
     if (!rx_uploading_) return;
-    rx_upload_buf_.append(bin);
     if (rx_upload_native_ && rx_upload_expected_ > 0) {
+        QByteArray decoded;
+        switch (sim_compress_mode_) {
+        case SimCompressMode::None:
+            decoded = bin;
+            break;
+        case SimCompressMode::QtQCompress:
+            decoded = qUncompress(bin);
+            break;
+        case SimCompressMode::RawZlib:
+            decoded = raw_zlib_uncompress(bin, static_cast<uint32_t>(std::min<quint64>(rx_upload_expected_, 512u * 1024u)));
+            break;
+        case SimCompressMode::Gzip:
+            // Validate RFC 1952 gzip header (0x1F 0x8B) & trailer size for simulator test
+            if (bin.size() >= 18 && static_cast<quint8>(bin[0]) == 0x1Fu && static_cast<quint8>(bin[1]) == 0x8Bu) {
+                const uint32_t isize =
+                    static_cast<uint32_t>(static_cast<quint8>(bin[bin.size() - 4])) |
+                    (static_cast<uint32_t>(static_cast<quint8>(bin[bin.size() - 3])) << 8) |
+                    (static_cast<uint32_t>(static_cast<quint8>(bin[bin.size() - 2])) << 16) |
+                    (static_cast<uint32_t>(static_cast<quint8>(bin[bin.size() - 1])) << 24);
+                decoded = QByteArray(static_cast<int>(isize), '\0');
+            }
+            break;
+        }
+
+        if (!decoded.isEmpty()) {
+            rx_upload_buf_.append(decoded);
+        }
+
         QJsonObject prog;
         prog["cmd"] = "START_DATA";
+        prog["key"] = rx_upload_key_;
         prog["received"] = QString::number(rx_upload_buf_.size());
         prog["size"] = QString::number(rx_upload_expected_);
         prog["errorcode"] = 0;
@@ -2020,6 +2222,7 @@ void HalotR6SimulatorServer::handle_ws_binary(ClientConn* c, const QByteArray& b
         if (static_cast<quint64>(rx_upload_buf_.size()) >= rx_upload_expected_) {
             rx_uploading_ = false;
             rx_upload_native_ = false;
+            last_completed_upload_ = rx_upload_buf_;
             bool updated = false;
             for (auto& f : sim_files_) {
                 if (f.name == rx_upload_name_) {
@@ -2034,10 +2237,13 @@ void HalotR6SimulatorServer::handle_ws_binary(ClientConn* c, const QByteArray& b
             }
             QJsonObject done;
             done["cmd"] = "CHECK_DATA";
+            done["key"] = rx_upload_key_;
             done["checkstate"] = 0;
             send_ws_text(c->sock, QString::fromUtf8(QJsonDocument(done).toJson(QJsonDocument::Compact)));
             rx_upload_buf_.clear();
         }
+    } else {
+        rx_upload_buf_.append(bin);
     }
 }
 

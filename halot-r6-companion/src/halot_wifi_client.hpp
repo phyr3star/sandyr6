@@ -215,7 +215,15 @@ private slots:
     void pump_lan_scan_batch();
 
 private:
+    enum class NativeUploadCodec {
+        RawUncompressed = 0,
+        QtQCompress     = 1,
+        RawZlib         = 2,
+        Gzip            = 3
+    };
+
     void begin_native_binary_transfer();
+    void send_next_native_chunk();
     void send_cmd_json(const QJsonObject& obj);
     void handle_incoming_json_payload(const QByteArray& raw_bytes);
     void parse_telemetry_json(const QJsonObject& obj);
@@ -245,12 +253,18 @@ private:
     qint64 last_ping_sent_ms_ = 0;
     qint64 last_req_sent_ms_ = 0;
 
-    // Chunked / single-frame WebSocket upload state
+    // Chunked / compressed native WebSocket upload state
     bool uploading_ = false;
     bool upload_start_after_ = false;
     bool upload_native_mode_ = false;
     bool upload_waiting_ack_ = false;
     bool upload_stream_started_ = false;
+    bool upload_printer_compress_ = false;
+    bool upload_codec_locked_ = false;
+    bool upload_waiting_chunk_ack_ = false;
+    QVector<NativeUploadCodec> upload_codec_queue_;
+    int upload_codec_idx_ = 0;
+    quint64 upload_inflight_raw_len_ = 0;
     QString upload_filename_;
     QString upload_transfer_key_;
     QByteArray upload_bytes_;
@@ -280,10 +294,19 @@ public:
     explicit HalotR6SimulatorServer(QObject* parent = nullptr);
     ~HalotR6SimulatorServer() override;
 
-    bool start(quint16 port = 18188, const QString& required_password = {});
+    enum class SimCompressMode {
+        None       = 0,
+        QtQCompress = 1,
+        RawZlib    = 2,
+        Gzip       = 3
+    };
+
+    bool start(quint16 port = 18188, const QString& required_password = {},
+               SimCompressMode compress_mode = SimCompressMode::None);
     void stop();
     bool is_running() const { return server_ && server_->isListening(); }
     quint16 listening_port() const { return server_ ? server_->serverPort() : 0; }
+    const QByteArray& last_uploaded_bytes() const { return last_completed_upload_; }
 
 signals:
     void log_message(const QString& msg);
@@ -327,9 +350,12 @@ private:
     // Active upload receiver state
     bool rx_uploading_ = false;
     bool rx_upload_native_ = false;
+    SimCompressMode sim_compress_mode_ = SimCompressMode::None;
     QString rx_upload_name_;
+    QString rx_upload_key_;
     quint64 rx_upload_expected_ = 0;
     QByteArray rx_upload_buf_;
+    QByteArray last_completed_upload_;
 };
 
 } // namespace halot
