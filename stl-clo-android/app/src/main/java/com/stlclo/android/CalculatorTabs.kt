@@ -1,0 +1,443 @@
+package com.stlclo.android
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+import java.util.Locale
+
+class SupportsTabController(
+    private val ctx: Context,
+    private val onRunAsync: (() -> String) -> Unit,
+    private val onSetTouchTool: (ViewportGLView.TouchTool) -> Unit,
+    private val onOverhangChanged: (Boolean, Float) -> Unit,
+    private val onMotionSynced: (liftH: Float, liftSpd: Float, lightOff: Float) -> Unit
+) {
+    private val zLiftEd = UiKit.makeNumEdit(ctx, "5.0")
+    private val overDegEd = UiKit.makeNumEdit(ctx, "45")
+    private val densityEd = UiKit.makeNumEdit(ctx, "50", decimal = false)
+    private val tipEd = UiKit.makeNumEdit(ctx, "0.50")
+    private val midEd = UiKit.makeNumEdit(ctx, "1.20")
+    private val botEd = UiKit.makeNumEdit(ctx, "4.20")
+    private val raftCb = UiKit.makeCheck(ctx, "Skate Raft", false)
+    private val braceCb = UiKit.makeCheck(ctx, "X-Bracing", true)
+    private val overhangCb = UiKit.makeCheck(ctx, "Red Overhangs", false)
+
+    private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 0)
+    private val tempEd = UiKit.makeNumEdit(ctx, "20")
+    private val vatSp = UiKit.makeSpinner(ctx, UiKit.VAT_FILMS, 0)
+    private val antiSnapResult = UiKit.makeResultBox(ctx, "Tap Calculate to compute anti-snap support diameters for resin & room temperature.")
+
+    fun buildView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        val supCard = UiKit.makeCard(ctx, "Chitubox-Style Resin Supports (Auto & Manual)")
+        supCard.addView(UiKit.makeRow(ctx, 0,
+            UiKit.makeBtn(ctx, "+Light", "#2C5B7C") { onRunAsync { NativeEngine.nativeAutoSupports(0) } },
+            UiKit.makeBtn(ctx, "+Medium", "#2B7A4B") { onRunAsync { NativeEngine.nativeAutoSupports(1) } },
+            UiKit.makeBtn(ctx, "+Heavy", "#6E4B2B") { onRunAsync { NativeEngine.nativeAutoSupports(2) } },
+            UiKit.makeBtn(ctx, "Clear Sup", "#8A2C2C") { onRunAsync { NativeEngine.nativeClearSupportsSelected() } }
+        ))
+        supCard.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeBtn(ctx, "Manual +Pin", "#2C6AA0") { onSetTouchTool(ViewportGLView.TouchTool.AddSupport) },
+            UiKit.makeBtn(ctx, "Manual -Pin", "#7A3B2B") { onSetTouchTool(ViewportGLView.TouchTool.DeleteSupport) },
+            UiKit.makeBtn(ctx, "Sup -> Obj", "#3B6E5C") { onRunAsync { NativeEngine.nativeCopySupportsStandalone() } },
+            UiKit.makeBtn(ctx, "Merge+Fix", "#2F5D8C") { onRunAsync { NativeEngine.nativeMergeAndRepairSelected() } }
+        ))
+        supCard.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeLabeled(ctx, "Z-Lift (mm)", zLiftEd),
+            UiKit.makeLabeled(ctx, "Overhang (°)", overDegEd),
+            UiKit.makeLabeled(ctx, "Density (%)", densityEd)
+        ))
+        supCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Tip Ø (mm)", tipEd),
+            UiKit.makeLabeled(ctx, "Shaft Ø (mm)", midEd),
+            UiKit.makeLabeled(ctx, "Foot Ø (mm)", botEd)
+        ))
+        overhangCb.setOnCheckedChangeListener { _, on ->
+            onOverhangChanged(on, overDegEd.text.toString().toFloatOrNull() ?: 45f)
+        }
+        supCard.addView(UiKit.makeRow(ctx, 4, raftCb, braceCb, overhangCb))
+        supCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeBtn(ctx, "Generate Custom Auto Supports", "#2B7A4B") {
+                onRunAsync {
+                    NativeEngine.nativeAutoSupportsCustom(
+                        -1,
+                        zLiftEd.text.toString().toFloatOrNull() ?: 5.0f,
+                        overDegEd.text.toString().toFloatOrNull() ?: 45f,
+                        densityEd.text.toString().toFloatOrNull() ?: 50f,
+                        tipEd.text.toString().toFloatOrNull() ?: 0.50f,
+                        midEd.text.toString().toFloatOrNull() ?: 1.20f,
+                        botEd.text.toString().toFloatOrNull() ?: 4.20f,
+                        raftCb.isChecked,
+                        braceCb.isChecked
+                    )
+                }
+            }
+        ))
+        col.addView(supCard)
+
+        val antiCard = UiKit.makeCard(ctx, "Anti-Snap Support Thickness Calculator (NEON Arrhenius Peel)")
+        antiCard.addView(UiKit.makeLabeled(ctx, "Resin Type", resinSp))
+        antiCard.addView(UiKit.makeRow(ctx, 5,
+            UiKit.makeLabeled(ctx, "Room Temp (°C)", tempEd),
+            UiKit.makeLabeled(ctx, "Vat Release Film", vatSp)
+        ))
+        antiCard.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeBtn(ctx, "Calculate Thickness", "#5C4B7A") { runAntiSnap(false) },
+            UiKit.makeBtn(ctx, "Apply to Supports & Lift", "#6E4B2B") { runAntiSnap(true) }
+        ))
+        antiCard.addView(antiSnapResult, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        col.addView(antiCard)
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun runAntiSnap(applyNow: Boolean) {
+        val rIdx = resinSp.selectedItemPosition
+        val temp = tempEd.text.toString().toFloatOrNull() ?: 20f
+        val vatIdx = vatSp.selectedItemPosition
+        onRunAsync {
+            val json = JSONObject(NativeEngine.nativeEstimateSupportThicknessJson(rIdx, temp, vatIdx, applyNow))
+            val tip = json.optDouble("tipDia", 0.5).toFloat()
+            val mid = json.optDouble("midDia", 1.2).toFloat()
+            val bot = json.optDouble("botDia", 4.2).toFloat()
+            val den = json.optDouble("densityPct", 50.0).toInt()
+            val raft = json.optBoolean("addRaft", false)
+            val liftH = json.optDouble("liftH", 5.5).toFloat()
+            val liftSpd = json.optDouble("liftSpd", 100.0).toFloat()
+            val loff = json.optDouble("lightOff", 1.5).toFloat()
+
+            val summary = String.format(
+                Locale.US,
+                "Risk: %s | Peel Mult: %.2fx (%.1f N)\n" +
+                "Tip: %.2f mm (depth %.2f mm) | Shaft: %.2f mm | Foot: %.2f mm\n" +
+                "Density: %d%% | Min Pins: %d | Raft: %s\n" +
+                "Safe Lift: %.1f mm @ %.0f mm/m | Light-Off: %.1f s\n%s",
+                json.optString("risk"), json.optDouble("peelMult"), json.optDouble("peelForceN"),
+                tip, json.optDouble("contactDepth"), mid, bot,
+                den, json.optInt("minPins"), if (raft) "YES" else "Optional",
+                liftH, liftSpd, loff, json.optString("advice")
+            )
+            antiSnapResult.post {
+                antiSnapResult.text = summary
+                if (applyNow) {
+                    tipEd.setText(String.format(Locale.US, "%.2f", tip))
+                    midEd.setText(String.format(Locale.US, "%.2f", mid))
+                    botEd.setText(String.format(Locale.US, "%.2f", bot))
+                    densityEd.setText(den.toString())
+                    raftCb.isChecked = raft
+                    onMotionSynced(liftH, liftSpd, loff)
+                }
+            }
+            if (applyNow) "Applied anti-snap thickness (${json.optString("risk")} risk) & safe lift."
+            else "Calculated anti-snap supports (${json.optString("risk")} risk)."
+        }
+    }
+}
+
+class EstimateTabController(
+    private val ctx: Context,
+    private val onRunAsync: (() -> String) -> Unit,
+    private val onApplyExposureToSlicer: (layerH: Float, expS: Float, botExpS: Float, botLayers: Int, loffS: Float, liftH: Float, liftSpd: Float) -> Unit
+) {
+    val layerHEd = UiKit.makeNumEdit(ctx, "0.05")
+    val expEd = UiKit.makeNumEdit(ctx, "2.0")
+    val botExpEd = UiKit.makeNumEdit(ctx, "25.0")
+    val botLayersEd = UiKit.makeNumEdit(ctx, "4", decimal = false)
+    val loffEd = UiKit.makeNumEdit(ctx, "1.5")
+    val liftHEd = UiKit.makeNumEdit(ctx, "5.5")
+    val liftSpdEd = UiKit.makeNumEdit(ctx, "110")
+    val densityEd = UiKit.makeNumEdit(ctx, "1.10")
+    val costEd = UiKit.makeNumEdit(ctx, "30.0")
+    private val printResult = UiKit.makeResultBox(ctx, "Tap Refresh Print Estimate to calculate Halot R6 time, resin & cost.")
+
+    private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 0)
+    private val pigmentSp = UiKit.makeSpinner(ctx, UiKit.PIGMENT_NAMES, 2)
+    private val tempEd = UiKit.makeNumEdit(ctx, "24")
+    private val uvEd = UiKit.makeNumEdit(ctx, "5.0")
+    private val expResult = UiKit.makeResultBox(ctx, "NEON Jacobs' Working Curve: select resin, density & pigment.")
+
+    fun buildView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        val estCard = UiKit.makeCard(ctx, "Halot R6 Print Time, Resin & Cost Estimator")
+        estCard.addView(UiKit.makeRow(ctx, 0,
+            UiKit.makeLabeled(ctx, "Layer (mm)", layerHEd),
+            UiKit.makeLabeled(ctx, "Normal Exp (s)", expEd),
+            UiKit.makeLabeled(ctx, "Bot Exp (s)", botExpEd)
+        ))
+        estCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Bot Layers", botLayersEd),
+            UiKit.makeLabeled(ctx, "Light-Off (s)", loffEd),
+            UiKit.makeLabeled(ctx, "Lift (mm)", liftHEd)
+        ))
+        estCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Lift Spd (mm/m)", liftSpdEd),
+            UiKit.makeLabeled(ctx, "Density (g/mL)", densityEd),
+            UiKit.makeLabeled(ctx, "Cost / L ($)", costEd)
+        ))
+        estCard.addView(UiKit.makeRow(ctx, 5,
+            UiKit.makeBtn(ctx, "Refresh Print Estimate", "#2F5D8C") { refreshEstimate() }
+        ))
+        estCard.addView(printResult, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        col.addView(estCard)
+
+        val jacobsCard = UiKit.makeCard(ctx, "NEON Resin Exposure Estimator (Jacobs' Working Curve)")
+        jacobsCard.addView(UiKit.makeRow(ctx, 0,
+            UiKit.makeLabeled(ctx, "Resin Chemistry", resinSp),
+            UiKit.makeLabeled(ctx, "Pigment / Color", pigmentSp)
+        ))
+        jacobsCard.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Vat Temp (°C)", tempEd),
+            UiKit.makeLabeled(ctx, "UV (mW/cm²)", uvEd)
+        ))
+        jacobsCard.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeBtn(ctx, "Estimate Exposure", "#5C4B7A") { runExposure(false) },
+            UiKit.makeBtn(ctx, "Apply to Halot R6 Slicer", "#2B7A4B") { runExposure(true) }
+        ))
+        jacobsCard.addView(expResult, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        col.addView(jacobsCard)
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    fun syncMotion(liftH: Float, liftSpd: Float, lightOff: Float) {
+        liftHEd.setText(String.format(Locale.US, "%.1f", liftH))
+        liftSpdEd.setText(String.format(Locale.US, "%.0f", liftSpd))
+        loffEd.setText(String.format(Locale.US, "%.1f", lightOff))
+    }
+
+    fun refreshEstimate() {
+        val lh = layerHEd.text.toString().toFloatOrNull() ?: 0.05f
+        val exp = expEd.text.toString().toFloatOrNull() ?: 2.0f
+        val bExp = botExpEd.text.toString().toFloatOrNull() ?: 25.0f
+        val bL = botLayersEd.text.toString().toIntOrNull() ?: 4
+        val loff = loffEd.text.toString().toFloatOrNull() ?: 1.5f
+        val liftH = liftHEd.text.toString().toFloatOrNull() ?: 5.5f
+        val liftS = liftSpdEd.text.toString().toFloatOrNull() ?: 110f
+        val dens = densityEd.text.toString().toFloatOrNull() ?: 1.10f
+        val cost = costEd.text.toString().toFloatOrNull() ?: 30f
+
+        onRunAsync {
+            val j = JSONObject(NativeEngine.nativeGetPrintEstimateJson(lh, exp, bExp, bL, loff, liftH, liftS, dens, cost))
+            val totalS = j.optDouble("totalTimeS", 0.0).toInt()
+            val h = totalS / 3600
+            val m = (totalS % 3600) / 60
+            val s = totalS % 60
+            val timeStr = if (h > 0) "${h}h ${m}m ${s}s" else "${m}m ${s}s"
+            val fits = if (j.optBoolean("fitsHalotR6")) "FITS HALOT R6" else "EXCEEDS PLATE!"
+            val txt = String.format(
+                Locale.US,
+                "Total Time: %s  (%d layers: %d bot + %d norm)\n" +
+                "Breakdown: Bot %.0fs | Norm %.0fs | Off %.0fs | Z-Move %.0fs\n" +
+                "Resin: %.2f mL (Model %.2f + Sup %.2f + Wash %.2f mL)\n" +
+                "Weight: %.1f g | Est. Cost: $%.2f (%.1f%% of 1L bottle)\n" +
+                "Bounds: %.1f x %.1f x %.1f mm — %s",
+                timeStr, j.optInt("totalLayers"), j.optInt("bottomLayers"), j.optInt("normalLayers"),
+                j.optDouble("bottomExpS"), j.optDouble("normalExpS"), j.optDouble("lightOffS"), j.optDouble("zMotionS"),
+                j.optDouble("totalMl"), j.optDouble("modelMl"), j.optDouble("supportMl"), j.optDouble("washLossMl"),
+                j.optDouble("weightG"), j.optDouble("cost"), j.optDouble("bottlePct"),
+                j.optDouble("sizeX"), j.optDouble("sizeY"), j.optDouble("sizeZ"), fits
+            )
+            printResult.post { printResult.text = txt }
+            "Updated print estimate ($timeStr, ${String.format(Locale.US, "%.1f", j.optDouble("totalMl"))} mL)."
+        }
+    }
+
+    private fun runExposure(applyNow: Boolean) {
+        val rIdx = resinSp.selectedItemPosition
+        val pIdx = pigmentSp.selectedItemPosition
+        val dens = densityEd.text.toString().toFloatOrNull() ?: 0f
+        val lh = layerHEd.text.toString().toFloatOrNull() ?: 0.05f
+        val temp = tempEd.text.toString().toFloatOrNull() ?: 24f
+        val uv = uvEd.text.toString().toFloatOrNull() ?: 5.0f
+
+        onRunAsync {
+            val j = JSONObject(NativeEngine.nativeEstimateResinExposureJson(rIdx, dens, pIdx, lh, temp, uv, applyNow))
+            val nExp = j.optDouble("normalExpS", 2.0).toFloat()
+            val bExp = j.optDouble("bottomExpS", 25.0).toFloat()
+            val bL = j.optInt("bottomLayers", 4)
+            val loff = j.optDouble("lightOffS", 1.5).toFloat()
+            val lH = j.optDouble("liftHeightMm", 5.5).toFloat()
+            val lS = j.optDouble("liftSpeedMmM", 110.0).toFloat()
+            val txt = String.format(
+                Locale.US,
+                "%s (%.2f g/mL | Ec=%.1f, Dp=%.3f)\n" +
+                "Normal: %.2f s | Bottom: %.1f s (%d layers)\n" +
+                "Light-Off: %.1f s | Lift: %.1f mm @ %.0f mm/m\n%s",
+                j.optString("resinName"), j.optDouble("density"), j.optDouble("ec"), j.optDouble("dp"),
+                nExp, bExp, bL, loff, lH, lS, j.optString("advice")
+            )
+            expResult.post {
+                expResult.text = txt
+                if (applyNow) {
+                    expEd.setText(String.format(Locale.US, "%.2f", nExp))
+                    botExpEd.setText(String.format(Locale.US, "%.1f", bExp))
+                    botLayersEd.setText(bL.toString())
+                    loffEd.setText(String.format(Locale.US, "%.1f", loff))
+                    liftHEd.setText(String.format(Locale.US, "%.1f", lH))
+                    liftSpdEd.setText(String.format(Locale.US, "%.0f", lS))
+                    onApplyExposureToSlicer(lh, nExp, bExp, bL, loff, lH, lS)
+                }
+            }
+            if (applyNow) "Applied ${j.optString("resinName")} exposure (${String.format(Locale.US, "%.2f", nExp)}s) to slicer."
+            else "Estimated exposure for ${j.optString("resinName")}."
+        }
+    }
+}
+
+class StrengthTabController(
+    private val ctx: Context,
+    private val onRunAsync: (() -> String) -> Unit
+) {
+    private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 2)
+    private val shapeSp = UiKit.makeSpinner(ctx, UiKit.SHAPE_NAMES, 0)
+    private val loadSp = UiKit.makeSpinner(ctx, UiKit.LOAD_MODES, 0)
+    private val orientSp = UiKit.makeSpinner(ctx, UiKit.ORIENTATIONS, 1)
+    private val spanEd = UiKit.makeNumEdit(ctx, "50")
+    private val widthEd = UiKit.makeNumEdit(ctx, "30")
+    private val heightEd = UiKit.makeNumEdit(ctx, "30")
+    private val wallEd = UiKit.makeNumEdit(ctx, "2.5")
+    private val targetKgEd = UiKit.makeNumEdit(ctx, "2.0")
+    private val statusBanner = TextView(ctx).apply {
+        text = "Tap Calculate Strength (N / kg)"
+        textSize = 12.5f
+        setTypeface(null, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setPadding(UiKit.dp(ctx, 8), UiKit.dp(ctx, 6), UiKit.dp(ctx, 8), UiKit.dp(ctx, 6))
+        background = UiKit.roundBg(ctx, "#2C3340")
+        setTextColor(Color.WHITE)
+    }
+    private val resultBox = UiKit.makeResultBox(ctx, "Evaluates Safe & Breaking load in Newtons (N) and Kilograms (kg) plus 8-point thickness curve.")
+    private var lastRecWallMm: Float = 2.5f
+
+    fun buildView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        val card = UiKit.makeCard(ctx, "Structural Thickness & Load Capacity (Newtons & Kilograms)")
+        card.addView(UiKit.makeRow(ctx, 0,
+            UiKit.makeLabeled(ctx, "Post-Cured Resin", resinSp),
+            UiKit.makeLabeled(ctx, "Geometric Figure", shapeSp)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Load Mode", loadSp),
+            UiKit.makeLabeled(ctx, "Layer Orientation", orientSp)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Span L (mm)", spanEd),
+            UiKit.makeLabeled(ctx, "Width/Ø (mm)", widthEd),
+            UiKit.makeLabeled(ctx, "Height H (mm)", heightEd)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Wall / Ø (mm)", wallEd),
+            UiKit.makeLabeled(ctx, "Target Load (kg)", targetKgEd)
+        ))
+        card.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeBtn(ctx, "Read Selected Model", "#2C5B7C") { evaluate(true) },
+            UiKit.makeBtn(ctx, "Calculate (N / kg)", "#2B7A4B") { evaluate(false) }
+        ))
+        card.addView(UiKit.makeRow(ctx, 5,
+            UiKit.makeBtn(ctx, "Send Rec. Wall -> Hollow Shell", "#5C4B7A") {
+                onRunAsync { NativeEngine.nativeApplyModifier(7, 2, lastRecWallMm, 0f) }
+            }
+        ))
+        card.addView(statusBanner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        card.addView(resultBox, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        col.addView(card)
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun evaluate(readFromSelected: Boolean) {
+        val rIdx = resinSp.selectedItemPosition
+        val sIdx = if (readFromSelected) -1 else shapeSp.selectedItemPosition
+        val lIdx = loadSp.selectedItemPosition
+        val oIdx = orientSp.selectedItemPosition
+        val span = spanEd.text.toString().toFloatOrNull() ?: 50f
+        val w = widthEd.text.toString().toFloatOrNull() ?: 30f
+        val h = heightEd.text.toString().toFloatOrNull() ?: 30f
+        val wall = wallEd.text.toString().toFloatOrNull() ?: 2.5f
+        val tKg = targetKgEd.text.toString().toFloatOrNull() ?: 2.0f
+
+        onRunAsync {
+            val j = JSONObject(
+                NativeEngine.nativeEvaluateStructuralStrengthJson(
+                    rIdx, sIdx, lIdx, oIdx, span, w, h, wall, tKg, readFromSelected
+                )
+            )
+            val status = j.optString("status", "PASS")
+            lastRecWallMm = j.optDouble("recWallMm", 2.5).toFloat()
+            val curveArr = j.optJSONArray("curve")
+            val curveText = buildString {
+                if (curveArr != null) {
+                    append("\n8-Point NEON Thickness -> Safe Load Curve:\n")
+                    for (i in 0 until curveArr.length()) {
+                        val pt = curveArr.getJSONObject(i)
+                        append(String.format(Locale.US, " %4.1fmm: %6.1fN (%5.2fkg)", pt.optDouble("t"), pt.optDouble("n"), pt.optDouble("kg")))
+                        if (i % 2 == 1) append("\n")
+                    }
+                }
+            }
+            val txt = String.format(
+                Locale.US,
+                "Figure: %s (%.1f x %.1f x %.1f mm)\n" +
+                "Recommended Wall: %.2f mm (Min Printable: %.2f mm)\n" +
+                "Governing (%s): Safe %.1f N (%.2f kg) | Break %.1f N (%.2f kg)\n" +
+                "Achieved SF: %.2fx (Target %.1fx) | Deflection: %.2f mm\n" +
+                "Bend: %.1f N (%.2f kg) | Comp: %.1f N (%.2f kg) | Tens: %.1f N (%.2f kg)\n" +
+                "%s%s",
+                j.optString("shapeName"), j.optDouble("spanMm"), j.optDouble("widthMm"), j.optDouble("heightMm"),
+                lastRecWallMm, j.optDouble("minWallMm"),
+                j.optString("govLabel"),
+                j.optDouble("govSafeN"), j.optDouble("govSafeKg"),
+                j.optDouble("govUltN"), j.optDouble("govUltKg"),
+                j.optDouble("achievedSf"), j.optDouble("sfUsed"), j.optDouble("deflectionMm"),
+                j.optDouble("bendSafeN"), j.optDouble("bendSafeKg"),
+                j.optDouble("compSafeN"), j.optDouble("compSafeKg"),
+                j.optDouble("tensSafeN"), j.optDouble("tensSafeKg"),
+                j.optString("advice"), curveText
+            )
+            statusBanner.post {
+                val (bg, fg) = when (status) {
+                    "PASS" -> "#1E5631" to "#B9F6CA"
+                    "MARGINAL" -> "#6B4B18" to "#FFE082"
+                    else -> "#7A1F1F" to "#FFCDD2"
+                }
+                statusBanner.background = UiKit.roundBg(ctx, bg)
+                statusBanner.setTextColor(Color.parseColor(fg))
+                statusBanner.text = "$status — Safe: ${String.format(Locale.US, "%.1f N (%.2f kg)", j.optDouble("govSafeN"), j.optDouble("govSafeKg"))} | Rec Wall: ${String.format(Locale.US, "%.2f mm", lastRecWallMm)}"
+                resultBox.text = txt
+                if (readFromSelected) {
+                    spanEd.setText(String.format(Locale.US, "%.1f", j.optDouble("spanMm")))
+                    widthEd.setText(String.format(Locale.US, "%.1f", j.optDouble("widthMm")))
+                    heightEd.setText(String.format(Locale.US, "%.1f", j.optDouble("heightMm")))
+                    val si = j.optInt("shapeIdx", 0)
+                    if (si in UiKit.SHAPE_NAMES.indices) shapeSp.setSelection(si)
+                }
+            }
+            "Strength: $status — Safe ${String.format(Locale.US, "%.1f N (%.2f kg)", j.optDouble("govSafeN"), j.optDouble("govSafeKg"))}"
+        }
+    }
+}

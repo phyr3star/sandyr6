@@ -1,5 +1,5 @@
 // JNI Native Bridge connecting Android Kotlin UI / GLSurfaceView to STL-CLO ARM64 NEON Core
-// Zero Qt, Zero Wayland — 100% Android NDK native.
+// Zero Qt, Zero Wayland — 100% Android NDK native (vivo V60 Lite 5G / Dimensity 7360-Turbo).
 
 #include "core/csg.hpp"
 #include "core/memory_budget.hpp"
@@ -15,6 +15,9 @@
 #include "renderer/gles3_viewport.hpp"
 
 #include <jni.h>
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -29,7 +32,6 @@ struct EngineState {
     stlclo::SupportSettings support_settings = stlclo::SupportSettings::from_preset(stlclo::SupportPreset::Medium);
 
     EngineState() {
-        // Starter sample block on Halot R6 plate
         scene.add_object("Starter Block", stlclo::make_box(30.0f, 30.0f, 20.0f, 2, 2, 2), false);
     }
 };
@@ -44,6 +46,19 @@ std::string jstr_to_std(JNIEnv* env, jstring js) {
     const char* p = env->GetStringUTFChars(js, nullptr);
     std::string out(p ? p : "");
     if (p) env->ReleaseStringUTFChars(js, p);
+    return out;
+}
+
+std::string json_esc(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else out.push_back(c);
+    }
     return out;
 }
 } // namespace
@@ -67,7 +82,7 @@ JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeOnDrawFrame(JN
     eng().viewport.on_draw_frame();
 }
 
-// --- Multi-Touch Camera & Selection ---
+// --- Multi-Touch Camera, Shading & Selection ---
 
 JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeOrbit(JNIEnv*, jclass, jfloat dx, jfloat dy) {
     std::lock_guard<std::mutex> lk(eng().mtx);
@@ -89,12 +104,111 @@ JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeFrameAll(JNIEn
     eng().viewport.frame_all();
 }
 
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeSetShadingMode(JNIEnv*, jclass, jint mode) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto m = static_cast<stlclo::android_gfx::ShadingMode>(std::clamp<int>(mode, 0, 3));
+    eng().viewport.set_shading_mode(m);
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeSetCameraPreset(JNIEnv*, jclass, jint preset) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().viewport.set_camera_preset(preset);
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeSetOverhangOverlay(JNIEnv*, jclass, jboolean enabled, jfloat angleDeg) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().viewport.set_overhang_highlight(enabled != JNI_FALSE, angleDeg);
+}
+
 JNIEXPORT jlong JNICALL Java_com_stlclo_android_NativeEngine_nativeTapSelect(JNIEnv*, jclass, jfloat x, jfloat y, jboolean secondary) {
     std::lock_guard<std::mutex> lk(eng().mtx);
     return static_cast<jlong>(eng().viewport.tap_select(x, y, secondary != JNI_FALSE));
 }
 
-// --- Primitives, Millimeter Sizing, Copy/Cut/Paste, Undo/Redo ---
+// --- Scene Management, Outliner, Delete, Copy/Cut/Paste, Undo/Redo ---
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeGetSceneObjectsJson(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{\"selectedId\":" << eng().scene.selected_id()
+       << ",\"secondaryId\":" << eng().scene.secondary_id()
+       << ",\"selectionCount\":" << eng().scene.selection_count()
+       << ",\"canUndo\":" << (eng().scene.can_undo() ? "true" : "false")
+       << ",\"canRedo\":" << (eng().scene.can_redo() ? "true" : "false")
+       << ",\"hasClipboard\":" << (eng().scene.has_clipboard() ? "true" : "false")
+       << ",\"objects\":[";
+
+    const auto& objs = eng().scene.objects();
+    for (std::size_t i = 0; i < objs.size(); ++i) {
+        const auto& o = objs[i];
+        const auto wb = o.world_aabb();
+        const auto sz = wb.valid() ? wb.size() : stlclo::Vec3{};
+        if (i > 0) ss << ",";
+        ss << "{"
+           << "\"id\":" << o.id << ","
+           << "\"name\":\"" << json_esc(o.name) << "\","
+           << "\"tris\":" << o.mesh.triangle_count() << ","
+           << "\"visible\":" << (o.visible ? "true" : "false") << ","
+           << "\"locked\":" << (o.locked ? "true" : "false") << ","
+           << "\"isSupport\":" << (o.is_support_mesh ? "true" : "false") << ","
+           << "\"pinCount\":" << o.support_pins.size() << ","
+           << "\"selected\":" << (eng().scene.is_selected(o.id) ? "true" : "false") << ","
+           << "\"isPrimary\":" << (o.id == eng().scene.selected_id() ? "true" : "false") << ","
+           << "\"isSecondary\":" << (o.id == eng().scene.secondary_id() ? "true" : "false") << ","
+           << "\"posX\":" << o.position.x << ",\"posY\":" << o.position.y << ",\"posZ\":" << o.position.z << ","
+           << "\"rotX\":" << o.rotation_deg.x << ",\"rotY\":" << o.rotation_deg.y << ",\"rotZ\":" << o.rotation_deg.z << ","
+           << "\"scaleX\":" << o.scale.x << ",\"scaleY\":" << o.scale.y << ",\"scaleZ\":" << o.scale.z << ","
+           << "\"sizeX\":" << sz.x << ",\"sizeY\":" << sz.y << ",\"sizeZ\":" << sz.z
+           << "}";
+    }
+    ss << "]}";
+    return env->NewStringUTF(ss.str().c_str());
+}
+
+JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeDeleteSelected(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.remove_selected(true) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeDeleteObject(JNIEnv*, jclass, jlong id) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.remove_object(static_cast<uint64_t>(id), true) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeClearScene(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().scene.clear_all(true);
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeSelectObject(JNIEnv*, jclass, jlong id, jboolean secondary) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    if (secondary != JNI_FALSE) eng().scene.set_secondary(static_cast<uint64_t>(id));
+    else eng().scene.set_selected(static_cast<uint64_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeToggleSelectObject(JNIEnv*, jclass, jlong id) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().scene.toggle_selected(static_cast<uint64_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeSelectAll(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().scene.select_all(true, false);
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeClearSelection(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().scene.clear_selection();
+}
+
+JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeToggleVisible(JNIEnv*, jclass, jlong id) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* o = eng().scene.find(static_cast<uint64_t>(id));
+    if (!o) return JNI_FALSE;
+    o->visible = !o->visible;
+    return o->visible ? JNI_TRUE : JNI_FALSE;
+}
 
 JNIEXPORT jlong JNICALL Java_com_stlclo_android_NativeEngine_nativeAddPrimitive(
     JNIEnv*, jclass, jint kind, jfloat xMm, jfloat yMm, jfloat zMm)
@@ -102,16 +216,40 @@ JNIEXPORT jlong JNICALL Java_com_stlclo_android_NativeEngine_nativeAddPrimitive(
     std::lock_guard<std::mutex> lk(eng().mtx);
     stlclo::Mesh m;
     std::string name = "Box";
+    const float sx = std::max(1.0f, xMm);
+    const float sy = std::max(1.0f, yMm);
+    const float sz = std::max(1.0f, zMm);
     switch (kind) {
-    case 0: name = "Box";      m = stlclo::make_box(xMm, yMm, zMm, 2, 2, 2); break;
-    case 1: name = "Cylinder"; m = stlclo::make_cylinder(0.5f * std::min(xMm, yMm), zMm, 36); break;
-    case 2: name = "Cone";     m = stlclo::make_cone(0.5f * std::min(xMm, yMm), 0.0f, zMm, 36); break;
-    case 3: name = "Sphere";   m = stlclo::make_sphere(0.5f * std::min({xMm, yMm, zMm}), 20, 36); break;
-    case 4: name = "Torus";    m = stlclo::make_torus(0.35f * std::min(xMm, yMm), 0.15f * std::min(xMm, yMm), 36, 20); break;
-    case 5: name = "Tube";     m = stlclo::make_tube(0.5f * std::min(xMm, yMm), 0.30f * std::min(xMm, yMm), zMm, 36); break;
-    default: name = "Plate";   m = stlclo::make_plate(xMm, yMm, std::min(zMm, 5.0f), 4, 4); break;
+    case 0: name = "Box";      m = stlclo::make_box(sx, sy, sz, 2, 2, 2); break;
+    case 1: name = "Cylinder"; m = stlclo::make_cylinder(0.5f * std::min(sx, sy), sz, 36); break;
+    case 2: name = "Cone";     m = stlclo::make_cone(0.5f * std::min(sx, sy), 0.0f, sz, 36); break;
+    case 3: name = "Sphere";   m = stlclo::make_sphere(0.5f * std::min({sx, sy, sz}), 20, 36); break;
+    case 4: name = "Torus";    m = stlclo::make_torus(0.35f * std::min(sx, sy), 0.15f * std::min(sx, sy), 36, 20); break;
+    case 5: name = "Tube";     m = stlclo::make_tube(0.5f * std::min(sx, sy), 0.30f * std::min(sx, sy), sz, 36); break;
+    default: name = "Plate";   m = stlclo::make_plate(sx, sy, std::min(sz, 10.0f), 4, 4); break;
     }
     return static_cast<jlong>(eng().scene.add_object(name, std::move(m), true));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeSetSelectedTransform(
+    JNIEnv*, jclass,
+    jfloat px, jfloat py, jfloat pz,
+    jfloat rx, jfloat ry, jfloat rz,
+    jfloat sx, jfloat sy, jfloat sz)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* o = eng().scene.selected();
+    if (!o || o->locked) return JNI_FALSE;
+    eng().scene.push_undo_state("Transform");
+    const float dx = px - o->position.x;
+    const float dy = py - o->position.y;
+    o->position = {px, py, pz};
+    o->rotation_deg = {rx, ry, rz};
+    o->scale = {std::max(0.01f, sx), std::max(0.01f, sy), std::max(0.01f, sz)};
+    if (std::fabs(dx) > 1e-4f || std::fabs(dy) > 1e-4f) {
+        eng().scene.translate_supports_xy(o->id, dx, dy);
+    }
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeResizeSelectedMm(
@@ -122,6 +260,52 @@ JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeResizeSele
     if (!o || o->locked) return JNI_FALSE;
     eng().scene.push_undo_state("Resize mm");
     return o->scale_to_size_mm(axis, targetMm, uniform != JNI_FALSE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeDropSelectedToBed(JNIEnv* env, jclass, jboolean centerXY) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* o = eng().scene.selected();
+    if (!o || o->locked) return env->NewStringUTF("Select an unlocked object first.");
+    auto wb = o->world_aabb();
+    if (!wb.valid()) return env->NewStringUTF("Empty mesh.");
+    eng().scene.push_undo_state("Drop to Bed");
+    const float dx = (centerXY != JNI_FALSE) ? -wb.center().x : 0.0f;
+    const float dy = (centerXY != JNI_FALSE) ? -wb.center().y : 0.0f;
+    o->position.x += dx;
+    o->position.y += dy;
+    o->position.z -= wb.min_pt.z;
+    if (centerXY != JNI_FALSE) eng().scene.translate_supports_xy(o->id, dx, dy);
+    return env->NewStringUTF("Dropped to build plate (Z=0).");
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeFitSelectedToHalotR6(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* o = eng().scene.selected();
+    if (!o || o->locked) return env->NewStringUTF("Select an unlocked object first.");
+    eng().scene.push_undo_state("Fit to Halot R6");
+    o->fit_within_mm({stlclo::HalotR6Profile::kDisplayWidthMm,
+                      stlclo::HalotR6Profile::kDisplayHeightMm,
+                      stlclo::HalotR6Profile::kMachineZMm}, 2.0f);
+    auto wb = o->world_aabb();
+    if (wb.valid()) {
+        o->position.x -= wb.center().x;
+        o->position.y -= wb.center().y;
+        o->position.z -= wb.min_pt.z;
+    }
+    eng().viewport.frame_all();
+    return env->NewStringUTF("Fitted to Halot R6 (82.6 x 130.6 x 160 mm).");
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeApplyTransformSelected(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* o = eng().scene.selected();
+    if (!o || o->locked) return env->NewStringUTF("Select an unlocked object first.");
+    eng().scene.push_undo_state("Bake Transform");
+    stlclo::apply_transform_to_mesh(o->mesh, o->world_matrix());
+    o->position = {0.0f, 0.0f, 0.0f};
+    o->rotation_deg = {0.0f, 0.0f, 0.0f};
+    o->scale = {1.0f, 1.0f, 1.0f};
+    return env->NewStringUTF("Baked transform into vertices (NEON).");
 }
 
 JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeCopy(JNIEnv*, jclass) {
@@ -139,17 +323,33 @@ JNIEXPORT jlong JNICALL Java_com_stlclo_android_NativeEngine_nativePaste(JNIEnv*
     return static_cast<jlong>(eng().scene.paste(inPlace != JNI_FALSE));
 }
 
-JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoCopyFillPlate(JNIEnv* env, jclass, jfloat spacingMm) {
+JNIEXPORT jint JNICALL Java_com_stlclo_android_NativeEngine_nativeDuplicateSelected(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return static_cast<jint>(eng().scene.duplicate_selected().size());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoCopy(
+    JNIEnv* env, jclass, jint mode, jint count, jint cols, jint rows, jfloat spacingMm)
+{
     std::lock_guard<std::mutex> lk(eng().mtx);
     stlclo::AutoCopyOptions opts;
-    opts.mode = stlclo::AutoCopyMode::FillBuildPlate;
-    opts.spacing_mm = spacingMm;
+    opts.mode = (mode == 1) ? stlclo::AutoCopyMode::FixedCount
+              : (mode == 2) ? stlclo::AutoCopyMode::Grid
+                            : stlclo::AutoCopyMode::FillBuildPlate;
+    opts.copy_count = std::clamp<int>(count, 1, 64);
+    opts.grid_cols  = std::clamp<int>(cols, 1, 12);
+    opts.grid_rows  = std::clamp<int>(rows, 1, 12);
+    opts.spacing_mm = std::max(0.5f, spacingMm);
     opts.plate_width_mm = stlclo::HalotR6Profile::kDisplayWidthMm;
     opts.plate_depth_mm = stlclo::HalotR6Profile::kDisplayHeightMm;
     opts.support_settings = eng().support_settings;
     auto res = eng().scene.auto_copy_selected(opts);
     if (res.ok) eng().viewport.frame_all();
     return env->NewStringUTF(res.message.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoCopyFillPlate(JNIEnv* env, jclass, jfloat spacingMm) {
+    return Java_com_stlclo_android_NativeEngine_nativeAutoCopy(env, nullptr, 0, 3, 2, 2, spacingMm);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeUndo(JNIEnv*, jclass) {
@@ -162,7 +362,7 @@ JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeRedo(JNIEn
     return eng().scene.redo() ? JNI_TRUE : JNI_FALSE;
 }
 
-// --- v0.3 Shape Sculpting Modifiers & Chitubox Supports ---
+// --- Morphs, Mesh Ops & CSG Booleans ---
 
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeApplyModifier(
     JNIEnv* env, jclass, jint modId, jint axis, jfloat param1, jfloat param2)
@@ -174,24 +374,57 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeApplyModifi
 
     stlclo::OpResult r{true, "Applied modifier."};
     switch (modId) {
-    case 0: r = stlclo::subdivide_midpoint(o->mesh); break;
-    case 1: stlclo::taper_mesh(o->mesh, axis, param1); break;
-    case 2: stlclo::twist_mesh(o->mesh, axis, param1); break;
-    case 3: stlclo::bend_mesh(o->mesh, axis, param1); break;
-    case 4: stlclo::bulge_pinch_mesh(o->mesh, axis, param1); break;
-    case 5: stlclo::spherize_mesh(o->mesh, param1); break;
-    case 6: stlclo::shear_mesh(o->mesh, axis, param1, param2); break;
-    case 7: r = stlclo::hollow_mesh(o->mesh, param1); break;
-    case 8: stlclo::displace_wave_noise_mesh(o->mesh, param1, param2, true, 42); break;
-    case 9: r = stlclo::radial_array_mesh(o->mesh, static_cast<int>(param1), param2, axis); break;
-    case 10: stlclo::laplacian_smooth(o->mesh, std::max(1, static_cast<int>(param1)), 0.35f); break;
-    default: break;
+    case 0:  r = stlclo::subdivide_midpoint(o->mesh); break;
+    case 1:  stlclo::taper_mesh(o->mesh, axis, param1); r.message = "Applied Taper."; break;
+    case 2:  stlclo::twist_mesh(o->mesh, axis, param1); r.message = "Applied Twist."; break;
+    case 3:  stlclo::bend_mesh(o->mesh, axis, param1);  r.message = "Applied Bend."; break;
+    case 4:  stlclo::bulge_pinch_mesh(o->mesh, axis, param1); r.message = "Applied Bulge/Pinch."; break;
+    case 5:  stlclo::spherize_mesh(o->mesh, param1); r.message = "Applied Spherize."; break;
+    case 6:  stlclo::shear_mesh(o->mesh, axis, param1, param2); r.message = "Applied Shear."; break;
+    case 7:  r = stlclo::hollow_mesh(o->mesh, std::max(0.4f, param1)); break;
+    case 8:  stlclo::displace_wave_noise_mesh(o->mesh, param1, std::max(0.05f, param2), false, 42); r.message = "Applied Fluted Wave."; break;
+    case 9:  r = stlclo::radial_array_mesh(o->mesh, std::clamp<int>(static_cast<int>(param1), 2, 24), param2, axis); break;
+    case 10: stlclo::laplacian_smooth(o->mesh, std::clamp<int>(static_cast<int>(param1), 1, 10), 0.35f); r.message = "Applied Smooth."; break;
+    case 11: stlclo::offset_mesh_normals(o->mesh, param1); r.message = "Applied Normal Offset."; break;
+    case 12: stlclo::mirror_mesh(o->mesh, axis); r.message = "Mirrored mesh."; break;
+    case 13: stlclo::flip_normals(o->mesh); r.message = "Flipped normals."; break;
+    case 14: r = stlclo::repair_mesh(o->mesh); break;
+    case 15: stlclo::displace_wave_noise_mesh(o->mesh, param1, std::max(0.05f, param2), true, 42); r.message = "Applied Organic Noise."; break;
+    case 16: r = stlclo::planar_cut_mesh(o->mesh, axis, param1, param2 >= 0.0f, true); break;
+    default: r = {false, "Unknown modifier."}; break;
     }
     if (!r.ok) eng().scene.undo();
     return env->NewStringUTF(r.message.c_str());
 }
 
-JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoSupports(JNIEnv* env, jclass, jint preset) {
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeCsgBoolean(JNIEnv* env, jclass, jint opId) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* a = eng().scene.selected();
+    auto* b = eng().scene.secondary();
+    if (!a || !b || a->id == b->id) {
+        return env->NewStringUTF("Select primary [A] and secondary [B] objects (use Scene tab [B] or Multi-Sel).");
+    }
+    auto op = (opId == 1) ? stlclo::CsgOp::Subtract
+            : (opId == 2) ? stlclo::CsgOp::Intersect
+                          : stlclo::CsgOp::Union;
+    stlclo::Mesh out_mesh;
+    auto r = stlclo::csg_boolean(a->mesh, a->world_matrix(), b->mesh, b->world_matrix(), op, out_mesh);
+    if (!r.ok) return env->NewStringUTF(r.message.c_str());
+
+    const std::string op_lbl = (opId == 1) ? "Subtract" : (opId == 2) ? "Intersect" : "Union";
+    eng().scene.push_undo_state("CSG " + op_lbl);
+    a->visible = false;
+    b->visible = false;
+    eng().scene.add_object(a->name + "_" + op_lbl, std::move(out_mesh), false);
+    return env->NewStringUTF(r.message.c_str());
+}
+
+// --- Chitubox-Style Supports & Anti-Snap Calculator ---
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoSupportsCustom(
+    JNIEnv* env, jclass, jint preset, jfloat zLiftMm, jfloat overhangDeg, jfloat densityPct,
+    jfloat topDia, jfloat midDia, jfloat botDia, jboolean addRaft, jboolean bracing)
+{
     std::lock_guard<std::mutex> lk(eng().mtx);
     auto* target = eng().scene.resolve_support_target(eng().scene.selected_id());
     if (!target) return env->NewStringUTF("Select a model first.");
@@ -201,11 +434,22 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoSupport
                : (preset == 2) ? stlclo::SupportPreset::Heavy
                                : stlclo::SupportPreset::Medium;
         eng().support_settings = stlclo::SupportSettings::from_preset(p);
+    } else {
+        auto& s = eng().support_settings;
+        s.z_lift_mm          = std::clamp(zLiftMm, 0.0f, 20.0f);
+        s.overhang_angle_deg = std::clamp(overhangDeg, 15.0f, 80.0f);
+        s.density_percent    = std::clamp(densityPct, 10.0f, 100.0f);
+        s.top_diameter_mm    = std::clamp(topDia, 0.2f, 2.0f);
+        s.mid_diameter_mm    = std::clamp(midDia, 0.5f, 4.0f);
+        s.bottom_diameter_mm = std::clamp(botDia, 1.5f, 10.0f);
+        s.add_raft           = (addRaft != JNI_FALSE);
+        s.cross_bracing      = (bracing != JNI_FALSE);
     }
+
     eng().scene.push_undo_state("Auto Supports");
     uint64_t tid = target->id;
     auto wb = target->world_aabb();
-    if (wb.valid() && wb.min_pt.z < 0.25f && target->support_pins.empty()) {
+    if (wb.valid() && wb.min_pt.z < 0.25f && target->support_pins.empty() && eng().support_settings.z_lift_mm > 0.1f) {
         target->position.z += (eng().support_settings.z_lift_mm - wb.min_pt.z);
     }
     auto gr = stlclo::generate_auto_supports(
@@ -215,6 +459,21 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoSupport
     eng().scene.sync_support_mesh_for(tid, eng().support_settings, &mr);
     std::string out = gr.message + " " + mr.message;
     return env->NewStringUTF(out.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeAutoSupports(JNIEnv* env, jclass, jint preset) {
+    return Java_com_stlclo_android_NativeEngine_nativeAutoSupportsCustom(
+        env, nullptr, preset, 5.0f, 45.0f, 50.0f, 0.5f, 1.2f, 4.2f, JNI_FALSE, JNI_TRUE);
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeClearSupportsSelected(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto* target = eng().scene.resolve_support_target(eng().scene.selected_id());
+    if (!target) return env->NewStringUTF("Select a model first.");
+    eng().scene.push_undo_state("Clear Supports");
+    target->support_pins.clear();
+    eng().scene.sync_support_mesh_for(target->id, eng().support_settings);
+    return env->NewStringUTF("Cleared all supports for selected model.");
 }
 
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeCopySupportsStandalone(JNIEnv* env, jclass) {
@@ -244,7 +503,7 @@ JNIEXPORT jboolean JNICALL Java_com_stlclo_android_NativeEngine_nativeTapManualS
     return eng().viewport.tap_add_support(x, y, eng().support_settings) ? JNI_TRUE : JNI_FALSE;
 }
 
-// --- STL / Blender OBJ I/O & Creality Halot R6 .cxdlpv4 Slicer ---
+// --- STL / Blender OBJ I/O & Halot R6 Slicer ---
 
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeImportModel(JNIEnv* env, jclass, jstring jpath) {
     std::lock_guard<std::mutex> lk(eng().mtx);
@@ -306,8 +565,9 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeExportObj(J
                               std::to_string(r.output_triangles) + " tris)").c_str());
 }
 
-JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeSliceHalotR6(
-    JNIEnv* env, jclass, jstring jOutPath, jfloat layerH, jfloat expS, jfloat botExpS, jint botLayers)
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeSliceHalotR6Full(
+    JNIEnv* env, jclass, jstring jOutPath, jfloat layerH, jfloat expS, jfloat botExpS,
+    jint botLayers, jfloat lightOffS, jfloat liftH, jfloat liftSpd)
 {
     std::lock_guard<std::mutex> lk(eng().mtx);
     std::string out_path = jstr_to_std(env, jOutPath);
@@ -319,10 +579,13 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeSliceHalotR
             mats.push_back(o.world_matrix());
         }
     }
-    eng().slice_settings.layer_height_mm = layerH;
-    eng().slice_settings.normal_exposure_s = expS;
-    eng().slice_settings.bottom_exposure_s = botExpS;
-    eng().slice_settings.bottom_layer_count = static_cast<uint32_t>(std::max(0, botLayers));
+    eng().slice_settings.layer_height_mm    = std::clamp(layerH, 0.01f, 0.20f);
+    eng().slice_settings.normal_exposure_s  = std::clamp(expS, 0.3f, 30.0f);
+    eng().slice_settings.bottom_exposure_s  = std::clamp(botExpS, 5.0f, 120.0f);
+    eng().slice_settings.bottom_layer_count = static_cast<uint32_t>(std::clamp<int>(botLayers, 0, 20));
+    eng().slice_settings.light_off_delay_s  = std::clamp(lightOffS, 0.0f, 20.0f);
+    eng().slice_settings.lift_height_mm     = std::clamp(liftH, 2.0f, 20.0f);
+    eng().slice_settings.lift_speed_mm_m    = std::clamp(liftSpd, 20.0f, 300.0f);
 
     stlclo::SlicedJob job;
     auto sr = stlclo::slice_meshes_for_halot_r6(meshes, mats, eng().slice_settings, job);
@@ -331,8 +594,74 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeSliceHalotR
     return env->NewStringUTF(wr.message.c_str());
 }
 
-JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateResinExposure(
-    JNIEnv* env, jclass, jint resinType, jfloat densityGml, jint pigment, jfloat layerH)
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeSliceHalotR6(
+    JNIEnv* env, jclass, jstring jOutPath, jfloat layerH, jfloat expS, jfloat botExpS, jint botLayers)
+{
+    return Java_com_stlclo_android_NativeEngine_nativeSliceHalotR6Full(
+        env, nullptr, jOutPath, layerH, expS, botExpS, botLayers,
+        eng().slice_settings.light_off_delay_s,
+        eng().slice_settings.lift_height_mm,
+        eng().slice_settings.lift_speed_mm_m);
+}
+
+// --- Expanded Estimate, Anti-Snap Supports & Structural Strength JSON Calculators ---
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeGetPrintEstimateJson(
+    JNIEnv* env, jclass, jfloat layerH, jfloat expS, jfloat botExpS, jint botLayers,
+    jfloat lightOffS, jfloat liftH, jfloat liftSpd, jfloat densityGml, jfloat costPerLiter)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto cfg = eng().slice_settings;
+    if (layerH > 0.005f) cfg.layer_height_mm = std::clamp(layerH, 0.01f, 0.20f);
+    if (expS > 0.1f)     cfg.normal_exposure_s = expS;
+    if (botExpS > 0.5f)  cfg.bottom_exposure_s = botExpS;
+    if (botLayers >= 0)  cfg.bottom_layer_count = static_cast<uint32_t>(botLayers);
+    if (lightOffS >= 0.0f) cfg.light_off_delay_s = lightOffS;
+    if (liftH > 0.5f)    cfg.lift_height_mm = liftH;
+    if (liftSpd > 5.0f)  cfg.lift_speed_mm_m = liftSpd;
+    if (densityGml > 0.5f) cfg.resin_density_g_ml = densityGml;
+    if (costPerLiter >= 0.0f) cfg.resin_cost_per_liter = costPerLiter;
+
+    std::vector<const stlclo::Mesh*> meshes;
+    std::vector<stlclo::Mat4> mats;
+    std::vector<bool> is_sup;
+    for (const auto& o : eng().scene.objects()) {
+        if (o.visible && !o.mesh.empty()) {
+            meshes.push_back(&o.mesh);
+            mats.push_back(o.world_matrix());
+            is_sup.push_back(o.is_support_mesh);
+        }
+    }
+    auto est = stlclo::estimate_halot_r6_print(meshes, mats, is_sup, cfg);
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"hasGeometry\":" << (est.has_geometry ? "true" : "false") << ","
+       << "\"fitsHalotR6\":" << (est.fits_halot_r6 ? "true" : "false") << ","
+       << "\"sizeX\":" << est.size_mm.x << ",\"sizeY\":" << est.size_mm.y << ",\"sizeZ\":" << est.size_mm.z << ","
+       << "\"totalLayers\":" << est.total_layers << ","
+       << "\"bottomLayers\":" << est.bottom_layers << ","
+       << "\"normalLayers\":" << est.normal_layers << ","
+       << "\"bottomExpS\":" << est.bottom_exposure_total_s << ","
+       << "\"normalExpS\":" << est.normal_exposure_total_s << ","
+       << "\"lightOffS\":" << est.light_off_total_s << ","
+       << "\"zMotionS\":" << est.z_motion_total_s << ","
+       << "\"totalTimeS\":" << est.total_print_time_s << ","
+       << "\"modelMl\":" << est.model_volume_ml << ","
+       << "\"supportMl\":" << est.support_volume_ml << ","
+       << "\"washLossMl\":" << est.wash_loss_ml << ","
+       << "\"totalMl\":" << est.total_resin_ml << ","
+       << "\"weightG\":" << est.total_weight_g << ","
+       << "\"cost\":" << est.estimated_cost << ","
+       << "\"bottlePct\":" << est.bottle_percent
+       << "}";
+    return env->NewStringUTF(ss.str().c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateResinExposureJson(
+    JNIEnv* env, jclass, jint resinType, jfloat densityGml, jint pigment,
+    jfloat layerH, jfloat tempC, jfloat uvMw, jboolean applyToSlicer)
 {
     std::lock_guard<std::mutex> lk(eng().mtx);
     stlclo::ResinExposureInput in;
@@ -341,35 +670,56 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateRes
     in.resin_density_g_ml = (densityGml > 0.5f)
         ? densityGml
         : stlclo::get_resin_chemistry_profile(in.resin_type).ref_density_g_ml;
-    in.layer_height_mm = layerH;
+    in.layer_height_mm     = std::clamp(layerH, 0.01f, 0.20f);
+    in.ambient_temp_c      = std::clamp(tempC, 12.0f, 38.0f);
+    in.uv_intensity_mw_cm2 = std::clamp(uvMw, 2.0f, 12.0f);
     auto sb = eng().scene.scene_bounds();
     if (sb.valid()) in.model_footprint_mm2 = sb.size().x * sb.size().y;
 
     auto e = stlclo::estimate_resin_exposure(in);
-    eng().slice_settings.resin_density_g_ml = in.resin_density_g_ml;
-    eng().slice_settings.normal_exposure_s  = e.recommended_normal_exposure_s;
-    eng().slice_settings.bottom_exposure_s  = e.recommended_bottom_exposure_s;
-    eng().slice_settings.bottom_layer_count = e.recommended_bottom_layers;
-    eng().slice_settings.light_off_delay_s  = e.recommended_light_off_s;
-    eng().slice_settings.lift_height_mm     = e.recommended_lift_height_mm;
-    eng().slice_settings.lift_speed_mm_m    = e.recommended_lift_speed_mm_m;
+    if (applyToSlicer != JNI_FALSE) {
+        eng().slice_settings.layer_height_mm    = in.layer_height_mm;
+        eng().slice_settings.resin_density_g_ml = in.resin_density_g_ml;
+        eng().slice_settings.normal_exposure_s  = e.recommended_normal_exposure_s;
+        eng().slice_settings.bottom_exposure_s  = e.recommended_bottom_exposure_s;
+        eng().slice_settings.bottom_layer_count = e.recommended_bottom_layers;
+        eng().slice_settings.light_off_delay_s  = e.recommended_light_off_s;
+        eng().slice_settings.lift_height_mm     = e.recommended_lift_height_mm;
+        eng().slice_settings.lift_speed_mm_m    = e.recommended_lift_speed_mm_m;
+    }
 
     std::ostringstream ss;
-    ss << stlclo::get_resin_chemistry_profile(in.resin_type).name
-       << " (" << in.resin_density_g_ml << " g/mL): "
-       << e.recommended_normal_exposure_s << "s normal, "
-       << e.recommended_bottom_exposure_s << "s bottom (" << e.recommended_bottom_layers
-       << "L), light-off " << e.recommended_light_off_s << "s";
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"resinName\":\"" << json_esc(stlclo::get_resin_chemistry_profile(in.resin_type).name) << "\","
+       << "\"density\":" << in.resin_density_g_ml << ","
+       << "\"normalExpS\":" << e.recommended_normal_exposure_s << ","
+       << "\"bottomExpS\":" << e.recommended_bottom_exposure_s << ","
+       << "\"bottomLayers\":" << e.recommended_bottom_layers << ","
+       << "\"lightOffS\":" << e.recommended_light_off_s << ","
+       << "\"liftHeightMm\":" << e.recommended_lift_height_mm << ","
+       << "\"liftSpeedMmM\":" << e.recommended_lift_speed_mm_m << ","
+       << "\"ec\":" << e.effective_ec_mj_cm2 << ","
+       << "\"dp\":" << e.effective_dp_mm << ","
+       << "\"advice\":\"" << json_esc(e.advice) << "\""
+       << "}";
     return env->NewStringUTF(ss.str().c_str());
 }
 
-JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSupportThickness(
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateResinExposure(
+    JNIEnv* env, jclass, jint resinType, jfloat densityGml, jint pigment, jfloat layerH)
+{
+    return Java_com_stlclo_android_NativeEngine_nativeEstimateResinExposureJson(
+        env, nullptr, resinType, densityGml, pigment, layerH, 24.0f, 5.0f, JNI_TRUE);
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSupportThicknessJson(
     JNIEnv* env, jclass, jint resinType, jfloat roomTempC, jint vatFilm, jboolean applyToSelected)
 {
     std::lock_guard<std::mutex> lk(eng().mtx);
     stlclo::SupportThicknessInput in;
     in.resin_type = static_cast<stlclo::ResinType>(std::clamp<int>(resinType, 0, 8));
-    in.room_temp_c = roomTempC;
+    in.room_temp_c = std::clamp(roomTempC, 10.0f, 38.0f);
     in.vat_film = static_cast<stlclo::VatFilmType>(std::clamp<int>(vatFilm, 0, 3));
     in.resin_density_g_ml = eng().slice_settings.resin_density_g_ml;
 
@@ -385,7 +735,7 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSup
     }
 
     auto e = stlclo::estimate_support_thickness(in);
-    if (applyToSelected) {
+    if (applyToSelected != JNI_FALSE) {
         eng().support_settings = e.recommended_settings;
         eng().slice_settings.lift_speed_mm_m        = e.recommended_lift_speed_mm_m;
         eng().slice_settings.bottom_lift_speed_mm_m = e.recommended_bot_lift_speed_m;
@@ -403,28 +753,51 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSup
                          : (e.risk_level == stlclo::SupportRiskLevel::Moderate) ? "MODERATE" : "LOW";
     const auto& rs = e.recommended_settings;
     std::ostringstream ss;
-    ss << "[" << risk_str << " RISK @ " << static_cast<int>(roomTempC) << "C] "
-       << "Tip " << rs.top_diameter_mm << "mm (depth " << rs.contact_depth_mm << "mm), "
-       << "Shaft " << rs.mid_diameter_mm << "mm, Foot " << rs.bottom_diameter_mm << "mm, "
-       << "Density " << static_cast<int>(rs.density_percent) << "%"
-       << (rs.add_raft ? " +Raft" : "")
-       << " | Lift " << e.recommended_lift_height_mm << "mm @ "
-       << static_cast<int>(e.recommended_lift_speed_mm_m) << "mm/m";
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"risk\":\"" << risk_str << "\","
+       << "\"peelMult\":" << e.viscosity_peel_multiplier << ","
+       << "\"peelForceN\":" << e.estimated_peel_force_n << ","
+       << "\"tipCapN\":" << e.single_tip_capacity_n << ","
+       << "\"minPins\":" << e.min_recommended_pins << ","
+       << "\"tipDia\":" << rs.top_diameter_mm << ","
+       << "\"contactDepth\":" << rs.contact_depth_mm << ","
+       << "\"midDia\":" << rs.mid_diameter_mm << ","
+       << "\"botDia\":" << rs.bottom_diameter_mm << ","
+       << "\"densityPct\":" << rs.density_percent << ","
+       << "\"addRaft\":" << (rs.add_raft ? "true" : "false") << ","
+       << "\"liftH\":" << e.recommended_lift_height_mm << ","
+       << "\"liftSpd\":" << e.recommended_lift_speed_mm_m << ","
+       << "\"lightOff\":" << e.recommended_light_off_s << ","
+       << "\"advice\":\"" << json_esc(e.advice) << "\""
+       << "}";
     return env->NewStringUTF(ss.str().c_str());
 }
 
-JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStructuralStrength(
-    JNIEnv* env, jclass, jint resinType, jint shapeType, jint loadMode, jfloat wallMm, jfloat targetKg)
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimateSupportThickness(
+    JNIEnv* env, jclass, jint resinType, jfloat roomTempC, jint vatFilm, jboolean applyToSelected)
+{
+    return Java_com_stlclo_android_NativeEngine_nativeEstimateSupportThicknessJson(
+        env, nullptr, resinType, roomTempC, vatFilm, applyToSelected);
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStructuralStrengthJson(
+    JNIEnv* env, jclass, jint resinType, jint shapeType, jint loadMode, jint orientMode,
+    jfloat spanMm, jfloat widthMm, jfloat heightMm, jfloat wallMm, jfloat targetKg, jboolean fromSelected)
 {
     std::lock_guard<std::mutex> lk(eng().mtx);
     stlclo::StructuralCalcInput in;
     in.resin_type     = static_cast<stlclo::ResinType>(std::clamp<int>(resinType, 0, 8));
     in.load_mode      = static_cast<stlclo::StructuralLoadMode>(std::clamp<int>(loadMode, 0, 3));
-    in.thickness_mm   = wallMm;
-    in.target_load_kg = targetKg;
+    in.orientation    = static_cast<stlclo::PrintOrientation>(std::clamp<int>(orientMode, 0, 2));
+    in.span_mm        = std::max(2.0f, spanMm);
+    in.width_mm       = std::max(2.0f, widthMm);
+    in.height_mm      = std::max(2.0f, heightMm);
+    in.thickness_mm   = std::max(0.4f, wallMm);
+    in.target_load_kg = std::max(0.05f, targetKg);
 
     const auto* obj = eng().scene.selected();
-    if (obj && !obj->mesh.empty()) {
+    if (fromSelected != JNI_FALSE && obj && !obj->mesh.empty()) {
         auto sz = obj->world_aabb().size();
         in.span_mm   = std::max(2.0f, sz.x);
         in.width_mm  = std::max(2.0f, sz.y);
@@ -433,46 +806,63 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStr
             ? stlclo::guess_structural_shape(obj->name, sz)
             : static_cast<stlclo::StructuralShape>(std::clamp<int>(shapeType, 0, 7));
     } else {
-        in.shape = static_cast<stlclo::StructuralShape>(std::clamp<int>(shapeType, 0, 7));
+        in.shape = static_cast<stlclo::StructuralShape>(std::clamp<int>(shapeType < 0 ? 0 : shapeType, 0, 7));
     }
 
     auto r = stlclo::evaluate_structural_capacity(in);
-    auto r1 = [](float v) { return std::round(v * 10.0f) / 10.0f; };
+    const char* status_str = (r.status == stlclo::StructuralStatus::Pass)     ? "PASS"
+                           : (r.status == stlclo::StructuralStatus::Marginal) ? "MARGINAL" : "FAIL";
+
     std::ostringstream ss;
-    ss << stlclo::structural_shape_name(in.shape) << " | Rec Wall: " << r.recommended_thickness_mm
-       << "mm (Min " << r.min_printable_wall_mm << "mm)\nSafe: "
-       << r1(r.governing_safe_n) << " N (" << r1(r.governing_safe_kg) << " kg) | Break: "
-       << r1(r.governing_ult_n) << " N (" << r1(r.governing_ult_kg) << " kg)\n"
-       << "Bend " << r1(r.safe_bending_kg) << "kg | Comp " << r1(r.safe_compression_kg)
-       << "kg | Tens " << r1(r.safe_tension_kg) << "kg";
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"status\":\"" << status_str << "\","
+       << "\"shapeName\":\"" << json_esc(stlclo::structural_shape_name(in.shape)) << "\","
+       << "\"shapeIdx\":" << static_cast<int>(in.shape) << ","
+       << "\"spanMm\":" << in.span_mm << ",\"widthMm\":" << in.width_mm << ",\"heightMm\":" << in.height_mm << ","
+       << "\"minWallMm\":" << r.min_printable_wall_mm << ","
+       << "\"recWallMm\":" << r.recommended_thickness_mm << ","
+       << "\"sfUsed\":" << r.safety_factor_used << ","
+       << "\"achievedSf\":" << r.achieved_sf << ","
+       << "\"deflectionMm\":" << r.deflection_at_safe_mm << ","
+       << "\"govSafeN\":" << r.governing_safe_n << ",\"govSafeKg\":" << r.governing_safe_kg << ","
+       << "\"govUltN\":" << r.governing_ult_n << ",\"govUltKg\":" << r.governing_ult_kg << ","
+       << "\"bendSafeN\":" << r.safe_bending_n << ",\"bendSafeKg\":" << r.safe_bending_kg << ","
+       << "\"compSafeN\":" << r.safe_compression_n << ",\"compSafeKg\":" << r.safe_compression_kg << ","
+       << "\"tensSafeN\":" << r.safe_tension_n << ",\"tensSafeKg\":" << r.safe_tension_kg << ","
+       << "\"govLabel\":\"" << json_esc(r.governing_mode_label) << "\","
+       << "\"advice\":\"" << json_esc(r.advice) << "\","
+       << "\"curve\":[";
+    for (int i = 0; i < 8; ++i) {
+        if (i > 0) ss << ",";
+        ss << "{\"t\":" << r.curve_thickness_mm[i]
+           << ",\"n\":" << r.curve_safe_n[i]
+           << ",\"kg\":" << r.curve_safe_kg[i] << "}";
+    }
+    ss << "]}";
     return env->NewStringUTF(ss.str().c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStructuralStrength(
+    JNIEnv* env, jclass, jint resinType, jint shapeType, jint loadMode, jfloat wallMm, jfloat targetKg)
+{
+    return Java_com_stlclo_android_NativeEngine_nativeEvaluateStructuralStrengthJson(
+        env, nullptr, resinType, shapeType, loadMode, 1, 50.0f, 30.0f, 30.0f, wallMm, targetKg, JNI_TRUE);
 }
 
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeGetStatusSummary(JNIEnv* env, jclass) {
     std::lock_guard<std::mutex> lk(eng().mtx);
     auto cpu = stlclo::detect_cpu_info();
     auto mem = stlclo::MemoryBudget::query_system_memory();
-
-    std::vector<const stlclo::Mesh*> meshes;
-    std::vector<stlclo::Mat4> mats;
-    std::vector<bool> is_sup;
-    for (const auto& o : eng().scene.objects()) {
-        if (o.visible && !o.mesh.empty()) {
-            meshes.push_back(&o.mesh);
-            mats.push_back(o.world_matrix());
-            is_sup.push_back(o.is_support_mesh);
-        }
-    }
-    auto est = stlclo::estimate_halot_r6_print(meshes, mats, is_sup, eng().slice_settings);
+    const auto* sel = eng().scene.selected();
 
     std::ostringstream ss;
-    ss << "Objects: " << eng().scene.objects().size()
+    ss << "Obj: " << eng().scene.objects().size()
+       << " | Sel: " << (sel ? sel->name : "None")
+       << (eng().scene.selection_count() > 1 ? (" (+" + std::to_string(eng().scene.selection_count() - 1) + ")") : "")
        << " | Tris: " << eng().scene.total_triangles()
-       << " | Est: " << static_cast<int>(est.total_print_time_s / 60.0) << "m, "
-       << static_cast<int>(est.total_resin_ml * 10.0) / 10.0 << " mL"
-       << " | NEON=" << (cpu.has_neon ? "ON" : "OFF")
-       << " (" << cpu.logical_cores << "c)"
-       << " | RAM Avail: " << stlclo::MemoryBudget::format_bytes(mem.available_ram_bytes);
+       << " | NEON " << cpu.logical_cores << "c"
+       << " | RAM: " << stlclo::MemoryBudget::format_bytes(mem.available_ram_bytes);
     return env->NewStringUTF(ss.str().c_str());
 }
 

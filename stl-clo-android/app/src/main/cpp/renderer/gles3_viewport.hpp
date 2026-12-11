@@ -41,6 +41,14 @@ public:
     bool tap_delete_support(float x_px, float y_px, const SupportSettings& cfg);
 
     void set_shading_mode(ShadingMode m) { shading_mode_ = m; }
+    void set_camera_preset(int preset) {
+        switch (preset) {
+        case 1: yaw_deg_ = -90.0f; pitch_deg_ = 0.0f;  break; // Front
+        case 2: yaw_deg_ = 0.0f;   pitch_deg_ = 0.0f;  break; // Right
+        case 3: yaw_deg_ = -90.0f; pitch_deg_ = 88.0f; break; // Top
+        default: yaw_deg_ = -42.0f; pitch_deg_ = 28.0f; break; // Isometric
+        }
+    }
     void set_overhang_highlight(bool enabled, float angle_deg = 45.0f) {
         overhang_highlight_ = enabled;
         overhang_angle_deg_ = angle_deg;
