@@ -1,8 +1,10 @@
-# SandyR6 v0.3 Code Walkthrough — `08`: Unit Tests & AVX Benchmarks
+# SandyR6 v0.6rc Code Walkthrough — `08`: Automated Test & Benchmark Suites
 
-This guide provides a complete, sequential, line-by-line technical walkthrough of SandyR6 v0.3's standalone headless test and benchmark suite:
+This guide provides a complete, sequential technical walkthrough of SandyR6's standalone headless test and benchmark suites:
 
-- [`tests/test_core.cpp`](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp) (lines 1–701)
+- [`tests/test_core.cpp`](../../tests/test_core.cpp) (all **23 core unit tests** covering geometry, AVX 1.0 parity, Halot R6 slicing, supports, all 5 Engineering Lab engines, and 3D UV light simulation)
+- [`sandyr6-companion/tests/test_companion.cpp`](../../sandyr6-companion/tests/test_companion.cpp) (6 offline WiFi, RFC 6455 WebSocket, DES auth, `qCompress` upload & `.cxdlpv4` integrity tests)
+- [`sandyr6-android/app/src/main/cpp/tests/test_android_core.cpp`](../../sandyr6-android/app/src/main/cpp/tests/test_android_core.cpp) (Android NEON-refactored core verification suite)
 
 Every single line from line 1 to line 701 is covered below, building from C fundamentals (macros, `FILE*` I/O, `setlocale`, floating-point tolerances, pointers, threads, and lock-free CAS loops) to how the suite verifies every subsystem of `sandyr6_core`.
 
@@ -180,6 +182,34 @@ Verifies all 6 v0.3 shape-sculpting and array operations:
 - **Lines 668–673 (5. Wave & Organic Noise Displacement):** Applies fluted wave displacement (`organic = false, seed = 42`) and verifies X extent expanded beyond `30.5 mm` (from 30.0 mm), then applies organic 3D noise (`organic = true, seed = 99`) and verifies the mesh stays watertight.
 - **Lines 675–683 (6. Radial Array):** Clones a `4×6×10 mm` box 6 times at radius 15 mm around Z (`axis = 2`). Checks `ar.ok`, exact 6× triangle multiplication (`tooth_tris * 6`), and rotational symmetry (`size().x ≈ size().y` within 3 mm).
 
-### Lines 686–701: `main()` — Test Runner Entry Point
-- **Lines 686–698:** Invokes all 12 test functions sequentially in dependency order (low-level CPU/RAM → primitives → AVX transform/raycast → STL I/O → modifiers & CSG → Scene undo & benchmark → Halot R6 slicer → Chitubox supports → print estimator → mm scaling & fit → Blender OBJ & locale safety → v0.3 sculpting). Any failed `CHECK(...)` immediately aborts with exit code `1`.
-- **Lines 699–701:** If all 12 suites succeed, prints `"ALL TESTS PASSED!\n"` to `std::cout` and returns `0` to the OS / CTest.
+### Lines 686–701 (v0.3 Baseline) & Expanded Tests 13–23 (v0.3-r0 → v0.6rc)
+
+Since v0.3, `tests/test_core.cpp` expanded to **23 sequential test suites** (all executed in `main()`):
+
+| Test # | Function Name | What It Proves (Why It Exists) |
+|---|---|---|
+| **13** | `test_copy_cut_paste_clipboard()` | Verifies Copy / Cut / Paste / Paste-In-Place / Duplicate and single-step Undo/Redo memory safety. |
+| **14** | `test_v03r1_raycast_and_balanced_supports()` | Verifies watertight `1e-5f` triangle-edge raycasting, plateau BFS island merging (prevents flat-bottom pin spam), monotonic `density_percent` scaling, and balanced pin counts on the real 24,576-triangle Blender keycap OBJ. |
+| **15** | `test_multi_select_operations()` | Verifies multi-selection (`toggle_selected`, `select_all`, `invert_selection`), combined group AABB, and atomic multi-object Copy/Cut/Paste/Duplicate/Delete + Undo. |
+| **16** | `test_auto_copy_fill_and_grid()` | Verifies Halot R6 `FillBuildPlate` packing (18 keycaps), 90° Z auto-rotation detection (12 → 14 bars), 2×2 custom Grid with cloned resin supports, FixedCount, and single-step Undo. |
+| **17** | `test_v03r2_save_stl_and_obj()` | Verifies full multi-object Binary STL, ASCII STL, Z-Up OBJ, and Blender Y-Up OBJ save/reload roundtrips. |
+| **18** | `test_v04_monotonic_revision_and_live_sync()` | Proves `Mesh::revision` (`std::atomic<uint64_t>`) **never collides** across support add/delete, Planar Cut, Repair, Radial Array, or Undo/Redo, and verifies `Scene::translate_supports_xy()` moves pins + `[Supports]` VBO vertices in lockstep. |
+| **19** | `test_standalone_support_copy_and_repair()` | Verifies cloning `[Supports]` into an independent unlocked mesh (`copy_supports_as_standalone`) and 1-click unified `merge_and_repair_selected()` into a single watertight solid resting on `Z = 0`. |
+| **20** | `test_avx_resin_exposure_estimator()` | Compares 8-wide AVX 1.0 `avx_eval_jacobs_exposure_curve()` against exact scalar `std::exp()` on `count = 11` (8 SIMD lanes + 3 scalar tail) within `5e-4` relative error; verifies resin chemistry ordering, density/pigment/temp sensitivity, 11 Creality presets, `30% PLA / 70% Standard` Beer–Lambert & Grunberg–Nissan blend, and worn FEP / aged LCD UV attenuation. |
+| **21** | `test_anti_snap_support_thickness()` | Compares 8-wide AVX 1.0 `avx_eval_support_thickness_curve()` against scalar `exp`/`sqrt` within `5e-4`; verifies room-temp thickening, vat film ordering (`ACF < nFEP < FEP < Worn FEP`), Creality presets, weight-invariant `%` blend normalization (`3:7 == 30:70`), and all 13 physical factors (hollow suction cups, tilt angle, lift speed, FEP age, exposure margin, pigment, humidity, layer height, light-off rest). |
+| **22** | `test_structural_thickness_and_load_capacity()` | Verifies 8-wide AVX 1.0 `avx_eval_structural_load_curve()` across all 5 formula kernels, exact closed-form 3-point bending (`234 N` ultimate / `93.6 N` safe), 4× cantilever ratio, inverse bisection self-consistency, all 8 geometric shapes, Creality presets, `%` blend, Green/Standard/Heat/Over-Cured states, Sustained Creep, near-HDT softening, cold-vat micro-void knockdown, and Impact ductility. |
+| **23** | `test_post_cure_time_engine()` | Compares 8-wide AVX 1.0 `avx_eval_post_cure_curve()` against exact scalar formula (`1e-4`), verifies Creality resin cure-dose ordering, `30% PLA / 70% Std` blend, Water-Submerged < Dry Air < Manual Flip, **Water-Washable water-submerged HIGH risk hazard**, UV station irradiance scaling, Dark vs. Clear yellowing, and model-aware $2V/A$ thickness (thin 1.5 mm plate vs. thick 30 mm cube staged 3-cycle schedule + hollow interior UV flag). |
+| **24** | `test_uv_light_source_simulator()` | Verifies inverse-square distance scaling, top-lit cube shadow coverage (`66.7%` static), foil bounce lift (`30%` vs `0%`), 360° turntable shadow reduction (`66.7% -> 16.7%`), concave torus AVX 1.0 self-shadow occlusion (`shadows ON < shadows OFF`), and coupling with Post-Cure's **DIY 405nm LED Lamp** mode. |
+
+### Companion & Android Host Test Suites
+- **`sandyr6_companion_unit_tests`** (`sandyr6-companion/tests/test_companion.cpp`): Tests strict RFC-1918 local-LAN blocking, `.cxdlpv4` RGB565/RLE decode & offline patch CRC preservation, real loopback RFC 6455 WebSocket + HTTP upload + job/jog control, live zero-upload telemetry & parameter sync, real Halot R6 firmware quirks (DES token, binary+NUL JSON, stringified ints), and `compress=true` chunked upload negotiation (`Qt qCompress`, Raw zlib, Gzip).
+- **`android_core_tests`** (`sandyr6-android/app/src/main/cpp/tests/test_android_core.cpp`): Compiles and executes the exact Android NEON-refactored core (`sandyr6_android_core`) directly on the Linux host with zero Qt/Wayland dependencies, testing primitives, STL/OBJ, `.cxdlpv4` slicing, Anti-Snap v2, Exposure v2, Strength v2, Post-Cure Engine, and the 3D UV Light Source Simulator.
+
+### How to Add Your Own Unit Test
+1. Write a new `void test_my_feature() { ... CHECK(...); std::cout << "[PASS] ...\n"; }` function right above `int main()` in `tests/test_core.cpp`.
+2. Call `test_my_feature();` inside `main()`.
+3. Run:
+   ```bash
+   cmake --build build --target sandyr6_tests -j4
+   ctest --test-dir build --output-on-failure -V
+   ```

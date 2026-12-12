@@ -1,8 +1,8 @@
-# SandyR6 v0.5 — Complete Beginner's Guide to 3D Modeling & User Manual
+# SandyR6 v0.6rc — Complete Beginner's Guide to 3D Modeling & User Manual
 
-Welcome to **SandyR6**! Whether you have **zero prior 3D modeling experience** or you already design functional parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, deformer, sculpt tool, Boolean operation, strength calculator, support tool, and Creality Halot R6 slicer feature** in the program.
+Welcome to **SandyR6 v0.6rc** (formerly STL-CLO)! Whether you have **zero prior 3D modeling experience** or you already engineer load-bearing parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, deformer, sculpt tool, Boolean operation, Resin & Engineering Lab physics engine, Chitubox-style support workflow, Creality Halot R6 `.cxdlpv4` slicer feature, and Offline Companion WiFi controller** in the suite.
 
-SandyR6 is a native C++20 3D CAD modeler, mesh sculptor, structural strength estimator, Chitubox-style resin support generator, and **Creality Halot R6 (`.cxdlpv4`)** slicer engineered for fast, deterministic performance on Linux (**Manjaro / Wayfire Wayland**, Intel Core i5-2520M AVX 1.0, 10 GB DDR3 RAM) with a detached native **Android ARM64 NEON** companion app for the **vivo V60 Lite 5G**.
+SandyR6 is a native C++20 3D CAD modeler, mesh sculptor, 5-engine resin physics lab, Chitubox-style support generator, **Creality Halot R6 (`.cxdlpv4`)** slicer, and **100% offline local-WiFi printer companion** (`sandyr6-companion`). It is engineered for fast, deterministic performance on Linux (**Manjaro / Wayfire Wayland**, Intel Core i5-2520M AVX 1.0, 10 GB DDR3 RAM) alongside detached native **Android ARM64 NEON** apps (`sandyr6-v0.6rc-arm64-v8a.apk` & `sandyr6-companion-v0.6rc-arm64-v8a.apk`) tuned for the **vivo V60 Lite 5G**.
 
 ---
 
@@ -22,19 +22,25 @@ SandyR6 is a native C++20 3D CAD modeler, mesh sculptor, structural strength est
 9. [Boolean CSG Transforms: Combining & Carving Shapes (`A op B`)](#9-boolean-csg-transforms-combining--carving-shapes-a-op-b)
 
 ### Part III — Step-by-Step Beginner Projects
-10. [Three Guided Projects (From Zero to Print-Ready `.cxdlpv4`)](#10-three-guided-projects-from-zero-to-print-ready-cxdlpv4)
+10. [Three Guided Projects (From Zero to Printed & Post-Cured Halot R6 Part)](#10-three-guided-projects-from-zero-to-printed--post-cured-halot-r6-part)
 
-### Part IV — Production, Engineering Calculators & Printing Reference
+### Part IV — Production Tools, Resin & Engineering Lab, Slicing & Companion
 11. [Clipboard, Duplicate & Auto Copy (Fill Build Plate)](#11-clipboard-duplicate--auto-copy-fill-build-plate)
 12. [Opening, Saving & Exporting `.stl` and Blender `.obj` Files](#12-opening-saving--exporting-stl-and-blender-obj-files)
-13. [Chitubox-Style Resin Supports & Anti-Snap Thickness Calculator](#13-chitubox-style-resin-supports--anti-snap-thickness-calculator)
-14. [Print Time, Resin & AVX Exposure Estimator (`Estimate` Tab)](#14-print-time-resin--avx-exposure-estimator-estimate-tab)
-15. [Structural Thickness & Load Capacity Calculator (`Strength` Tab — Newtons & kg)](#15-structural-thickness--load-capacity-calculator-strength-tab--newtons--kg)
+13. [Chitubox-Style Resin Supports (`Supports` Tab)](#13-chitubox-style-resin-supports-supports-tab)
+14. [Resin & Engineering Lab (`F6`) — Complete Guide to All 5 Physics Tabs](#14-resin--engineering-lab-f6--complete-guide-to-all-5-physics-tabs)
+    - [14.1 Tab 1 — Anti-Snap Engine v2 (Creality Resins, `%` Blend Mixer & 13 Physical Factors)](#141-tab-1--anti-snap-engine-v2-creality-resins--blend-mixer--13-physical-factors)
+    - [14.2 Tab 2 — Exposure Time v2 (Jacobs' Working Curve, FEP/LCD Aging & Calibration)](#142-tab-2--exposure-time-v2-jacobs-working-curve-feplcd-aging--calibration)
+    - [14.3 Tab 3 — Structural Strength v2 (8 Figures, Newtons & kg, Post-Cure, Creep & HDT)](#143-tab-3--structural-strength-v2-8-figures-newtons--kg-post-cure-creep--hdt)
+    - [14.4 Tab 4 — Average Post-Cure Time Engine (Auto Geometry, Cure Methods & Safe Window)](#144-tab-4--average-post-cure-time-engine-auto-geometry-cure-methods--safe-window)
+    - [14.5 Tab 5 — 3D UV Light Source Simulator (405 nm Raycast Heatmap & DIY Lamp Sync)](#145-tab-5--3d-uv-light-source-simulator-405-nm-raycast-heatmap--diy-lamp-sync)
+15. [Print Time, Resin Volume & Cost Estimator (`Print Est.` Tab)](#15-print-time-resin-volume--cost-estimator-print-est-tab)
 16. [Creality Halot R6 Slicer (`.cxdlpv4`)](#16-creality-halot-r6-slicer-cxdlpv4)
-17. [3D Print Diagnostics, Repair & 10 GB RAM Budget](#17-3d-print-diagnostics-repair--10-gb-ram-budget)
-18. [Android Companion App (vivo V60 Lite 5G)](#18-android-companion-app-vivo-v60-lite-5g)
-19. [Complete Keyboard & Mouse Shortcut Reference](#19-complete-keyboard--mouse-shortcut-reference)
-20. [Troubleshooting & FAQ](#20-troubleshooting--faq)
+17. [SandyR6 Companion (Desktop & Android) — 100% Offline Halot R6 WiFi Control](#17-sandyr6-companion-desktop--android--100-offline-halot-r6-wifi-control)
+18. [3D Print Diagnostics, Repair & 10 GB RAM Budget (`Diag / HW` Tab)](#18-3d-print-diagnostics-repair--10-gb-ram-budget-diag--hw-tab)
+19. [Android Apps (vivo V60 Lite 5G — Modeler & Companion)](#19-android-apps-vivo-v60-lite-5g--modeler--companion)
+20. [Complete Keyboard & Mouse Shortcut Reference](#20-complete-keyboard--mouse-shortcut-reference)
+21. [Troubleshooting & FAQ](#21-troubleshooting--faq)
 
 ---
 
@@ -71,14 +77,21 @@ Think of a printable 3D model like a sealed rubber balloon: if you filled it wit
 - No missing holes ("open boundary edges"), no floating paper-thin flaps ("non-manifold edges"), and no inside-out faces.
 - Check the **`Diag / HW`** tab anytime: a green **`WATERTIGHT / PRINTABLE`** badge means your model is completely ready for 3D printing!
 
-### 1.5 The Golden 3D Modeling Workflow in SandyR6
-Almost every 3D part you will ever design follows this simple pipeline:
+### 1.5 The Golden 3D Modeling & Printing Workflow in SandyR6
+Almost every 3D part you will ever design follows this end-to-end pipeline:
 1. **Start Simple**: Spawn a basic shape (**Primitive**) like a `Box`, `Cylinder`, `Cone`, or `Sphere`.
 2. **Position & Size**: Use **Move / Rotate / Scale** (`Size mm`) to get the rough proportions right.
 3. **Add Detail & Shape**: Use **Subdivide** + **Deformers / Sculpt Tools** (`Taper`, `Bend`, `Twist`, `Bulge`, `Hollow Shell`, `Radial Array`).
 4. **Combine & Carve**: Use **Boolean CSG** (`Union` to weld shapes together, `Subtract` to drill holes/cutouts).
-5. **Check Strength**: Open the **`Strength`** tab to confirm your wall thickness handles your target load in **Newtons (`N`) & kilograms (`kg`)**.
-6. **Prepare to Print**: Add **Resin Supports** (using the **Anti-Snap Thickness** calculator), verify **Exposure** in **`Estimate`**, and slice to **`.cxdlpv4`**!
+5. **Engineer & Prepare (`Resin & Engineering Lab`, `F6`)**:
+   - Check wall thickness & load capacity in **Newtons (`N`) & kilograms (`kg`)** (**`Strength`** tab).
+   - Calculate peel-safe support geometry & lift speed for your exact Creality resin or `%` blend (**`Anti-Snap`** tab).
+   - Generate & tweak supports (**`Supports`** tab).
+   - Compute Jacobs' Working Curve exposure times (**`Exposure Time`** tab).
+6. **Slice, Send & Cure**:
+   - Slice to **`.cxdlpv4`** (**`Halot R6`** tab or `Ctrl+L`).
+   - Send directly to your printer over 100% offline local WiFi and monitor live telemetry with **`sandyr6-companion`**.
+   - Calculate safe UV post-curing time and simulate 405 nm lamp coverage (**`Post-Cure`** & **`UV Simulator`** tabs)!
 
 > **Safety Net — Unlimited Undo (`Ctrl+Z`)!** Every single move, deformer, sculpt, Boolean, support edit, and delete is recorded in Undo history (memory-capped for 10 GB RAM). Never be afraid to experiment — press **`Ctrl+Z`** to step back or **`Ctrl+Shift+Z`** to redo!
 
@@ -87,8 +100,8 @@ Almost every 3D part you will ever design follows this simple pipeline:
 ## 2. System Requirements, Building & Launching
 
 ### Target Hardware
-- **Desktop (`sandyr6`)**: Linux (Manjaro / Wayfire Wayland, automatic X11 fallback), x86-64 CPU with **Intel AVX 1.0 + SSE4.2 + POPCNT** (tuned for **Intel Core i5-2520M Sandy Bridge**, strictly zero AVX2/FMA), **OpenGL 3.3 Core** GPU (Intel HD Graphics 3000+), **10 GB DDR3** RAM budget, Qt 6 + OpenMP.
-- **Android (`sandyr6-v0.5-arm64-v8a.apk` & `sandyr6-companion-v0.5-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
+- **Desktop Suite (`sandyr6` & `sandyr6-companion`)**: Linux (Manjaro / Wayfire Wayland, automatic X11 fallback), x86-64 CPU with **Intel AVX 1.0 + SSE4.2 + POPCNT** (tuned for **Intel Core i5-2520M Sandy Bridge**, strictly zero AVX2/FMA), **OpenGL 3.3 Core** GPU (Intel HD Graphics 3000+), **10 GB DDR3** RAM budget, Qt 6 + OpenMP.
+- **Android Suite (`sandyr6-v0.6rc-arm64-v8a.apk` & `sandyr6-companion-v0.6rc-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
 
 ### Build & Launch (Desktop)
 ```bash
@@ -96,11 +109,15 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 
-# Launch the GUI:
+# Launch the SandyR6 3D Modeler, Engineering Lab & Slicer:
 ./build/sandyr6
 
 # Open an STL or Blender OBJ directly:
 ./build/sandyr6 test-stls/cherry_r1_outemu_components.obj
+
+# Launch the Standalone Offline Halot R6 Companion (optional .cxdlpv4 argument):
+./build/sandyr6-companion
+./build/sandyr6-companion my_print.cxdlpv4
 
 # Headless CLI conversion (Blender OBJ -> STL without opening GUI):
 ./build/sandyr6 --convert-obj-to-stl model.obj model.stl --ascii --y-up --scale 10.0
@@ -110,28 +127,37 @@ ctest --test-dir build --output-on-failure
 
 ## 3. Workspace Tour: Knowing Every Panel
 
-The SandyR6 window is laid out in four clear areas:
+The SandyR6 v0.6rc desktop window is organized into **five clean, dedicated zones** so modeling controls stay uncluttered while deep resin physics engines have room to breathe:
 
 1. **Top Menu Bar & Main Toolbar**:
-   - Menus: `File`, `Edit`, `Add`, `Mesh`, `View`.
-   - Quick buttons: `Save`, `Undo`, `Redo`, Tool modes (`Select`, `Move`, `Rotate`, `Scale`, `+Support`, `-Support`), `Snap 1mm`, Shading dropdown, `Frame All`.
+   - **Menus**: `File`, `Edit`, `Add`, `Mesh`, `View`.
+   - **Quick Buttons**: `New Scene`, `Open / Import STL / OBJ...`, `Save`, `Export Selected STL...`, `Slice for Halot R6 (.cxdlpv4)...`, `Undo`, `Redo`, Tool modes (`Select (Q)`, `Move (G)`, `Rotate (R)`, `Scale (S)`, `+Support (P)`, `-Support`), `Snap 1mm`, Shading dropdown, `Frame All`, and the **`Engineering Lab (F6)`** checkable toggle button.
 2. **Left Dock (`Scene & Primitives`)**:
    - **Add Primitives (mm)**: Enter `X`, `Y`, `Z` sizes in millimeters, then click `Box`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Tube`, `Plate`, or `Custom...` (`Shift+A`).
-   - **Scene Outliner**: Lists every object in your scene with its triangle count, visibility eye/checkbox, and selection tags:
-     - **`[A]`** = Primary selected object (gold highlight)
-     - **`[B]`** = Secondary selected object (cyan highlight — used as the cutter/second operand in Boolean CSG)
-     - **`[*]`** = Additional multi-selected objects (orange highlight)
+   - **Scene Outliner**: Lists every object in your scene with its triangle count, visibility checkbox, and selection tags:
+     - **`[A]`** = Primary selected object (gold bounding box)
+     - **`[B]`** = Secondary selected object (cyan bounding box — used as the cutter/second operand in Boolean CSG)
+     - **`[*]`** = Additional multi-selected objects (orange bounding box)
    - Quick buttons under the Outliner: `Copy`, `Paste`, `Dup`, `Ren` (Rename), `Del` (Delete).
 3. **Center 3D Viewport**:
-   - Interactive OpenGL 3.3 Core 3D canvas displaying your models, the **Creality Halot R6 (`82.62 × 130.56 × 160 mm`)** build envelope (or `220 × 220 mm` generic grid), colored world axes, 3D transform gizmos, red overhang preview, and HUD status.
-4. **Right Dock (`Inspector & Modeling`) — 7 Tabs**:
+   - Interactive OpenGL 3.3 Core 3D canvas displaying your models, the **Creality Halot R6 (`82.62 × 130.56 × 160 mm`)** build envelope (or `220 × 220 mm` generic grid under `View`), colored world axes, 3D transform gizmos, red overhang preview, **live 3D UV Irradiance Heatmap & colorbar legend** (when using the UV Simulator), and HUD status bar.
+4. **Right Dock (`Inspector & Modeling`) — 6 Focused Tabs**:
    - **`Transform`**: Move/Rotate/Scale/Size (mm), Lock, Color, Drop to Plate, Apply Transform, Fit to Halot R6, Repair, Merge, Auto Copy.
    - **`Modifiers`**: Mirror, Subdivide, AVX Deformers, Shape Sculpting, Radial Array, Planar Cut, Boolean CSG.
-   - **`Supports`**: Anti-Snap Support Thickness Calculator (Resin & Room Temp), Chitubox Presets, Auto Supports, Manual Add/Delete, Copy Supports as Standalone, Merge & Repair w/ Model.
-   - **`Halot R6`**: Creality Halot R6 `.cxdlpv4` slicer parameters, Slice Preview, Quick Slice & Export, `.cxdlpv4` Verifier.
-   - **`Estimate`**: Live Print Time, Resin Volume/Weight/Cost, Bottle Gauge, and **AVX Jacobs' Working Curve Exposure Estimator**.
-   - **`Strength`**: **Structural Thickness & Load Capacity Calculator** (adequate wall thickness + safe & breaking loads in **Newtons `N`** and **kilograms `kg`**).
-   - **`Diag / HW`**: Watertightness / mesh diagnostics + live CPU AVX / GPU / Wayland / 10 GB DDR3 RAM monitor.
+   - **`Supports`**: Chitubox Presets (`Light`/`Medium`/`Heavy`), quick-jump button to **Anti-Snap Engine**, Z-Lift & Overhang Detection, Pillar Geometry, Structure & Raft toggles, `+ All (Auto Supports)`, Manual Add/Delete, Copy Supports as Object, Merge & Repair w/ Model.
+   - **`Halot R6`**: Creality Halot R6 `.cxdlpv4` slicer parameters, Slice & Preview Layers, Quick Slice & Save, `.cxdlpv4` Verifier.
+   - **`Print Est.`**: Live Halot R6 Fit Check, Print Time Breakdown, Resin Volume/Weight/Cost, Bottle Gauge, Wash/Coat Loss %, quick-jump button to **Exposure Time Core**, and Exact Sliced Comparison.
+   - **`Diag / HW`**: Watertightness / mesh diagnostics + live CPU AVX 1.0 / GPU / Wayland / 10 GB DDR3 RAM monitor.
+5. **Bottom Dock (`Resin & Engineering Lab`) — 5 Dedicated Physics Tabs (Toggle via `Engineering Lab (F6)` or `View` menu)**:
+   - A separate, resizable, floating/re-dockable bottom workspace (toggleable anytime via the **`Engineering Lab (F6)`** toolbar button, keyboard **`F6`**, or the `View` / dock menu, and dockable to Bottom, Top, Left, or Right).
+   - Houses **5 synced physics engines** that share your active **Creality Resin Preset** and **Custom `%` Resin Blend** in real time:
+     1. **`Anti-Snap`** — Anti-Snap Support Engine v2 (13 physical factors + `%` blend mixer)
+     2. **`Exposure Time`** — Jacobs' Working Curve v2 (FEP/LCD aging & 8-layer table)
+     3. **`Strength`** — Structural Strength Engine v2 (8 figures, N/kg, post-cure, creep & HDT)
+     4. **`Post-Cure`** — Average Post-Cure Time Engine (auto 3D geometry, cure methods & staged cool-down)
+     5. **`UV Simulator`** — 3D 405 nm UV Light Source Simulator (AVX raycast heatmap & DIY lamp sync)
+
+> **Tip for Laptop Screens**: Press **`F6`** (or click **`Engineering Lab (F6)`** in the toolbar) to collapse the bottom Engineering Lab dock whenever you want maximum vertical 3D viewport height while sculpting, then tap **`F6`** again to bring all 5 calculators right back!
 
 ---
 
@@ -324,7 +350,7 @@ All deformers below use the **`Axis`** dropdown (`X`, `Y`, or `Z` — default `Z
 - **Why it is huge for Resin Printing**:
   1. Cuts liquid resin consumption by **50%–80%**!
   2. Dramatically reduces cross-sectional suction force against the resin vat (preventing prints from snapping off supports!).
-- **Workflow Tip**: Check the **`Strength`** tab first and click **`Send to Hollow Wall`** so your hollow wall is thick enough to handle real loads without warping or cracking. Remember to switch to **`X-Ray`** shading to inspect your hollow wall, and subtract 1–2 small `Cylinder` drain holes at the bottom (via Boolean `Subtract`) so uncured liquid resin can drain out during printing!
+- **Workflow Tip**: Check **`Resin & Engineering Lab -> Strength`** first and click **`Send to Hollow Wall`** so your hollow wall is thick enough to handle real loads without warping or cracking. Remember to switch to **`X-Ray`** shading to inspect your hollow wall, and subtract 1–2 small `Cylinder` drain/vent holes near the lowest point (via Boolean `Subtract`) so uncured liquid resin can drain out during printing and you never form an unvented suction cup!
 
 ### 8.7 Spherize
 - **What it does**: Blends every vertex smoothly from its current shape toward a perfect sphere enclosing the object.
@@ -384,10 +410,10 @@ All deformers below use the **`Axis`** dropdown (`X`, `Y`, or `Z` — default `Z
 
 # Part III — Step-by-Step Beginner Projects
 
-## 10. Three Guided Projects (From Zero to Print-Ready `.cxdlpv4`)
+## 10. Three Guided Projects (From Zero to Printed & Post-Cured Halot R6 Part)
 
 ### Project 1 (Absolute Beginner): Build an Angled Desk Phone Stand
-*Skills practiced: Primitives, Position, Rotate, Scale, Shear/Bend, Boolean Union & Subtract, Drop to Plate.*
+*Skills practiced: Primitives, Position, Rotate, Scale, Boolean Union & Subtract, Drop to Plate.*
 
 1. **Clear the starter scene**: Press **`Ctrl+N`** (`File -> New Scene`).
 2. **Create the flat base**:
@@ -413,7 +439,7 @@ All deformers below use the **`Axis`** dropdown (`X`, `Y`, or `Z` — default `Z
 ---
 
 ### Project 2 (Sculpting & Structural Strength): Load-Bearing Fluted Container
-*Skills practiced: Subdivide, Bulge, Wave Displace, Twist, Strength Calculator (N/kg), Hollow Shell, Planar Cut.*
+*Skills practiced: Subdivide, Bulge, Wave Displace, Twist, Engineering Lab Strength v2 (N/kg), Hollow Shell, Planar Cut.*
 
 1. Press **`Ctrl+N`**. Spawn a **`Cylinder`**: `X = 45`, `Y = 45`, `Z = 60 mm`.
 2. Switch to **`Wireframe Overlay`** in the toolbar so you can see the triangles.
@@ -423,36 +449,53 @@ All deformers below use the **`Axis`** dropdown (`X`, `Y`, or `Z` — default `Z
    - Mode = `Wave (Fluted)`, `Amp = 1.2 mm`, `Freq = 12` → click **`Displace`**.
    - `Twist Angle = 45°` → click **`Twist`**.
    - Switch shading back to **`Solid Smooth`** — admire your sculpted ribbed vessel!
-6. **Check Adequate Wall Thickness in Newtons & Kilograms (`Strength` Tab)**:
-   - Open the **`Strength`** tab.
-   - Select your **Resin Type** (e.g., `ABS-Like`), click **`Read Dimensions From Selected Model`**, choose `Hollow Tube / Pipe / Sleeve`, set Target Load = **`3.0 kg`** (`29.4 N`), and inspect the recommended wall thickness (e.g., **`2.0 mm`**).
+6. **Check Adequate Wall Thickness in Newtons & Kilograms (`Resin & Engineering Lab -> Strength`)**:
+   - Ensure the bottom **`Resin & Engineering Lab`** dock is visible (press **`F6`** if hidden) and select the **`Strength`** tab.
+   - Select your **Creality Resin** (e.g., `Creality ABS-Like 2.0 Tough (~500 mPa.s)`), set **Post-Cure State** = `Standard UV Post-Cure (100%)`, **Load Duration** = `Sustained Static Creep (-38%)`, and **Service Temp** = `24 °C`.
+   - Click **`Read Dimensions From Selected Model`**, choose `Hollow Tube / Pipe / Sleeve`, set Target Load = **`3.0 kg`** (`29.4 N`), and read the recommended wall thickness (e.g., **`2.0 mm`**).
    - Click **`Send to Hollow Wall`** — this automatically copies the safe wall thickness into `Modifiers -> Hollow Shell`!
 7. **Hollow the container & open the top**:
-   - Open **`Modifiers`** → click **`Hollow Shell`** (uses your exact safe wall thickness!). Switch to **`X-Ray`** shading to see the clean inner wall!
+   - Open **`Modifiers`** → click **`Hollow Shell`** (uses your exact safe wall thickness!). Switch to **`X-Ray`** shading to inspect the clean inner wall!
    - Under **`Planar Cut / Slice`**: Set `Z Plane`, `Pos = 55 mm`, **uncheck** `Keep Above (>=)` (keep the bottom), **uncheck** `Cap Cut Face` (leave top open!) → click **`Execute Planar Cut`**.
    - Click **`Repair & Weld`** and verify **`WATERTIGHT / PRINTABLE`** in **`Diag / HW`**!
 
 ---
 
-### Project 3 (Zero to Real Resin Print): Preparing & Slicing for Creality Halot R6
-*Skills practiced: Anti-Snap Supports (Resin & Room Temp), Manual Support Tweaking, AVX Exposure Estimator, `.cxdlpv4` Slicing.*
+### Project 3 (Complete End-to-End Halot R6 Workflow): Support, Slice, Send Over Offline WiFi & Post-Cure
+*Skills practiced: Anti-Snap v2, Resin Blending, Auto + Manual Supports, Exposure Time v2, `.cxdlpv4` Slicing, SandyR6 Companion Offline WiFi Send & Live Monitoring, Post-Cure Engine & 3D UV Light Source Simulator.*
 
-1. **Tilt to reduce vat suction**: Select your model and rotate it `30°–40°` around `X` or `Y` so no huge flat bottom faces the resin vat parallel.
-2. **Calculate Anti-Snap Support Thickness (`Supports` Tab)**:
-   - At the top of **`Supports`**, pick your **Resin Type** (e.g., `Plant-Based / Eco`), enter your actual **Room Temp** (e.g., `18 °C`), and choose your **Vat Film** (`Standard FEP`, `Aged / Worn FEP`, `nFEP / PFA`, or `ACF`).
-   - Check the **Vat-Stick Risk Badge** and click **`Apply Thickness`** + **`Apply Safe Lift`**.
-3. **Generate & Inspect Supports**:
-   - Click **`+ All (Auto Supports)`** — SandyR6 lifts the model, detects unsupported islands & overhangs, and builds properly thickened pillars, cross-bracing, and raft!
-   - Press **`P`** (`Manual Add Support`): hover over any critical red overhang edge; a **green** preview pillar shows a clean build-plate path — **Left-Click** to reinforce key corners, or **`Ctrl+Left-Click`** to delete an extra pin.
-4. **Estimate Exposure & Print Time (`Estimate` Tab)**:
-   - Verify your **Resin Density (`g/mL`)** from the bottle label and **Pigment / Color**.
-   - Review the **AVX Jacobs' Working Curve** normal & bottom exposure times, then click **`Apply Recommended Exposure to Halot R6`**.
-5. **Slice & Save `.cxdlpv4` (`Halot R6` Tab or `Ctrl+L`)**:
-   - Click **`Slice & Preview Layers...`**, scrub the slider to visually verify supports touch every island cleanly, then click **`Save .cxdlpv4 File...`** and copy it to your Creality Halot R6 USB stick!
+1. **Orient the model to cut vat suction**:
+   - Open your finished model (such as `phone_stand.stl` from Project 1 or any `.stl`/`.obj`).
+   - Select it and rotate **`30°–40°` around X or Y** so no large flat bottom lies parallel to the FEP film.
+   - Click **`Transform -> Fit to Halot R6`** if it needs centering inside `82.62 × 130.56 × 160 mm`.
+2. **Run Anti-Snap Engine v2 (`Resin & Engineering Lab -> Anti-Snap`, `F6`)**:
+   - Choose your bottle under **Creality Resin** (e.g., `Creality Plant-Based PLA (~320 mPa.s)`) — OR check **`Enable Custom Resin Mix (% Blend)`** and click **`30 PLA/70 Std`** if you mix 30% Plant-Based PLA with 70% Standard UV!
+   - Enter your real workshop **Temp / Hum** (e.g., `22 °C` / `45 %RH`), **Vat / FEP Age** (e.g., `Standard FEP`, `20 prints`), **Pigment** (`Standard Gray`), **Cavity / Vent** (`Solid Model` or `Hollow + Drain/Vent Holes`), and **Tilt** (`35 deg tilt`).
+   - Read the **Vat-Stick Risk Badge** and **Top Risk Driver**, then click **`Apply Thickness to Supports`** and **`Apply Safe Lift to Halot R6`**.
+3. **Generate & reinforce supports (`Supports` Tab)**:
+   - Click **`+ All (Auto Supports)`** — SandyR6 lifts the model (`Z = 5.0 mm`), detects islands & overhangs, and builds anti-snap pillars, X-cross-bracing, and a beveled skate raft!
+   - Press **`P`** (`Manual Add Support`) and check the red overhang zones: hover over critical bottom corners until you see a **green** build-plate preview line, then **Left-Click** to reinforce them (or **`Ctrl+Left-Click`** to delete an unneeded pin).
+4. **Calibrate exposure (`Resin & Engineering Lab -> Exposure Time`)**:
+   - Your Creality resin preset (or `%` blend), pigment, temp, humidity, and FEP age are already synced automatically!
+   - Confirm your **UV Intensity** (`5.0 mW/cm²` for Halot R6) and **LCD / UV Age** (`hrs`).
+   - Review the **Jacobs' Working Curve** normal/bottom exposure and click **`Apply Recommended Exposure & Lift to Halot R6`**.
+   - Glance at the **`Print Est.`** tab on the right dock to verify total print time, resin `mL`/`g`, and cost.
+5. **Slice & verify `.cxdlpv4` (`Halot R6` Tab or `Ctrl+L`)**:
+   - Click **`Slice & Preview Layers...`**, scrub through the layers to verify every island sits on a support tip, then click **`Save .cxdlpv4 File...`** (e.g., `phone_stand_r6.cxdlpv4`).
+6. **Beam & monitor 100% offline with `sandyr6-companion`**:
+   - Launch `./build/sandyr6-companion` (or open **SandyR6 Companion** on your Android phone).
+   - Keep **`Strict LAN-Only`** checked, click **`Scan WiFi`** (or type your Halot R6 IP on port `18188`), enter your 1–8 character **HALOT BOX Password**, and click **`Connect`**.
+   - Drag and drop `phone_stand_r6.cxdlpv4` into the left panel — verify the green **`CRC32 OK`** badge and optionally click **`Find Peak Peel Layer`** to double-check suction!
+   - Click **`Send & Start Print`**! Watch the **Hero Print HUD** (`REMAINING TIME`, `CURRENT LAYER`, and remaining-time-referenced `ELAPSED (PRINT)`), the **3D Model Miniature**, and the **Current Layer Slice** track your real print layer-by-layer!
+7. **Post-cure safely (`Post-Cure` & `UV Simulator` Tabs)**:
+   - After washing and thoroughly drying your printed part, click **`Resin & Engineering Lab -> Post-Cure`**.
+   - Your selected 3D model's exact volume, surface area, characteristic thickness ($2V/A$), and self-shadowing complexity ($\Psi$) are read automatically!
+   - If you use a commercial station (like `Creality UW-02 / UW-03`), pick it and read your **Average Cure Time**, **Safe Window**, and flip/cool-down schedule.
+   - If you use a **DIY 405 nm UV LED lamp**, switch to the **`UV Simulator`** tab! Position your virtual 405 nm lamp at `(X, Y, Z)` mm (e.g., `Front 45°`), set its optical wattage (`6.0 W`), beam angle (`±55°`), and foil bounce (`15%`), inspect the live **3D UV Irradiance Heatmap** in the viewport for dark indigo shadow pockets, toggle **`360° Turntable Rotation Avg`** if you use a turntable, and click **`Sync to Post-Cure (DIY UV Lamp)`** for an exact DIY cure timer!
 
 ---
 
-# Part IV — Production, Engineering Calculators & Printing Reference
+# Part IV — Production Tools, Resin & Engineering Lab, Slicing & Companion
 
 ## 11. Clipboard, Duplicate & Auto Copy (Fill Build Plate)
 
@@ -463,7 +506,7 @@ All deformers below use the **`Axis`** dropdown (`X`, `Y`, or `Z` — default `Z
 
 ### Auto Copy / Fill Build Plate (`Ctrl+Shift+D`)
 Open via **`Edit -> Auto Copy / Fill Build Plate...`**, **`Ctrl+Shift+D`**, or **`Transform -> Auto Copy / Fill Plate...`**:
-- **`Auto-Fill Build Plate (Max Fit)`**: Calculates the maximum `(Cols × Rows)` grid fitting inside the Halot R6 (or `220×220 mm`) build plate minus margin — with **`Auto-rotate 90 deg around Z`** automatically testing `0°` vs `90°` to pack more copies!
+- **`Auto-Fill Build Plate (Max Fit)`**: Calculates the maximum `(Cols × Rows)` grid fitting inside the Halot R6 (`82.62 × 130.56 mm`) or `220×220 mm` build plate minus margin — with **`Auto-rotate 90 deg around Z`** automatically testing `0°` vs `90°` to pack more copies!
 - **`Fixed Copy Count (Add N Copies)`**: Adds `1–200` copies in a balanced grid.
 - **`Custom Grid (Cols × Rows)`**: Explicit `X × Y` matrix (`1..32 × 1..32`).
 - Supports multi-selected assemblies and clones/shifts resin supports with every copy in a single Undo step.
@@ -473,7 +516,7 @@ Open via **`Edit -> Auto Copy / Fill Build Plate...`**, **`Ctrl+Shift+D`**, or *
 ## 12. Opening, Saving & Exporting `.stl` and Blender `.obj` Files
 
 ### Opening & Importing
-- **`Ctrl+I` (`Import STL / OBJ...`)**: Auto-detects Binary/ASCII `.stl` (millimeters, vertex-welded, comma-locale safe) and Blender `.obj` (auto-splits `o`/`g` components into separate Outliner objects, triangulates quads & concave n-gons).
+- **`Ctrl+I` (`Open / Import STL / OBJ...`)**: Auto-detects Binary/ASCII `.stl` (millimeters, vertex-welded, comma-locale safe) and Blender `.obj` (auto-splits `o`/`g` components into separate Outliner objects, triangulates quads & concave n-gons).
 - **`Ctrl+O` (`Import Blender OBJ (Options)...`)**: Convert Blender Y-Up → Z-Up (`+90° X`), apply unit scale (`mm ×1`, `cm ×10`, `inches ×25.4`, `meters ×1000`), and choose component split vs merge.
 - **`File -> Convert OBJ to STL...`**: 1-click converter dialog.
 
@@ -485,84 +528,341 @@ Open via **`Edit -> Auto Copy / Fill Build Plate...`**, **`Ctrl+Shift+D`**, or *
 
 ---
 
-## 13. Chitubox-Style Resin Supports & Anti-Snap Thickness Calculator
+## 13. Chitubox-Style Resin Supports (`Supports` Tab)
 
-Switch to the **`Supports`** tab:
-- **Anti-Snap Support Thickness Calculator (Resin & Room Temp, AVX 1.0)**:
-  - Prevents prints from **snapping off supports and sticking to the vat (FEP film)**!
-  - Enter **Resin Type** (synced with `Estimate` & `Strength`), **Room Temp (`10–38 °C`)**, and **Vat Film** (`Standard FEP`, `Aged / Worn FEP`, `nFEP / PFA`, `ACF`).
-  - Auto-measures the selected model's XY footprint, volume, and height, evaluates an **8-wide AVX 1.0** Arrhenius viscosity-peel curve (`14–28 °C`), shows a color-coded **Vat-Stick Risk Badge**, computes adequate tip diameter, contact depth, buckling-safe mid-shaft, foot, brace diameter, density %, 2.2× safety-factor pin minimum, and peel-safe lift speed/height.
-  - **`Apply Thickness`** updates all Support fields AND immediately thickens & rebuilds any existing supports on the selected model (with Undo). **`Apply Safe Lift`** sends the safe peel speeds to the Halot R6 tab.
-- **Presets & Controls**: `Light` / `Medium` / `Heavy`, Z-Lift, Overhang Angle, Base Spacing, Support Density (`10–100%`), Pillar Geometry, `Touch Build Plate Only` (dog-leg routing), `Auto X-Cross-Bracing`, and `Add Beveled Skate Raft`.
-- **Auto Supports (`+ All`)**: Spatial-welded equal-Z plateau BFS island detection + resin cantilever self-support filtering + AVX 1.0 raycast clearance routing.
-- **Manual Add (`P`) & Manual Delete (`-Support`)**: Live routed hover preview (**Green** = plate, **Cyan** = model anchor, **Red** = blocked/too low), click to place, `Ctrl+LMB` to delete nearest pin.
-- **Copy Supports as Object**: Clones the locked `[Supports]` mesh into an independent unlocked editable 3D object (`<Model> Supports (Standalone)`).
-- **Merge & Repair w/ Model**: Unifies a model + its supports (or multi-selected standalone supports + model) and runs `Repair & Weld` into one watertight solid in a single Undo step.
-
----
-
-## 14. Print Time, Resin & AVX Exposure Estimator (`Estimate` Tab)
-
-- **Halot R6 Fit Badge**: Live envelope check against `82.62 × 130.56 × 160 mm`.
-- **Print Time Breakdown**: Bottom exposure, normal exposure, light-off delay, and Z-axis lift/retract/settle motion from active Halot R6 settings.
-- **Resin & Cost Breakdown**: Model vs Supports volume (`mL`, `g`, `%`), Wash/Coat Loss %, Resin Density, Price/L, Bottle Size gauge, and Exact Sliced voxel cross-check.
-- **AVX 1.0 Resin Exposure Estimator (Jacobs' Working Curve)**:
-  - Choose from **9 resin chemistries**, **4 pigments** (*Clear, Light/White, Standard Gray, Dark/Black*), exact **Resin Density (`g/mL`)**, **Resin Temp (`°C`)**, and **UV Intensity (`mW/cm²`)**.
-  - Evaluates $t = (E_c / I_0) \cdot \exp(C_d / D_p)$ 8-wide in Sandy Bridge AVX 1.0 to output recommended Normal/Bottom exposure, Bottom layers, Light-Off delay, Lift speed/height, and an 8-point layer-height calibration curve, with 1-click **`Apply Recommended Exposure to Halot R6`**.
+Switch to the **`Supports`** tab in the right dock to generate, inspect, and manually edit MSLA supports:
+- **Chitubox Presets**: Quick **`Light`** / **`Medium`** / **`Heavy`** starting profiles.
+- **Quick Engineering Jump**: Click **`Open Anti-Snap Engine (Engineering Lab)...`** to jump straight to Tab 1 of the bottom Engineering Lab dock to size supports scientifically for your resin & room temperature.
+- **Overhang Detection & Z-Lift**:
+  - `Z-Lift Height` (`0–40 mm`, default `5.0 mm`) + **`Lift Model`** button.
+  - `Overhang Angle` (`10–80°`, default `45°`), `Base Spacing` (`1.5–25 mm`), `Support Density` (`10–100%`), and **`Highlight Overhangs (Red)`** live shader preview.
+- **Pillar Geometry**: Fine-tune `Top Tip Diam`, `Top Neck Len`, `Contact Depth`, `Mid Shaft Diam`, `Bottom Foot Diam`, and `Bottom Foot H`.
+- **Structure & Build Plate**:
+  - **`Touch Build Plate Only`**: Dog-leg routing around the model so pillars avoid anchoring onto finished cosmetic surfaces.
+  - **`Auto X-Cross-Bracing`**: Connects tall adjacent shafts with diagonal X-braces to stop lateral wobble during vat peel.
+  - **`Add Beveled Skate Raft`**: Adds a chamfered `Z = 0` raft for rock-solid plate adhesion and easy spatula removal.
+- **Auto Supports (`+ All`)**: Spatial-welded equal-Z plateau BFS island detection + resin cantilever self-support filtering + AVX 1.0 raycast clearance routing (preserves existing manual pins!).
+- **Manual Add (`P`) & Manual Delete (`-Support`)**: Live routed hover preview (**Green** = clear to build plate, **Cyan** = model-to-model anchor, **Red** = blocked/too low/upward-facing). Left-click to place; **`Ctrl+LMB`** inside Manual Add deletes the nearest pin.
+- **Standalone & Unify Tools**:
+  - **`Copy Supports as Object`**: Clones the locked `[Supports]` mesh into an independent unlocked editable 3D object (`<Model> Supports (Standalone)`).
+  - **`Merge & Repair w/ Model`**: Unifies a model + its supports (or multi-selected standalone supports + model) and runs `Repair & Weld` into one watertight solid in a single Undo step.
 
 ---
 
-## 15. Structural Thickness & Load Capacity Calculator (`Strength` Tab — Newtons & kg)
+## 14. Resin & Engineering Lab (`F6`) — Complete Guide to All 5 Physics Tabs
 
-Determine **how thick to make a geometric object** and **how much weight/force it can handle in Newtons (`N`) and kilograms (`kg`)**:
-- **9 Post-Cured Resin Profiles**: Flexural, tensile, and compressive strength (MPa), Young's modulus ($E$), elongation, minimum printable anti-warp wall, and recommended safety factor (auto-synced with `Supports` & `Estimate`).
+Press **`F6`** (or click **`Engineering Lab (F6)`** in the top toolbar) to show or hide the dedicated **Resin & Engineering Lab** dock at the bottom of the window.
+
+All **5 tabs** run Sandy Bridge **AVX 1.0** (Desktop) / **ARM64 NEON** (Android) vectorized physics models and **stay automatically synchronized**: selecting a **Creality Resin Preset** or enabling a **Custom `%` Resin Blend** in any tab instantly updates the material chemistry, viscosity, density, strength, and post-cure kinetics across the entire lab!
+
+### 14.1 Tab 1 — Anti-Snap Engine v2 (Creality Resins, `%` Blend Mixer & 13 Physical Factors)
+
+Prevents the #1 resin printing failure: **models snapping off support tips and sticking as flat pancakes on the FEP vat film!**
+
+#### Creality Resin Presets & Custom `%` Resin Blend Mixer
+- **11 Built-In Creality Resin Presets** (plus `Generic Chemistry` fallback with 9 generic types):
+  1. `Creality Standard UV (~280 mPa.s)`
+  2. `Creality Standard Plus Rigid (~350 mPa.s)`
+  3. `Creality Plant-Based PLA (~320 mPa.s)`
+  4. `Creality Water-Washable (~260 mPa.s)`
+  5. `Creality Water-Washable Plus (~280 mPa.s)`
+  6. `Creality ABS-Like (~420 mPa.s)`
+  7. `Creality ABS-Like 2.0 Tough (~500 mPa.s)`
+  8. `Creality 8K High-Precision (~250 mPa.s)`
+  9. `Creality Fast / High-Speed (~85 mPa.s)`
+  10. `Creality Tough / Engineering (~480 mPa.s)`
+  11. `Creality Flexible / Elastomeric (~550 mPa.s)`
+- **Custom `%` Resin Blend Mixer**:
+  - Check **`Enable Custom Resin Mix (% Blend)`** to mix up to **3 Creality resins** by percentage (automatically normalized if percentages don't sum to 100%). For example: **30% Creality Plant-Based PLA + 70% Creality Standard UV** computes blended viscosity (Arrhenius log-mixing), green strength, density, exposure constants, post-cure dose, and mechanical modulus!
+  - **4 Quick-Mix Presets**:
+    - **`30 PLA/70 Std`**: Low-odor, easier-peeling everyday mix.
+    - **`50 PLA/50 Std+`**: Higher rigidity with reduced odor.
+    - **`20 ABS2/80 Std`**: Budget toughness boost for miniatures & thin edges.
+    - **`15 Flx/85 ABS2`**: Classic impact-resistant "drop-proof" tabletop/mechanical blend.
+
+#### The 13 Physical Factors Modeled
+| # | Input / Factor | Where Set | What It Does Physically |
+|---|---|---|---|
+| 1 | **Resin Chemistry / `%` Blend** | `Creality Resin` / Blend Mixer | Sets base viscosity (`mPa·s`), green-state tensile strength (`MPa`), and density (`g/mL`). |
+| 2 | **Room / Vat Temp (`10–38 °C`)** | `Temp / Hum` | Cold resin thickens exponentially (Arrhenius law), multiplying viscous suction against the FEP. |
+| 3 | **Relative Humidity (`20–90 %RH`)** | `Temp / Hum` | High humidity (>65% RH) slightly plasticizes green photopolymer, especially Water-Washable & Plant-Based resins. |
+| 4 | **Vat Release Film** | `Vat / FEP Age` | `Standard FEP` (baseline), `Worn/Cloudy FEP (+24% peel)`, `nFEP / PFA (-18% peel)`, `ACF Matte (-28% peel)`. |
+| 5 | **FEP Age (`0–250 prints`)** | `Vat / FEP Age` | Tracks micro-scratches & stretch that raise adhesion and require taller lift height to peel cleanly. |
+| 6 | **Pigment / Color** | `Pigment` | `Clear / Translucent`, `Light / White`, `Standard Gray`, `Dark / Black` (affects green-state cure depth & tip stiffness). |
+| 7 | **Cavity / Venting** | `Cavity / Vent` | `Solid Model`, `Hollow + Drain/Vent Holes (-22% peel)`, or **`Hollow UNVENTED Suction Cup (+55%!)`** (triggers critical suction warning!). |
+| 8 | **Model Tilt Angle (`0–60°`)** | `Tilt / Exp` | Flat horizontal surfaces (`0–10°`) pull a huge cross-section at once; `30–45°` peels gradually. |
+| 9 | **Exposure Margin (`-25%..+25%`)** | `Tilt / Exp` | Under-exposed prints (`-%`) have soft green support tips that snap easily; over-exposed (`+%`) adhere harder to FEP. |
+| 10 | **Layer Height (`mm`)** | Synced from `Halot R6` tab | Thinner layers cure crisper tips; thicker layers (`0.08–0.10 mm`) carry higher peel volume per step. |
+| 11 | **Active Lift Speed (`mm/min`)** | Synced from `Halot R6` tab | Faster lift spikes hydrodynamic Stefan suction force quadratically in viscous resin. |
+| 12 | **Active Light-Off Rest (`s`)** | Synced from `Halot R6` tab | Short rest times don't let thick resin finish flowing out before UV fires, causing blooming & weak tip necks. |
+| 13 | **Selected 3D Model Geometry** | Auto-measured from Viewport | Automatically measures the selected model's XY footprint (`mm²`), volume (`mL`), Z height (`mm`), and current pin count! |
+
+#### How to Read the Output & Act on It
+- **Vat-Stick Risk Badge**: Color-coded **`LOW`** (green), **`MODERATE`** (amber), **`HIGH SNAP RISK`** (orange), or **`CRITICAL`** (red) with exact peel multiplier (`e.g., 1.85x peel load`).
+- **Top Risk Driver**: Calls out the single biggest culprit (e.g., *Unvented Suction Cup*, *Cold Viscous Resin*, or *Worn FEP*) so you know what to fix first.
+- **Pin Budget & Peel Force**: Compares your placed pins against `Rec. Min Pins` using single-tip green capacity (`N`) vs. estimated layer peel force (`N`) at the target safety factor (`~2.2×`).
+- **AVX Temp Curve `[14/18/22/26 °C]`**: Shows how much thinner your support tips can be (leaving smaller marks!) simply by warming your room or resin vat!
+- **1-Click Actions**:
+  - **`Apply Thickness to Supports`**: Copies recommended tip, contact depth, mid-shaft, foot, brace diameter, density, spacing, bracing, and raft settings into the `Supports` tab — **and immediately thickens & rebuilds existing pins** on your selected model (with full Undo!).
+  - **`Apply Safe Lift to Halot R6`**: Sends the peel-safe lift height, lift speed, bottom lift speed, and light-off rest delay straight to the `Halot R6` slicer tab.
+
+---
+
+### 14.2 Tab 2 — Exposure Time v2 (Jacobs' Working Curve, FEP/LCD Aging & Calibration)
+
+Computes scientifically grounded bottom and normal UV exposure times using **Jacobs' Working Curve**:
+$$t_{\text{exp}} = \frac{E_c}{I_{\text{eff}}} \cdot \exp\!\left(\frac{C_d}{D_p}\right)$$
+
+#### Inputs
+- **Creality Resin / `%` Blend Sync**: Automatically synced with Tab 1 (or check **`Use Active Custom Mix (% Blend from Anti-Snap Tab)`**).
+- **Pigment / Color**: Synced with Anti-Snap (`Clear` cures deeper; `Dark / Black` absorbs 405 nm UV faster, lowering $D_p$ and needing longer exposure).
+- **Resin Density (`g/mL`)**: Auto-populated from the active Creality preset (editable in Generic mode — check your bottle label, typically `1.08–1.20 g/mL`). Also drives exact gram weight in **`Print Est.`**.
+- **Resin Temp (`10–38 °C`)** & **Humidity**: Synced with Anti-Snap; cold resin slows photopolymerization kinetics and needs slightly more exposure + longer Light-Off rest.
+- **UV Intensity (`1.0–20.0 mW/cm²`)**: Default **`5.0 mW/cm²`** (Creality Halot R6 405 nm integral light source). Can also be populated directly from Tab 5's **3D UV Simulator**.
+- **LCD / UV Age (`0–3000 hrs`)** + **FEP Age**: Models real-world optical attenuation (~10% UV decay per `1000` printing hours plus cloudy/worn FEP transmission loss), showing you **Effective UV (`mW/cm²`)** reaching the resin!
+
+#### Outputs & 1-Click Action
+- Shows active resin/blend fluid viscosity (`mPa·s`), density, effective UV, **Recommended Normal Exposure (`s`)**, **Bottom Exposure (`s`) & Bottom Layers**, **Light-Off Delay (`s`)**, **Lift Height & Speed**, Jacobs constants (`Ec`, `Dp`, target cure depth `Cd`), and an **8-layer AVX calibration curve** (`0.02 / 0.03 / 0.05 / 0.08 / 0.10 mm`).
+- Click **`Apply Recommended Exposure & Lift to Halot R6`** to load every single parameter into the `Halot R6` slicer tab in one click!
+
+---
+
+### 14.3 Tab 3 — Structural Strength v2 (8 Figures, Newtons & kg, Post-Cure, Creep & HDT)
+
+Tells you **how thick to make a functional 3D part** and **exactly how much load it handles in Newtons (`N`) and kilograms (`kg`)** before bending too far or snapping.
+
+#### Inputs
+- **Creality Resin / `%` Blend Sync**: Uses full post-cured flexural strength, tensile strength, compressive strength, Young's modulus ($E$), elongation, and **Heat Deflection Temperature (HDT)** for every Creality preset or custom `%` blend!
+- **Post-Cure State**:
+  - `Green / Uncured (~40% strength)` — fresh off the build plate before UV curing.
+  - `Standard UV Post-Cure (100%)` — normal wash & cure baseline.
+  - `Optimal UV + Heat 50 C (+12%)` — peak crosslink density for mechanical parts.
+  - `Over-Cured / Brittle (-10%, +SF)` — warns against brittle fracture & increases required safety factor!
+- **Load Duration**:
+  - `Short-Term / Momentary (100%)` — brief lift or test load.
+  - `Sustained Static Creep (-38%)` — shelves, hooks, and brackets holding weight 24/7 (photopolymers slowly creep under constant load!).
+  - `Cyclic / Repeated Flex (-42%)` — clips, hinges, latches, and vibrating mounts (fatigue derating).
+  - `Impact / Drop Shock (Ductility)` — penalizes brittle rigid resins and rewards high-elongation blends like `15 Flx/85 ABS2`!
+- **Service Temp (`0–75 °C`)**: Compares operating temperature (e.g., `55 °C` inside a parked car) against the resin's **HDT** and applies thermal softening derating automatically!
 - **8 Geometric Figures**:
   1. `Flat Plate / Beam / Shelf` (3-point bending & axial)
-  2. `Cantilever Arm / L-Bracket` (fixed-end bending — 4× higher stress than 3-point beam)
-  3. `Hollow Box / Enclosure` (clamped panel bending & perimeter wall buckling)
+  2. `Cantilever Arm / L-Bracket` (fixed-end bending — 4× higher stress than a supported beam!)
+  3. `Hollow Box / Enclosure` (clamped panel bending & wall buckling)
   4. `Solid Cylinder / Rod / Pin` (diameter bending & Euler column buckling)
-  5. `Hollow Tube / Pipe / Sleeve` (annular section modulus & local thin-wall buckling)
+  5. `Hollow Tube / Pipe / Sleeve` (annular section modulus & thin-wall local buckling)
   6. `Cone / Frustum / Tapered Post` (tapered bending & axial crushing)
-  7. `Hollow Sphere / Dome / Shell` (knockdown Zoelly thin-shell buckling & membrane yield)
+  7. `Hollow Sphere / Dome / Shell` (Zoelly thin-shell buckling & membrane yield)
   8. `Torus / Ring / Handle` (Castigliano curved-beam ring pull/crush)
-- **Linked Target Load (`kg` ↔ `N`)**: Type in either kilograms or Newtons (`1 kg = 9.80665 N`), pick Loading Mode (`Bending`, `Compression`, `Tension`, `Combined Worst-Case`) and Print Orientation (`XY 100%`, `45° 92%`, `Z 82%`).
-- **Results & 1-Click CAD Sync**: Shows `ADEQUATE / MARGINAL / UNDER-THICK` badge, **Adequate Recommended Thickness (`mm`)**, **Safe & Breaking loads in `N` and `kg`** across all 3 loading modes, elastic deflection (`mm`), and an 8-point **AVX 1.0** thickness-vs-load curve. Use **`Read Dimensions From Selected Model`**, **`Use Recommended Thickness`**, or **`Send to Hollow Wall`**.
+- **Load Mode & Orientation**: Choose `Bending / Flexural`, `Compression / Buckling`, `Axial Tension / Pull`, or `Combined Worst-Case`, plus print orientation (`XY In-Plane 100%`, `Angled 45 deg 92%`, `Z Across Layers 82%`).
+- **Dimensions (`L / W(D) / H`), `Wall / SF`, and Linked Target Load (`kg` ↔ `N`)**: Typing in either kilograms or Newtons (`1 kg = 9.80665 N`) updates the other instantaneously.
+
+#### Outputs & 1-Click CAD Actions
+- **Status Badge**: **`ADEQUATE`** (green), **`MARGINAL`** (amber), or **`UNDER-THICK / WOULD BREAK`** (red).
+- **Headline & Breakdown**: Displays **Adequate Thickness (`mm`)**, minimum anti-warp printable wall, **Safe & Breaking Loads in `N` and `kg`** across Bending, Compression, and Tension, elastic deflection (`mm`), achieved vs. target Safety Factor, real-world combined derating `%`, and an **AVX Thickness Curve**.
+- **3 Time-Saving CAD Buttons**:
+  - **`Read Dimensions From Selected Model`**: Auto-detects the shape type and fills `L / W / H` & initial wall thickness straight from your selected 3D model!
+  - **`Use Recommended Thickness`**: Sets the calculator's Wall spinbox to the exact adequate thickness so you can inspect the updated safety margin and deflection.
+  - **`Send to Hollow Wall`**: Copies the recommended safe wall thickness straight into **`Modifiers -> Hollow Shell`**!
+
+---
+
+### 14.4 Tab 4 — Average Post-Cure Time Engine (Auto Geometry, Cure Methods & Safe Window)
+
+Under-cured resin stays tacky, weak, and skin-irritating; over-cured resin turns brittle, warps, cracks, or yellows. Tab 4 calculates the **exact safe post-cure time** for your specific 3D model, resin, and UV lamp!
+
+#### Inputs
+- **Creality Resin / `%` Blend & Pigment**: Synced with the lab (`Clear` cures fast but yellows easily; `Dark / Black` needs `+28%` longer cure time to penetrate deeper).
+- **UV Cure Source (6 Presets + Custom `mW/cm²`)**:
+  - `Creality UW-02 / UW-03 (22 mW/cm²)`
+  - `Standard 405nm Station (14 mW/cm²)`
+  - `Compact / Budget UV Box (8 mW/cm²)`
+  - **`DIY 405nm LED Lamp (4.5 mW/cm²)`** — *auto-links live with Tab 5's 3D UV Simulator!*
+  - `Direct Sunlight (~3.5 mW/cm²)`
+  - `Custom UV Irradiance` (`0.5–150 mW/cm²`)
+- **Cure Method (4 Modes)**:
+  - **`Dry Air (Rotating Turntable)`**: Standard everyday curing.
+  - **`Submerged in Water (O2-Free, Faster & Tack-Free)`**: Eliminates oxygen inhibition on the surface for a silky, zero-tack finish in less time!
+    > **Automatic Water-Washable Protection**: If your active resin or `%` blend contains **Creality Water-Washable / Water-Washable Plus**, SandyR6 automatically flags **`NOT COMPATIBLE (Water-Washable cracks!)`** and displays a red **`HIGH CRACK / SOAK / OVER-CURE HAZARD`** warning! Never water-cure water-washable resin.
+  - **`Heated UV Chamber (45–60 C, Max Crosslink)`**: Combines heat + 405 nm UV for peak mechanical strength and HDT.
+  - **`Stationary Lamp / Manual Flip (+28% Time)`**: Accounts for uneven single-sided illumination when you flip the part by hand.
+- **Target Goal**: `Balanced Everyday Cure (1.0x)`, `Max Mechanical Strength (1.35x)`, or `Low-Yellowing / Clear Cosmetic (0.78x)`.
+- **Part Geometry & Auto-Read**:
+  - Leave `Wall` at **`Auto (Model)`** (`0.0 mm`) and click **`Auto-Read Selected 3D Model`** (also updates live as you select objects!). SandyR6 computes exact volume $V$, surface area $A$, **characteristic thickness** $t_{\text{char}} = 2V/A$, and **self-shadowing complexity** $\Psi$ (how deeply recesses and overhangs block UV light!).
+  - Or manually choose `Solid Part`, `Hollow (With Drain Holes — Needs Interior UV)`, `Thin-Walled / Miniature (< 2 mm)`, or `Thick Structural (> 8 mm, Staged Cycles)`.
+- **Chamber Temp (`10–65 °C`) & Green-State Print Exposure Margin (`-25%..+25%`)**: Under-exposed green prints automatically receive extra post-cure dose.
+
+#### Reading the Output
+- **Risk Badge**: **`OPTIMAL CURE WINDOW`** (green), **`WATCH YELLOWING / GEOMETRY`** (amber), or **`HIGH CRACK / SOAK / OVER-CURE HAZARD`** (red).
+- **Headline**: Shows **Average Cure Time**, **Safe Window (`min – max`)**, and either a **Flip / Rotate interval** OR **Staged Cool-Down Cycles** (`e.g., 3 cycles × 3m 00s — cool 2 min between`) for thick >8 mm parts to prevent exothermic thermal cracking!
+- **Method Comparison**: Compares `Dry Air`, `Water-Submerged`, and `Heated Chamber` side-by-side.
+- **8-Point AVX Cure Curve vs. Thickness**: Instant lookup table for **`1 / 2 / 3 / 4 / 6 / 8 / 10 / 15 mm`** walls.
+
+---
+
+### 14.5 Tab 5 — 3D UV Light Source Simulator (405 nm Raycast Heatmap & DIY Lamp Sync)
+
+Using a DIY 405 nm UV lamp, flashlight, or homemade foil-lined curing box? Tab 5 traces real 3D rays (accelerated with **AVX 1.0** on desktop and **ARM64 NEON** on Android) from a virtual UV lamp onto every triangle of your selected 3D model so you can **see exact hotspots and hidden shadow pockets right in the 3D viewport!**
+
+#### Placing & Configuring Your Virtual 405 nm Light Source
+- **`Show 3D UV Light Source & Heatmap on Model`**: Automatically turns ON when you click the **`UV Simulator`** tab (toggle off anytime to return to normal shading).
+- **UV Pos `(X, Y, Z)` in mm**: Place the lamp anywhere in 3D space (`X/Y: -300..+300 mm`, `Z: 5..350 mm`), or click one of the **4 Quick Position presets**:
+  - **`Top (0,0,120)`**: Overhead lamp shining straight down.
+  - **`Front 45°`**: Angled gooseneck desk lamp (`0, -75, 85 mm`).
+  - **`Side Close`**: Close-range side exposure (`55, 0, 45 mm`).
+  - **`Box Corner`**: Corner-mounted LED strip inside a curing box (`65, -65, 95 mm`).
+- **Lamp & Chamber Specs**:
+  - **Power (`0.5–60 W` optical, default `6.0 W`)**: Enter **405 nm UV optical output wattage**, not wall plug watts! *(Rule of thumb: a typical "20 W" electrical DIY 405 nm LED lamp outputs ~5–8 W of real UV optical power.)*
+  - **Beam Half-Angle (`15–120°`, default `±55°`)**: Narrow spot (`25–35°`) vs. wide flood (`55–75°`).
+  - **Foil Bounce (`0–60%`, default `15%`)**: Ambient reflected UV inside an aluminum-foil or mirror-lined curing box! Set `0%` for an open desk, `25–45%` for a foil-lined box.
+- **Simulation Toggles**:
+  - **`360° Turntable Rotation Avg`**: Averages raycast irradiance around a full `360°` rotation so you can compare a static lamp vs. adding a solar/motorized turntable!
+  - **`AVX Self-Shadow Raycast`**: Traces occlusion rays against your own mesh triangles so overhangs, recessed pockets, and under-chins accurately show shadowed regions!
+  - **`Auto-Link with Post-Cure 'DIY 405nm LED Lamp' Mode`** (ON by default): Whenever Post-Cure is set to `DIY 405nm LED Lamp`, moving your 3D UV lamp updates your Post-Cure timer live!
+
+#### Reading the Live 3D OpenGL UV Irradiance Heatmap & Colorbar Legend
+In the 3D viewport, you will see:
+1. A **3D UV Lamp Gizmo** at `(X, Y, Z)` with an aim vector and beam cone pointing at your model.
+2. **Per-Triangle 3D Irradiance Heatmap** painted directly onto your model:
+   - **Dark Indigo (`0 mW/cm²`)**: Self-shadowed or back-facing — receives almost zero direct UV (needs flipping, foil bounce, or a turntable!).
+   - **Deep Violet → Blue**: Low-to-moderate UV curing intensity.
+   - **Cyan-Green**: Strong, even curing zone.
+   - **Bright Yellow**: Intense peak / **Hotspot** (if Peak exceeds `38 mW/cm²`, the status badge turns red: **`HOTSPOT RISK`** — move the lamp farther away to prevent localized warping or yellowing!).
+3. **Top-Right Viewport Colorbar Legend**: Displays lamp `(X, Y, Z)` coordinates, effective `mW/cm²`, and the calibrated indigo→violet→blue→cyan-green→yellow scale bar.
+
+#### 1-Click Sync Actions
+- **`Sync to Post-Cure (DIY UV Lamp)`**: Switches Tab 4 (`Post-Cure`) to `DIY 405nm LED Lamp`, transfers your exact simulated `Effective DIY UV (mW/cm²)`, sets Dry Air Turntable vs. Manual Flip automatically, and jumps to Tab 4!
+- **`Push UV mW/cm² to Exposure Time`**: Sends the simulated irradiance straight into Tab 2 (`Exposure Time`) if you are calibrating a custom light source.
+
+---
+
+## 15. Print Time, Resin Volume & Cost Estimator (`Print Est.` Tab)
+
+Open **`Print Est.`** in the right dock for a live, zero-wait production summary synced with your active `Halot R6` settings and `Exposure Time` resin density:
+- **Halot R6 Fit Badge**: Green fit check (or red out-of-bounds warning) against `82.62 × 130.56 × 160 mm`.
+- **Headline Cards**: Total Estimated Print Time and Total Resin (`mL` & `g`).
+- **Print Time Breakdown**: Bottom exposure, normal exposure, light-off delay, and Z-axis lift/retract/settle time.
+- **Resin Volume, Weight & Cost Breakdown**: Separates **Model** vs. **Supports** resin consumption (`mL`, `g`, `%`), factors in **Wash/Coat Loss (`%`)**, **Resin Price (`/L`)**, and **Bottle Size (`mL`)** with a visual bottle usage progress bar.
+- **Exact Sliced Comparison**: After running **`Compute Exact Slice & Preview...`**, compares the fast AVX mesh estimate against the exact rasterized `.cxdlpv4` voxel volume!
 
 ---
 
 ## 16. Creality Halot R6 Slicer (`.cxdlpv4`)
 
-Switch to **`Halot R6`** (`Ctrl+L`):
-- Native **HALOT-R6** profile (`1620 × 2560 px`, `82.62 × 130.56 × 160.0 mm`, `0.051 mm` pitch).
-- Layer Height (`0.01–0.20 mm`), Bottom/Normal Exposure, Light-Off Delay, Lift/Retract speeds & heights, **Anti-Aliasing** (`1×`, `2×2`, `4×4` 7-bit grayscale RLE), Auto-Center XY, Auto-Drop Z.
-- Background-threaded OpenMP + AVX Active Edge Table rasterizer keeps Wayland/Wayfire smooth with instant cancel, embedded `300×300` & `120×120` RGB565 thumbnails, interactive **Slice Layer Preview** scrubber, and **`File -> Inspect .cxdlpv4 File...`** CRC-32/IEEE0 integrity verifier.
+Switch to **`Halot R6`** in the right dock (or press **`Ctrl+L`**):
+- Native **HALOT-R6** profile (`1620 × 2560 px`, `82.62 × 130.56 × 160.0 mm`, `0.051 mm` XY pixel pitch).
+- **Exposure & Layer Parameters**: Layer Height (`0.01–0.20 mm`), Bottom Layers (`0–50`), Bottom Exposure (`s`), Normal Exposure (`s`), Light-Off Delay (`s`), and **Anti-Aliasing** (`Off (1x crisp)`, `2x2 SSAA (smooth)`, `4x4 SSAA (ultra)` 7-bit grayscale RLE).
+- **Motion & Placement**: Bottom Lift Height, Lift Height, Bottom Lift Speed, Lift Speed, Retract Speed, `Auto-Center XY on Halot R6 Plate`, and `Auto-Drop Min Z to 0.0 mm`.
+- **Background-Threaded Slicer**: OpenMP + AVX Active Edge Table rasterizer keeps Wayland/Wayfire silky smooth with instant cancel, embedded `300×300` & `120×120` RGB565 touchscreen thumbnails, interactive **Slice Layer Preview** scrubber, and **`Inspect / Verify Existing .cxdlpv4...`** CRC-32/IEEE0 integrity checker.
 
 ---
 
-## 17. 3D Print Diagnostics, Repair & 10 GB RAM Budget
+## 17. SandyR6 Companion (Desktop & Android) — 100% Offline Halot R6 WiFi Control
 
-Open **`Diag / HW`**:
-- **Mesh Diagnostics**: Single-object or multi-select watertightness badge, vertices/triangles, world size (`mm`), surface area (`cm²`), volume (`cm³`), open/non-manifold/degenerate counts, and mesh RAM.
-- **10 GB DDR3 Hardware Monitor**: Live CPU ISA (`AVX 1.0`, `SSE4.2`), OpenGL 3.3 GPU, Wayland platform, process RSS, `/proc/meminfo` available RAM, and configurable **App RAM Ceiling** (`1.0–8.5 GiB`, default `6.5 GiB`) protecting against OOM crashes.
+**SandyR6 Companion** (`./build/sandyr6-companion` on Linux Desktop, and `sandyr6-companion-v0.6rc-arm64-v8a.apk` on Android) is a dedicated, **100% offline local WiFi** control center and `.cxdlpv4` inspector for the **Creality Halot R6** — with **zero Creality Cloud account, zero internet traffic, and zero telemetry tracking**.
+
+### 17.1 Connecting Over Local WiFi (`:18188`)
+1. Connect your Linux PC or Android phone to the **same local WiFi router** as your Creality Halot R6.
+2. On the Halot R6 touchscreen, note two things:
+   - Your printer's **LAN IP address** (e.g., `192.168.1.105` under `Settings -> Network`).
+   - Your **HALOT BOX Password** (`Settings -> Print Settings -> HALOT BOX -> Password`).
+   > **Important Creality Firmware Rule**: The Halot R6 password **must be 1 to 8 characters** (e.g., `123456`). Creality's DES token validator always returns **`TOKEN_ERROR`** if the password is longer than 8 characters or does not match!
+3. In SandyR6 Companion's top bar:
+   - Keep **`Strict LAN-Only`** checked (enforces RFC1918 local-only networking so zero packets can ever leave your home LAN).
+   - Click **`Scan WiFi`** to auto-discover Halot R6 printers on port **`18188`**, or type the IP directly.
+   - Enter your 1–8 character **HALOT BOX Password** and click **`Connect`**.
+
+### 17.2 Live Back-and-Forth Telemetry (No File Upload Needed!)
+The moment you connect, live bidirectional telemetry streams immediately — **even if a print was already started from a USB stick or touchscreen!**
+- **Telemetry Controls**: Toggle **`Live Sync`**, **`Auto-Reconnect`**, poll interval (`0.5 s` to `5.0 s`, default `2.5 s`), Protocol Dialect (`Auto (Halot+Sync)`, `Halot Box Native`, `Extended Sync`), and manual **`Ping / Sync`**.
+- **Link Health Badge**: Displays live status (`LIVE` / `SLOW` / `STALE` / `TOKEN_ERROR`), `TX` & `RX` packet counters, round-trip latency **`RTT (ms)`**, WiFi signal **`RSSI (dBm)`**, and heartbeat sequence `#`.
+- **Live Telemetry Sparkline Graph**: Plots real-time `WiFi RTT (ms)`, `Progress (%)` (or `Z-Pos mm`), and `LED Temp (°C)` when reported by firmware.
+
+### 17.3 Hero Print HUD & Remaining-Time-Referenced Elapsed Timer
+Three large high-contrast HUD cards give you instant across-the-room print status:
+1. **`REMAINING TIME`**: Live countdown reported by the Halot R6 (`HH:MM:SS` / `Xm Ys`) plus active job filename.
+2. **`CURRENT LAYER`**: Live `Current / Total` layer counter alongside percentage complete and live `Z (mm)` height.
+3. **`ELAPSED (PRINT)`**: Smart **Pause-Synced, Remaining-Time-Referenced (`PRINTING (REF REM)`)** timer:
+   - Anchors directly to your Halot R6's remaining-time decrements (and matching local `.cxdlpv4` total duration if loaded), so even if you connect **mid-print**, it calculates realistic elapsed printing time instead of starting from `00:00:00`!
+   - Automatically **freezes** cleanly whenever the printer enters **`PAUSED`**, and resumes seamlessly without counting paused wall-clock minutes when the print resumes!
+
+### 17.4 Live 3D Model Miniature & Current Layer Slice Preview
+Directly below the progress bar sits the **Enlarged Dual Live Preview Strip**:
+- **Left Slot (`3D Model Miniature`, `196×196`)**: Displays the embedded RGB565 3D thumbnail of the active job.
+- **Right Slot (`Current Layer Slice`, `196×196`)**: Renders the **exact 1620×2560 monochrome UV slice** currently curing on your Halot R6 LCD, advancing automatically as each layer finishes!
+- **Why click `Open Matching .cxdlpv4...`?** Creality's Halot R6 local WiFi protocol (`:18188`) reports layer numbers and filenames, **but does not stream thumbnail bitmaps or layer RLE images back from printer flash**. If you started a print from USB or a previous session, simply click **`Open Matching .cxdlpv4...`** (or drag-and-drop the matching `.cxdlpv4` file from your disk/phone) — once the filename matches the printer's active job, both the 3D miniature and live layer slice lock on immediately!
+
+### 17.5 Live Printer Controls, Z-Axis Jog, Vat Clean & On-Printer Files
+- **Live Printer Parameter Sync (`No Upload Required`)**: Click **`Read From Printer`** to fetch live exposure, bottom exposure, light-off, lift height/speed, bottom layers, and UV PWM — or adjust values and click **`Push Live to Printer`** mid-print!
+- **Active Print Job Control**: `Pause`, `Resume`, `Stop Print` (with confirmation), and `Refresh`.
+- **Z-Axis Build Plate Control**: Precision jog buttons (`Z +0.1`, `+1.0`, `+10`, `+50 mm`, `-0.1`, `-1.0`, `-10 mm`), **`Home Z`**, and emergency **`Stop Z Motor`**.
+- **Vat Clean & UV LCD Maintenance**: Set **`Vat Clean Time` (`5–60 s`)** → **`Run Vat Clean`** (cures a thin sheet across the vat bottom to peel out debris after a failed print), **`UV Screen Test` (`5–30 s`)**, and instant **`UV OFF`**.
+- **`Printer Files` Tab (`/mnt/UDISK/`)**: Browse all `.cxdlpv4` files stored on the Halot R6, click **`Start Print Selected`**, or **`Delete Selected`** to free storage.
+- **`WiFi JSON Log` Tab**: Inspect every timestamped `TX`/`RX` JSON frame, send custom raw JSON commands (e.g., `{"cmd":"VERSION_CHECK"}`), or click **`Copy Log`** for troubleshooting.
+
+### 17.6 Offline `.cxdlpv4` Viewer, Peak-Peel Scanner, Parameter Patcher & Upload
+On the **Left Panel** (Desktop) or **`.cxdlpv4` Tab** (Android):
+- **Open or Drag-and-Drop any `.cxdlpv4`**: Instantly verifies the **`CRC-32/IEEE0`** footer (`CRC32 OK` green badge vs. red mismatch), displays embedded `300×300` preview, layer count, print Z height, exposure, estimated duration, and resin volume/weight.
+- **UV Layer Mask Inspector**: Scrub every `1620 × 2560` monochrome layer, hit **`Play`** to animate the print from bottom burn-in to top, and view per-layer UV cured area (`mm²` & pixels) and RLE size.
+- **`Find Peak Peel Layer`**: Scans every RLE layer offline to locate the single largest FEP suction cross-section (`mm²` & `%` of LCD) plus exact voxel resin volume (`mL`), and jumps straight to that layer so you can inspect supports and suction cups before wasting resin!
+- **Offline `.cxdlpv4` Exposure Patcher**: Tweak `Normal Exp`, `Bottom Exp`, `Light-Off`, `Lift Height`, `Lift Speed`, and `Retract` **without re-slicing** — click **`Save Patched .cxdlpv4...`** to write a ready-to-print file with a freshly recomputed **CRC-32/IEEE0** checksum!
+- **Direct Local WiFi Send**: Choose transport (**`WS Chunked (:18188)`** or **`HTTP POST /upload`**) and click **`Send to Halot R6`** or **`Send & Start Print`** (with live progress bar & **`Cancel`** button).
+
+### 17.7 Built-in Virtual Halot R6 Simulator (`Virtual Sim` on `127.0.0.1`)
+Click **`Virtual Sim`** in the top bar (Desktop or Android) to launch an embedded local Halot R6 emulator on **`127.0.0.1`**! It accepts real WebSocket connections, authenticates tokens, simulates printing layers, pause/resume, live parameter sync, Z-jogging, vat clean, and `.cxdlpv4` uploads — letting you test the entire workflow 100% offline before touching your physical printer.
 
 ---
 
-## 18. Android Companion App (vivo V60 Lite 5G)
+## 18. 3D Print Diagnostics, Repair & 10 GB RAM Budget (`Diag / HW` Tab)
 
-Pre-built signed `arm64-v8a` APKs: **[sandyr6-android/sandyr6-v0.5-arm64-v8a.apk](../sandyr6-android/sandyr6-v0.5-arm64-v8a.apk)** and **[sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk](../sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk)**.
+Open **`Diag / HW`** in the right dock:
+- **Mesh Diagnostics**: Single-object or multi-select watertightness badge (`WATERTIGHT / PRINTABLE`, `INVERTED NORMALS`, or `NON-WATERTIGHT`), vertices/triangles, world dimensions (`mm`), surface area (`cm²`), volume (`cm³`), open/non-manifold/degenerate counts, and mesh RAM.
+- **10 GB DDR3 Hardware Monitor**: Live CPU ISA (`AVX 1.0`, `SSE4.2`, SandyBridge), OpenGL 3.3 GPU renderer, Wayland platform, tracked meshes/VBO/Undo bytes, process RSS, `/proc/meminfo` available RAM, and configurable **App RAM Ceiling** (`1.0–8.5 GiB`, default `6.5 GiB`) protecting against OOM crashes.
+
+---
+
+## 19. Android Apps (vivo V60 Lite 5G — Modeler & Companion)
+
+Two pre-built signed `arm64-v8a` APKs (optimized for **MediaTek Dimensity 7360-Turbo ARMv8.2-A NEON**, **Mali-G615 MC2 OpenGL ES 3.2**, and Android 15 16 KB page alignment):
+- **SandyR6 3D Modeler, Engineering Lab & Slicer**: [`sandyr6-android/sandyr6-v0.6rc-arm64-v8a.apk`](../sandyr6-android/sandyr6-v0.6rc-arm64-v8a.apk)
+- **SandyR6 Companion (Offline Halot R6 WiFi Controller)**: [`sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk`](../sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk)
+
 ```bash
-adb install -r sandyr6-android/sandyr6-v0.5-arm64-v8a.apk
-adb install -r sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk
+adb install -r sandyr6-android/sandyr6-v0.6rc-arm64-v8a.apk
+adb install -r sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk
 ```
-- **Touch**: 1-Finger Drag = Orbit · 2-Finger Drag = Pan · 2-Finger Pinch = Zoom · Tap = Select / Multi-Select / Manual Support.
-- **Toolbar**: `Import STL/OBJ`, `+Box`, `+Cone`, `+Sphere`, `Copy`, `Paste`, `Auto Copy`, `Undo`, `Subdiv`, `Bulge`, `Hollow 2mm`, `Multi-Sel`, `+Auto Sup`, `Sup->Obj`, `Merge+Fix`, `Manual Sup`, `Resin Exp`, `Sup Thick`, `Strength`, `Slice Halot R6`, `Save STL`, `Save OBJ`, `Frame`.
+
+### 19.1 SandyR6 Android Modeler (`sandyr6-v0.6rc-arm64-v8a.apk`)
+- **Touch Controls**: 1-Finger Drag = Orbit · 2-Finger Drag = Pan · 2-Finger Pinch = Zoom · Tap = Select / Multi-Select / Manual Support (`+Pin` / `-Pin`).
+- **Top Quick-Action Bar**: Always-reachable `Undo`, `Redo`, `Delete`, `Frame`, Touch Tool cycle (`Orbit` / `Multi` / `+Pin` / `-Pin`), and Shading cycle (`Flat` / `Smooth` / `X-Ray` / `Norm`).
+- **Full-Screen Viewport + 8-Tab Toggleable Bottom Drawer**: Starts collapsed for maximum 3D canvas area; tap any tab to open the drawer and tap the active tab again (or **`3D ▾`**) to collapse it back:
+  1. **`Scene`**: Import STL/OBJ, Save STL/OBJ, Copy/Cut/Paste/Dup, Select All/Deselect/Delete/Clear All, Auto Copy (`Fill Halot Plate`, `Fixed Count`, `Custom Grid`), Camera Presets (`Iso`, `Front`, `Right`, `Top`), and interactive Scene Outliner (`[A]`, `[B]`, Eye, Del).
+  2. **`Create`**: Exact millimeter primitives (`+Box`, `+Cylinder`, `+Cone`, `+Sphere`, `+Torus`, `+Tube`, `+Plate`) and **CSG Booleans** (`Union A+B`, `Subtract A-B`, `Intersect A&B`).
+  3. **`Transform`**: Exact Position/Rotation/Scale, `Drop Z=0`, `Fit Halot R6`, `Scale to Exact mm` (Uniform toggle), `Bake Transform`, `Mirror X/Y`, `Flip Norm`, and `Repair`.
+  4. **`Morphs`**: ARM NEON `Subdivide 1->4`, `Taper`, `Twist`, `Bend`, `Bulge/Pinch`, `Spherize`, `Shear/Skew`, `Smooth x2`, `Hollow Shell`, `Normal Offset`, `Fluted Wave`, `3D Noise`, `Radial Array`, and `Planar Cut`.
+  5. **`Supports`**: `+Light`/`+Medium`/`+Heavy` presets, `Clear Sup`, `Manual +Pin`/`-Pin`, `Sup -> Obj`, `Merge+Fix`, `Red Overhangs` overlay, and custom Auto Support geometry (`Z-Lift`, `Overhang`, `Density`, `Tip/Shaft/Foot`, `Skate Raft`, `X-Bracing`).
+  6. **`Print Est.`**: Live Halot R6 fit, print time, resin volume/cost, and bottle gauge.
+  7. **`Resin Lab`** *(5 synced sub-tabs matching Desktop!)*:
+     - **`Anti-Snap`** (Creality presets, custom `%` blend mixer, 13 physical factors, Apply Thickness & Sync Lift)
+     - **`Exp`** (Jacobs' Working Curve v2, FEP/LCD aging, Apply to Slice tab)
+     - **`Strength`** (8 figures, N/kg loads, post-cure, creep/fatigue/impact, HDT)
+     - **`Cure`** (Average Post-Cure Time Engine, auto 3D model metrics, safe window & water-washable check)
+     - **`UV Sim`** (3D 405 nm UV Light Source Simulator with NEON raycast & 1-tap Sync to Post-Cure DIY / Push to Exposure)
+  8. **`Slice`**: Native ARM NEON + OpenMP Creality Halot R6 `.cxdlpv4` slicer (`1620 × 2560`, synced with `Resin Lab`!), ready to open directly in **SandyR6 Companion Android** and beam over WiFi!
+
+### 19.2 SandyR6 Companion Android (`sandyr6-companion-v0.6rc-arm64-v8a.apk`)
+4 clean mobile tabs with full feature parity with Desktop Companion:
+1. **`Printer`**: `Strict LAN-Only`, `Scan WiFi`, IP/Port/PIN connect, `Virtual Sim` (`127.0.0.1`), `TOKEN_ERROR` alert banner, **Hero Print HUD** (`REMAINING TIME`, `CURRENT LAYER`, pause-synced `ELAPSED`), **Live 3D Model Miniature & Current Layer Slice** (`Open Matching .cxdlpv4`), live sparkline graph, Live Parameter Sync (`Read`/`Push`), Job Controls, Z-Jog, and Vat Clean / UV Test.
+2. **`.cxdlpv4`**: Open any sliced file, verify `CRC-32`, scrub & play `1620×2560` UV layers, **`Find Peak Peel Layer`**, offline **Exposure Patcher** (`Save Patched .cxdlpv4`), and **`Send to Halot R6`** / **`Send & Start Print`**.
+3. **`Files`**: Browse, start, or delete files on Halot R6 storage.
+4. **`WiFi Log`**: Live raw WebSocket JSON log, copy-to-clipboard, and custom JSON sender.
 
 ---
 
-## 19. Complete Keyboard & Mouse Shortcut Reference
+## 20. Complete Keyboard & Mouse Shortcut Reference
 
 | Shortcut | Action |
 |---|---|
+| `F6` | **Toggle `Resin & Engineering Lab` Bottom Dock** (5 physics tabs) |
 | `Ctrl+N` | New Scene |
 | `Ctrl+S` / `Ctrl+Shift+S` | **Save** / **Save As (`.stl` / `.obj`)...** |
 | `Ctrl+I` / `Ctrl+O` | Open STL/OBJ / Import Blender OBJ (with axis & unit options) |
@@ -583,17 +883,27 @@ adb install -r sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk
 
 ---
 
-## 20. Troubleshooting & FAQ
+## 21. Troubleshooting & FAQ
 
+- **My Creality Plant-Based / PLA resin prints keep snapping off supports or failing in a cool room!**
+  - Plant-Based PLA resin (`~320 mPa·s` at 25 °C) thickens rapidly below `20 °C`, spiking suction forces and starving thin support necks. **Pre-warm the sealed resin bottle in a warm water bath (or use a vat heater) to `25–30 °C`**, give it a gentle mix, and run **`Resin & Engineering Lab -> Anti-Snap`** at your true room temp (`F6`) to thicken tips and slow lift speed (`Apply Thickness` + `Apply Safe Lift`). Mixing **`30 PLA/70 Std`** in the Blend Mixer also lowers peel drag significantly!
+- **My Water-Washable resin part cracked or split hours/days after post-curing!**
+  - **NEVER submerge Water-Washable resin in water during UV post-curing** and never soak it for long periods during washing! Water-washable photopolymers absorb moisture osmotically, swelling the outer skin while the core cures and shrinks — causing severe hairline cracking. Always rinse briefly (`1–2 min`), **air-dry completely** (until matte and bone dry, including hollow interiors!), and cure in **Dry Air** using the **`Post-Cure`** tab's Safe Window (which automatically warns you if `Submerged in Water` is chosen with Water-Washable resin).
+- **SandyR6 Companion shows `TOKEN_ERROR` when connecting to my Creality Halot R6!**
+  - On your Halot R6 touchscreen, open **`Settings -> Print Settings -> HALOT BOX -> Password`**. Make sure the password is **1 to 8 characters** (Creality firmware rejects passwords longer than 8 characters with `TOKEN_ERROR` even if typed identically!) and enter the exact same PIN in Companion. Stick to simple letters/digits (`e.g., 123456`).
+- **Companion says `Not Loaded` in the Live 3D Model Miniature / Current Layer Slice while printing!**
+  - Creality's Halot R6 local WiFi protocol (`:18188`) only broadcasts progress, layer index, remaining seconds, and active filename — **it does not stream preview thumbnails or layer bitmaps back from the printer's flash storage**. Simply click **`Open Matching .cxdlpv4...`** (or drag-and-drop the exact `.cxdlpv4` file currently printing) and both the enlarged 3D miniature and live layer-by-layer UV slice will sync immediately!
 - **My `Bend`, `Twist`, or `Bulge` looks jagged or straight instead of curved!**
-  - Your primitive doesn't have enough intermediate vertices yet. Click **`Subdivide Triangles (1 -> 4)`** 2–3 times before applying the deformer!
+  - Your primitive doesn't have enough intermediate vertices yet. Click **`Modifiers -> Subdivide Triangles (1 -> 4)`** 2–3 times before applying the deformer!
 - **My deformer bent along the wrong direction after I rotated the object!**
   - Deformers act on the object's local axis. Click **`Transform -> Apply Transform (AVX)`** first to bake your rotation into the mesh vertices, then run the deformer.
 - **Prints are snapping off supports and sticking to the resin vat (FEP)!**
-  - Open **`Supports -> Anti-Snap Support Thickness (Resin & Room Temp)`**, set your resin type, actual room temperature, and vat film, then click **`Apply Thickness`** and **`Apply Safe Lift`**. Also tilt large flat surfaces `30°–45°` and warm cold resin toward `24–26 °C`.
-- **Manual support hover preview shows a RED line**:
-  - The hovered spot is either `< 0.25 mm` above the build plate (click **`Lift Model`**), on an upward-facing top face, or blocked with **`Touch Build Plate Only`** checked (uncheck it to allow Cyan model-to-model anchoring).
-- **Imported Blender `.obj` is sideways or tiny**:
-  - Use **`File -> Import Blender OBJ (Options)...`** (`Ctrl+O`), choose **`Convert Blender Y-Up -> Z-Up (+90 deg X)`**, and select the unit scale (e.g. `Meters (x1000.0)`).
-- **Wayland startup fallback**: Force X11/XCB anytime via `QT_QPA_PLATFORM=xcb ./build/sandyr6`.
+  - Open **`Resin & Engineering Lab -> Anti-Snap`** (`F6`), select your Creality resin or `%` blend, verify all environmental/vat/cavity inputs (watch out for **`Hollow UNVENTED Suction Cup`**!), and click **`Apply Thickness to Supports`** and **`Apply Safe Lift to Halot R6`**. Also tilt large flat surfaces `30°–45°` and run **`Find Peak Peel Layer`** in SandyR6 Companion to check for huge suction spikes.
+- **Manual support hover preview shows a RED line!**
+  - The hovered spot is either `< 0.25 mm` above the build plate (click **`Lift Model`**), on an upward-facing top face, or obstructed while **`Touch Build Plate Only`** is checked (uncheck it to allow Cyan model-to-model anchoring).
+- **My UV Simulator heatmap shows big dark indigo areas or a red `HOTSPOT RISK` badge!**
+  - Dark indigo (`< 1 mW/cm²`) means parts of your model are self-shadowed or facing away from your single lamp: enable **`360° Turntable Rotation Avg`** (and use a turntable in real life), add aluminum foil walls (`Foil Bounce 25–40%`), or plan manual flips every few minutes. If **`HOTSPOT RISK`** (`> 38 mW/cm²`) appears, move your UV lamp farther back (increase `Z` or `Y` distance) so the closest surface does not yellow or warp.
+- **Imported Blender `.obj` is sideways or tiny!**
+  - Use **`File -> Import Blender OBJ (Options)...`** (`Ctrl+O`), choose **`Convert Blender Y-Up -> Z-Up (+90 deg X)`**, and select the unit scale (e.g., `Meters (x1000.0)`).
+- **Wayland startup fallback**: Force X11/XCB anytime via `QT_QPA_PLATFORM=xcb ./build/sandyr6` or `QT_QPA_PLATFORM=xcb ./build/sandyr6-companion`.
 - **Want deeper sculpting recipes or C++ internals?** See [MODELING_GUIDE.md](MODELING_GUIDE.md) and [TECHNICAL_GUIDE.md](TECHNICAL_GUIDE.md).
