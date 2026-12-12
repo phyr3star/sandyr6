@@ -14,7 +14,8 @@ namespace sandyr6 {
 enum class SupportPreset {
     Light,
     Medium,
-    Heavy
+    Heavy,
+    FineKeycap
 };
 
 struct SupportSettings {
@@ -38,6 +39,12 @@ struct SupportSettings {
     float raft_margin_mm         = 2.50f;
     int radial_segments          = 10;     // Cylinder sides (10 is smooth at 0.051mm Halot R6 pitch & memory-lean)
 
+    // Supports Engine v3 features
+    bool enable_slice_verify     = true;   // Post-placement 2D slice-island verification + auto-heal + suction-cup check
+    bool enable_y_branches       = true;   // Merge tight neighboring pins into shared Y-branch trunks (cleaner cavities)
+    bool auto_internal_fallback  = true;   // Never silently drop a true floating island with zero build-plate path
+    bool enable_leading_edge_rails = true; // Dense stabilizer rails along rising thin edges & starter corners
+
     // Effective XY spacing accounting for density_percent (50% = baseline min_spacing_mm)
     float effective_spacing_mm() const {
         float d = (density_percent < 10.0f) ? 10.0f : (density_percent > 100.0f ? 100.0f : density_percent);
@@ -55,9 +62,10 @@ struct SupportPin {
     Vec3 tip_normal;    // Outward surface normal at contact point
     Vec3 neck_pos;      // End of tapered upper neck
     Vec3 knee_pos;      // Optional dog-leg bend point (equals neck_pos if straight drop)
-    Vec3 base_pos;      // Bottom anchor point (Z=0 on build plate, or lower model surface)
-    bool hits_model_base = false; // True if anchored on model instead of build plate
+    Vec3 base_pos;      // Bottom anchor point (Z=0 on build plate, lower model surface, or parent trunk Y-junction)
+    bool hits_model_base = false;   // True if anchored on model instead of build plate
     bool is_manual = false;
+    bool merged_into_trunk = false; // v3: Y-branch merges into a nearby trunk at `base_pos` instead of dropping to Z=0
 
     float top_diameter_mm    = 0.50f;
     float mid_diameter_mm    = 1.20f;
@@ -73,6 +81,14 @@ struct SupportGenResult {
     std::size_t overhangs_found = 0;
     std::size_t pins_placed = 0;
     std::size_t braces_added = 0;
+    // v3 diagnostics
+    std::size_t slice_islands_healed = 0;
+    std::size_t remaining_slice_islands = 0;
+    std::size_t y_branches_merged = 0;
+    std::size_t internal_fallbacks_used = 0;
+    bool suction_cup_warning = false;
+    float max_suction_pocket_mm2 = 0.0f;
+    std::string warning_message;
 };
 
 // Routes a single support pin from a world-space surface hit point to Z=0 (or lower surface) using AVX raycast
@@ -82,12 +98,14 @@ bool build_support_pin(const Mesh& target_mesh, const Mat4& target_world,
                        bool is_manual, uint64_t pin_id,
                        SupportPin& out_pin);
 
-// Automatic Chitubox-style support detection (islands + overhang faces + AVX clearance routing)
+// Automatic Supports Engine v3 (patch overhangs + geodesic cantilever + leading-edge rails +
+// cylinder-clearance routing + Y-branch merging + slice-verified island auto-heal + assembly awareness)
 SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& target_world,
                                         const SupportSettings& settings,
                                         std::vector<SupportPin>& in_out_pins,
                                         uint64_t& next_pin_id,
-                                        bool preserve_manual_pins = true);
+                                        bool preserve_manual_pins = true,
+                                        const std::vector<std::pair<const Mesh*, Mat4>>& sibling_obstacles = {});
 
 // Compiles all SupportPins (+ optional cross-bracing & raft) into a single watertight world-space Mesh
 SupportGenResult build_supports_mesh(const std::vector<SupportPin>& pins,

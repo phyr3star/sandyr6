@@ -184,6 +184,21 @@ int main() {
     CHECK(gsc.ungroup(gid, true) && gsc.groups().empty());
     CHECK(gsc.undo() && gsc.groups().size() == 1);
 
+    // Supports Engine v3 (FineKeycap preset, single-skin pillars, Y-branches, Non-Zero Winding solid union)
+    Mesh ov1 = make_box(12, 12, 6, 1, 1, 1), ov2 = make_box(12, 12, 6, 1, 1, 1);
+    HalotR6SliceSettings v3ss; v3ss.auto_center_xy = false; v3ss.auto_drop_z = false; v3ss.layer_height_mm = 0.25f;
+    SlicedJob j_a, j_b, j_ab;
+    CHECK(slice_meshes_for_halot_r6({&ov1}, {Mat4::translation({-3, 0, 0})}, v3ss, j_a).ok);
+    CHECK(slice_meshes_for_halot_r6({&ov2}, {Mat4::translation({+3, 0, 0})}, v3ss, j_b).ok);
+    CHECK(slice_meshes_for_halot_r6({&ov1, &ov2}, {Mat4::translation({-3, 0, 0}), Mat4::translation({+3, 0, 0})}, v3ss, j_ab).ok);
+    CHECK(j_ab.layers[4].cured_pixels > j_a.layers[4].cured_pixels);
+    SupportSettings v3fine = SupportSettings::from_preset(SupportPreset::FineKeycap);
+    std::vector<SupportPin> v3pins; uint64_t v3nid = 1;
+    auto v3r = generate_auto_supports(ov1, Mat4::translation({0, 0, 5.0f}), v3fine, v3pins, v3nid, false);
+    CHECK(v3r.ok && v3r.pins_placed >= 6 && v3r.remaining_slice_islands == 0);
+    Mesh v3sup;
+    CHECK(build_supports_mesh(v3pins, v3fine, v3sup).ok && v3sup.compute_diagnostics().open_boundary_edges == 0);
+
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;
 }

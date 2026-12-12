@@ -268,10 +268,15 @@ private:
     QCheckBox* sup_plate_only_cb_ = nullptr;
     QCheckBox* sup_bracing_cb_ = nullptr;
     QCheckBox* sup_raft_cb_ = nullptr;
+    QCheckBox* sup_slice_verify_cb_ = nullptr;
+    QCheckBox* sup_y_branch_cb_ = nullptr;
+    QCheckBox* sup_rails_cb_ = nullptr;
+    QCheckBox* sup_internal_fb_cb_ = nullptr;
     QCheckBox* sup_highlight_ovh_cb_ = nullptr;
     QPushButton* sup_manual_add_btn_ = nullptr;
     QPushButton* sup_manual_del_btn_ = nullptr;
     QLabel* sup_summary_label_ = nullptr;
+    QLabel* sup_v3_diag_label_ = nullptr;
     QComboBox* sup_creality_preset_combo_ = nullptr;
     QComboBox* sup_resin_type_combo_ = nullptr;
     QCheckBox* sup_blend_enable_cb_ = nullptr;

@@ -506,12 +506,25 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeAutoSuppor
     jfloat topDia, jfloat midDia, jfloat botDia, jboolean addRaft, jboolean bracing)
 {
     std::lock_guard<std::mutex> lk(eng().mtx);
-    auto* target = eng().scene.resolve_support_target(eng().scene.selected_id());
-    if (!target) return env->NewStringUTF("Select a model first.");
+    std::vector<uint64_t> target_ids;
+    for (uint64_t id : eng().scene.selected_ids()) {
+        if (auto* t = eng().scene.resolve_support_target(id)) {
+            if (std::find(target_ids.begin(), target_ids.end(), t->id) == target_ids.end()) {
+                target_ids.push_back(t->id);
+            }
+        }
+    }
+    if (target_ids.empty()) {
+        if (auto* t = eng().scene.resolve_support_target(eng().scene.selected_id())) {
+            target_ids.push_back(t->id);
+        }
+    }
+    if (target_ids.empty()) return env->NewStringUTF("Select a model first.");
 
     if (preset >= 0) {
         auto p = (preset == 0) ? sandyr6::SupportPreset::Light
                : (preset == 2) ? sandyr6::SupportPreset::Heavy
+               : (preset == 3) ? sandyr6::SupportPreset::FineKeycap
                                : sandyr6::SupportPreset::Medium;
         eng().support_settings = sandyr6::SupportSettings::from_preset(p);
     } else {
@@ -526,18 +539,56 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeAutoSuppor
         s.cross_bracing      = (bracing != JNI_FALSE);
     }
 
-    eng().scene.push_undo_state("Auto Supports");
-    uint64_t tid = target->id;
-    auto wb = target->world_aabb();
-    if (wb.valid() && wb.min_pt.z < 0.25f && target->support_pins.empty() && eng().support_settings.z_lift_mm > 0.1f) {
-        target->position.z += (eng().support_settings.z_lift_mm - wb.min_pt.z);
+    eng().scene.push_undo_state("Auto Supports v3");
+    sandyr6::AABB grp_wb;
+    bool any_pins = false;
+    for (uint64_t tid : target_ids) {
+        if (auto* t = eng().scene.find(tid)) {
+            grp_wb.expand(t->world_aabb());
+            if (!t->support_pins.empty()) any_pins = true;
+        }
     }
-    auto gr = sandyr6::generate_auto_supports(
-        target->mesh, target->world_matrix(), eng().support_settings,
-        target->support_pins, eng().scene.next_pin_id(), true);
-    sandyr6::SupportGenResult mr;
-    eng().scene.sync_support_mesh_for(tid, eng().support_settings, &mr);
-    std::string out = gr.message + " " + mr.message;
+    if (grp_wb.valid() && grp_wb.min_pt.z < 0.25f && !any_pins && eng().support_settings.z_lift_mm > 0.1f) {
+        float dz = eng().support_settings.z_lift_mm - grp_wb.min_pt.z;
+        for (uint64_t tid : target_ids) {
+            if (auto* t = eng().scene.find(tid)) t->position.z += dz;
+        }
+    }
+
+    std::size_t total_pins = 0, total_y = 0, total_healed = 0, total_rem = 0, total_braces = 0;
+    std::string warn_acc;
+    for (uint64_t tid : target_ids) {
+        auto* target = eng().scene.find(tid);
+        if (!target) continue;
+        std::vector<std::pair<const sandyr6::Mesh*, sandyr6::Mat4>> siblings;
+        for (const auto& other : eng().scene.objects()) {
+            if (other.id == tid || other.is_support_mesh || !other.visible || other.mesh.empty()) continue;
+            bool in_sel = (std::find(target_ids.begin(), target_ids.end(), other.id) != target_ids.end());
+            bool same_grp = (target->group_id != 0 && other.group_id == target->group_id);
+            if (in_sel || same_grp) siblings.emplace_back(&other.mesh, other.world_matrix());
+        }
+        auto gr = sandyr6::generate_auto_supports(
+            target->mesh, target->world_matrix(), eng().support_settings,
+            target->support_pins, eng().scene.next_pin_id(), true, siblings);
+        total_pins += gr.pins_placed;
+        total_y += gr.y_branches_merged;
+        total_healed += gr.slice_islands_healed;
+        total_rem += gr.remaining_slice_islands;
+        if (!gr.warning_message.empty()) {
+            if (!warn_acc.empty()) warn_acc += " ";
+            warn_acc += gr.warning_message;
+        }
+        sandyr6::SupportGenResult mr;
+        eng().scene.sync_support_mesh_for(tid, eng().support_settings, &mr);
+        total_braces += mr.braces_added;
+    }
+
+    std::string out = "v3 Supports: " + std::to_string(total_pins) + " pins (" +
+                      std::to_string(total_y) + " Y-merged, " +
+                      std::to_string(total_braces) + " braces, " +
+                      std::to_string(total_healed) + " healed, " +
+                      std::to_string(total_rem) + " remaining).";
+    if (!warn_acc.empty()) out += " " + warn_acc;
     return env->NewStringUTF(out.c_str());
 }
 

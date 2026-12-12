@@ -66,16 +66,19 @@ class SupportsTabController(
         val scroll = ScrollView(ctx)
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        val supCard = UiKit.makeCard(ctx, "Chitubox-Style Resin Supports (Auto & Manual)")
+        val supCard = UiKit.makeCard(ctx, "Supports Engine v3 (Non-Zero Union, Y-Branches & Slice Verify)")
         supCard.addView(UiKit.makeRow(ctx, 0,
+            UiKit.makeBtn(ctx, "+Fine/Keycap", "#2B5D8C") { onRunAsync { NativeEngine.nativeAutoSupports(3) } },
             UiKit.makeBtn(ctx, "+Light", "#2C5B7C") { onRunAsync { NativeEngine.nativeAutoSupports(0) } },
             UiKit.makeBtn(ctx, "+Medium", "#2B7A4B") { onRunAsync { NativeEngine.nativeAutoSupports(1) } },
-            UiKit.makeBtn(ctx, "+Heavy", "#6E4B2B") { onRunAsync { NativeEngine.nativeAutoSupports(2) } },
-            UiKit.makeBtn(ctx, "Clear Sup", "#8A2C2C") { onRunAsync { NativeEngine.nativeClearSupportsSelected() } }
+            UiKit.makeBtn(ctx, "+Heavy", "#6E4B2B") { onRunAsync { NativeEngine.nativeAutoSupports(2) } }
         ))
-        supCard.addView(UiKit.makeRow(ctx, 6,
+        supCard.addView(UiKit.makeRow(ctx, 5,
+            UiKit.makeBtn(ctx, "Clear Sup", "#8A2C2C") { onRunAsync { NativeEngine.nativeClearSupportsSelected() } },
             UiKit.makeBtn(ctx, "Manual +Pin", "#2C6AA0") { onSetTouchTool(ViewportGLView.TouchTool.AddSupport) },
-            UiKit.makeBtn(ctx, "Manual -Pin", "#7A3B2B") { onSetTouchTool(ViewportGLView.TouchTool.DeleteSupport) },
+            UiKit.makeBtn(ctx, "Manual -Pin", "#7A3B2B") { onSetTouchTool(ViewportGLView.TouchTool.DeleteSupport) }
+        ))
+        supCard.addView(UiKit.makeRow(ctx, 5,
             UiKit.makeBtn(ctx, "Sup -> Obj", "#3B6E5C") { onRunAsync { NativeEngine.nativeCopySupportsStandalone() } },
             UiKit.makeBtn(ctx, "Merge+Fix", "#2F5D8C") { onRunAsync { NativeEngine.nativeMergeAndRepairSelected() } }
         ))

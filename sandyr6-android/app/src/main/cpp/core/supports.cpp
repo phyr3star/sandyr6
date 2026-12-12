@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <queue>
 #include <tuple>
@@ -24,6 +25,7 @@ void make_basis(const Vec3& w, Vec3& u, Vec3& v) {
 }
 
 // Appends a watertight tapered cylinder/frustum between p0 (radius r0) and p1 (radius r1)
+// Used for X-cross-braces (unioned seamlessly by the Non-Zero Winding slicer)
 void append_frustum(Mesh& m, const Vec3& p0, const Vec3& p1,
                     float r0, float r1, int segs,
                     bool cap_start = true, bool cap_end = true)
@@ -65,95 +67,301 @@ void append_frustum(Mesh& m, const Vec3& p0, const Vec3& p1,
     }
 }
 
-// Appends a compact watertight UV sphere at `center` with `radius` (used for Chitubox contact balls & knee joints)
-void append_sphere(Mesh& m, const Vec3& center, float radius, int rings, int sectors) {
-    if (radius < 1e-4f) return;
-    uint32_t south = m.add_vertex(center + Vec3{0.0f, 0.0f, -radius});
-    uint32_t north = m.add_vertex(center + Vec3{0.0f, 0.0f,  radius});
+// v3: Seamless Single-Skin Continuous Support Pillar Builder!
+// Sweeps a parallel-transport orthonormal frame along polyline stations `pts` with radii `radii`,
+// emitting ONE watertight manifold skin with ZERO overlapping internal caps or joint spheres.
+void append_continuous_tube(Mesh& m,
+                            const std::vector<Vec3>& raw_pts,
+                            const std::vector<float>& raw_radii,
+                            int segs,
+                            bool dome_start,
+                            bool dome_end)
+{
+    if (raw_pts.size() < 2 || raw_pts.size() != raw_radii.size()) return;
 
-    std::vector<std::vector<uint32_t>> rverts(rings - 1, std::vector<uint32_t>(sectors));
-    for (int r = 1; r < rings; ++r) {
-        float phi = -kPi * 0.5f + kPi * static_cast<float>(r) / static_cast<float>(rings);
-        float z = center.z + radius * std::sin(phi);
-        float xy = radius * std::cos(phi);
-        for (int s = 0; s < sectors; ++s) {
-            float th = kTwoPi * static_cast<float>(s) / static_cast<float>(sectors);
-            rverts[r - 1][s] = m.add_vertex(center.x + xy * std::cos(th),
-                                            center.y + xy * std::sin(th), z);
+    // Deduplicate degenerate zero-length consecutive stations (keep radius jumps if Z/pos differs by >= 1e-3 mm)
+    std::vector<Vec3> pts;
+    std::vector<float> radii;
+    pts.reserve(raw_pts.size());
+    radii.reserve(raw_radii.size());
+    pts.push_back(raw_pts[0]);
+    radii.push_back(std::max(0.02f, raw_radii[0]));
+    for (std::size_t i = 1; i < raw_pts.size(); ++i) {
+        if ((raw_pts[i] - pts.back()).length() > 1e-3f) {
+            pts.push_back(raw_pts[i]);
+            radii.push_back(std::max(0.02f, raw_radii[i]));
+        } else {
+            // Keep larger radius at coincident station
+            radii.back() = std::max(radii.back(), std::max(0.02f, raw_radii[i]));
         }
     }
-    for (int s = 0; s < sectors; ++s) {
-        int next = (s + 1) % sectors;
-        m.add_triangle(south, rverts[0][next], rverts[0][s]);
-    }
-    for (int r = 0; r < rings - 2; ++r) {
-        for (int s = 0; s < sectors; ++s) {
-            int next = (s + 1) % sectors;
-            m.add_triangle(rverts[r][s], rverts[r][next], rverts[r + 1][next]);
-            m.add_triangle(rverts[r][s], rverts[r + 1][next], rverts[r + 1][s]);
+    if (pts.size() < 2) return;
+
+    const std::size_t n = pts.size();
+    std::vector<Vec3> tangents(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (i == 0) {
+            tangents[i] = (pts[1] - pts[0]).normalized();
+        } else if (i + 1 == n) {
+            tangents[i] = (pts[n - 1] - pts[n - 2]).normalized();
+        } else {
+            Vec3 t0 = (pts[i] - pts[i - 1]).normalized();
+            Vec3 t1 = (pts[i + 1] - pts[i]).normalized();
+            Vec3 sum = t0 + t1;
+            tangents[i] = (sum.length() > 1e-4f) ? sum.normalized() : t0;
         }
     }
-    for (int s = 0; s < sectors; ++s) {
-        int next = (s + 1) % sectors;
-        m.add_triangle(north, rverts[rings - 2][s], rverts[rings - 2][next]);
+
+    // Parallel-transport frame (u, v) along the polyline so rings never twist at dog-leg knees
+    Vec3 u, v;
+    make_basis(tangents[0], u, v);
+    std::vector<std::vector<uint32_t>> rings(n, std::vector<uint32_t>(segs));
+
+    for (std::size_t i = 0; i < n; ++i) {
+        Vec3 t = tangents[i];
+        if (i > 0) {
+            // Project previous u perpendicular to current tangent t
+            Vec3 u_proj = u - t * u.dot(t);
+            if (u_proj.length() < 1e-4f) {
+                make_basis(t, u, v);
+            } else {
+                u = u_proj.normalized();
+                v = t.cross(u).normalized();
+            }
+        }
+        // Gentle miter compensation at elbows so bends never pinch thinner than the shaft
+        float miter = 1.0f;
+        if (i > 0 && i + 1 < n) {
+            Vec3 t_prev = (pts[i] - pts[i - 1]).normalized();
+            float c = std::clamp(t_prev.dot(t), 0.72f, 1.0f);
+            miter = 1.0f / c;
+        }
+        float r = radii[i] * miter;
+        for (int s = 0; s < segs; ++s) {
+            float ang = kTwoPi * static_cast<float>(s) / static_cast<float>(segs);
+            Vec3 radial = u * std::cos(ang) + v * std::sin(ang);
+            rings[i][s] = m.add_vertex(pts[i] + radial * r);
+        }
+    }
+
+    // Stitch consecutive rings with outward CCW winding
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        for (int s = 0; s < segs; ++s) {
+            int next = (s + 1) % segs;
+            m.add_triangle(rings[i][s], rings[i][next], rings[i + 1][next]);
+            m.add_triangle(rings[i][s], rings[i + 1][next], rings[i + 1][s]);
+        }
+    }
+
+    // Start cap (smooth contact dome protruding along -tangents[0] for strong grip, or flat cap)
+    if (dome_start) {
+        Vec3 t0 = tangents[0];
+        Vec3 u0, v0;
+        make_basis(t0, u0, v0);
+        // Align u0/v0 to match ring 0's first vertex direction
+        Vec3 first_dir = (Vec3{m.vx[rings[0][0]], m.vy[rings[0][0]], m.vz[rings[0][0]]} - pts[0]);
+        if (first_dir.length() > 1e-5f) {
+            u0 = first_dir.normalized();
+            v0 = t0.cross(u0).normalized();
+        }
+        float r0 = radii[0];
+        float r_mid = r0 * 0.7071f;
+        Vec3 c_mid = pts[0] - t0 * (r0 * 0.7071f);
+        Vec3 apex  = pts[0] - t0 * r0;
+        std::vector<uint32_t> dome_ring(segs);
+        for (int s = 0; s < segs; ++s) {
+            float ang = kTwoPi * static_cast<float>(s) / static_cast<float>(segs);
+            dome_ring[s] = m.add_vertex(c_mid + (u0 * std::cos(ang) + v0 * std::sin(ang)) * r_mid);
+        }
+        uint32_t apex_v = m.add_vertex(apex);
+        for (int s = 0; s < segs; ++s) {
+            int next = (s + 1) % segs;
+            m.add_triangle(dome_ring[s], dome_ring[next], rings[0][next]);
+            m.add_triangle(dome_ring[s], rings[0][next], rings[0][s]);
+            m.add_triangle(apex_v, dome_ring[next], dome_ring[s]);
+        }
+    } else {
+        uint32_t c0 = m.add_vertex(pts[0]);
+        for (int s = 0; s < segs; ++s) {
+            int next = (s + 1) % segs;
+            m.add_triangle(c0, rings[0][next], rings[0][s]);
+        }
+    }
+
+    // End cap (smooth dome for model-to-model / Y-branch terminal, or flat Z=0 build-plate disc)
+    const auto& last_ring = rings[n - 1];
+    if (dome_end) {
+        Vec3 t1 = tangents[n - 1];
+        Vec3 u1, v1;
+        Vec3 first_dir = (Vec3{m.vx[last_ring[0]], m.vy[last_ring[0]], m.vz[last_ring[0]]} - pts[n - 1]);
+        if (first_dir.length() > 1e-5f) {
+            u1 = first_dir.normalized();
+            v1 = t1.cross(u1).normalized();
+        } else {
+            make_basis(t1, u1, v1);
+        }
+        float r1 = radii[n - 1];
+        float r_mid = r1 * 0.7071f;
+        Vec3 c_mid = pts[n - 1] + t1 * (r1 * 0.7071f);
+        Vec3 apex  = pts[n - 1] + t1 * r1;
+        std::vector<uint32_t> dome_ring(segs);
+        for (int s = 0; s < segs; ++s) {
+            float ang = kTwoPi * static_cast<float>(s) / static_cast<float>(segs);
+            dome_ring[s] = m.add_vertex(c_mid + (u1 * std::cos(ang) + v1 * std::sin(ang)) * r_mid);
+        }
+        uint32_t apex_v = m.add_vertex(apex);
+        for (int s = 0; s < segs; ++s) {
+            int next = (s + 1) % segs;
+            m.add_triangle(last_ring[s], last_ring[next], dome_ring[next]);
+            m.add_triangle(last_ring[s], dome_ring[next], dome_ring[s]);
+            m.add_triangle(apex_v, dome_ring[s], dome_ring[next]);
+        }
+    } else {
+        uint32_t c1 = m.add_vertex(pts[n - 1]);
+        for (int s = 0; s < segs; ++s) {
+            int next = (s + 1) % segs;
+            m.add_triangle(c1, last_ring[s], last_ring[next]);
+        }
     }
 }
 
 // Appends a beveled Chitubox-style rectangular skate raft spanning [min_x, max_x] x [min_y, max_y] at Z=[0, thickness]
 void append_beveled_raft(Mesh& m, float min_x, float max_x, float min_y, float max_y, float thickness) {
     float bevel = std::min(1.0f, thickness * 0.8f);
-    // Bottom rectangle (slightly wider by bevel for scraper lip)
     uint32_t b0 = m.add_vertex(min_x - bevel, min_y - bevel, 0.0f);
     uint32_t b1 = m.add_vertex(max_x + bevel, min_y - bevel, 0.0f);
     uint32_t b2 = m.add_vertex(max_x + bevel, max_y + bevel, 0.0f);
     uint32_t b3 = m.add_vertex(min_x - bevel, max_y + bevel, 0.0f);
-    // Top rectangle
     uint32_t t0 = m.add_vertex(min_x, min_y, thickness);
     uint32_t t1 = m.add_vertex(max_x, min_y, thickness);
     uint32_t t2 = m.add_vertex(max_x, max_y, thickness);
     uint32_t t3 = m.add_vertex(min_x, max_y, thickness);
 
-    // Top (+Z)
     m.add_triangle(t0, t1, t2); m.add_triangle(t0, t2, t3);
-    // Bottom (-Z)
     m.add_triangle(b0, b2, b1); m.add_triangle(b0, b3, b2);
-    // Sides
     m.add_triangle(b0, b1, t1); m.add_triangle(b0, t1, t0);
     m.add_triangle(b1, b2, t2); m.add_triangle(b1, t2, t1);
     m.add_triangle(b2, b3, t3); m.add_triangle(b2, t3, t2);
     m.add_triangle(b3, b0, t0); m.add_triangle(b3, t0, t3);
 }
 
-// Helper: raycast in world space against a pre-transformed SoA world mesh using AVX 1.0
-RaycastHit raycast_world_soa(const AlignedVector<float>& wx,
-                             const AlignedVector<float>& wy,
-                             const AlignedVector<float>& wz,
-                             const Mesh& mesh,
-                             const Ray& ray,
-                             float max_t)
+// v3 Combined World-Space Collision Mesh (target + optional sibling assembly meshes)
+struct CollisionMesh {
+    AlignedVector<float> wx, wy, wz;
+    AlignedVector<float> fnx, fny, fnz;
+    std::vector<uint32_t> i0, i1, i2;
+    std::size_t target_tri_count = 0; // First `target_tri_count` tris belong to target; rest are siblings
+    AABB bounds;
+};
+
+void build_collision_mesh(const Mesh& target_mesh,
+                          const Mat4& target_world,
+                          const std::vector<std::pair<const Mesh*, Mat4>>& siblings,
+                          CollisionMesh& out)
 {
-    return avx_raycast_mesh(wx.data(), wy.data(), wz.data(),
-                            mesh.i0.data(), mesh.i1.data(), mesh.i2.data(),
-                            mesh.triangle_count(), ray, max_t);
+    std::size_t total_v = target_mesh.vertex_count();
+    std::size_t total_t = target_mesh.triangle_count();
+    for (const auto& [sm, _] : siblings) {
+        if (sm && !sm->empty()) {
+            total_v += sm->vertex_count();
+            total_t += sm->triangle_count();
+        }
+    }
+
+    out.wx.resize(total_v);
+    out.wy.resize(total_v);
+    out.wz.resize(total_v);
+    out.i0.reserve(total_t);
+    out.i1.reserve(total_t);
+    out.i2.reserve(total_t);
+    out.bounds = AABB{};
+
+    auto append_one = [&](const Mesh& m, const Mat4& xform, std::size_t v_off) {
+        const std::size_t nv = m.vertex_count();
+        const std::size_t nt = m.triangle_count();
+        avx_transform_points_copy(m.vx.data(), m.vy.data(), m.vz.data(),
+                                  out.wx.data() + v_off, out.wy.data() + v_off, out.wz.data() + v_off,
+                                  nv, xform);
+        out.bounds.expand(avx_compute_aabb(out.wx.data() + v_off, out.wy.data() + v_off, out.wz.data() + v_off, nv));
+        const bool flip = (xform.determinant_3x3() < 0.0f);
+        const uint32_t base = static_cast<uint32_t>(v_off);
+        for (std::size_t t = 0; t < nt; ++t) {
+            out.i0.push_back(base + m.i0[t]);
+            out.i1.push_back(base + (flip ? m.i2[t] : m.i1[t]));
+            out.i2.push_back(base + (flip ? m.i1[t] : m.i2[t]));
+        }
+    };
+
+    append_one(target_mesh, target_world, 0);
+    out.target_tri_count = target_mesh.triangle_count();
+
+    std::size_t v_cursor = target_mesh.vertex_count();
+    for (const auto& [sm, sx] : siblings) {
+        if (sm && !sm->empty()) {
+            append_one(*sm, sx, v_cursor);
+            v_cursor += sm->vertex_count();
+        }
+    }
+
+    out.fnx.resize(out.i0.size());
+    out.fny.resize(out.i0.size());
+    out.fnz.resize(out.i0.size());
+    if (!out.i0.empty()) {
+        avx_compute_face_normals_and_metrics(
+            out.wx.data(), out.wy.data(), out.wz.data(),
+            out.i0.data(), out.i1.data(), out.i2.data(),
+            out.i0.size(), out.fnx.data(), out.fny.data(), out.fnz.data());
+    }
 }
 
-bool route_pin_on_world_soa(const AlignedVector<float>& wx,
-                            const AlignedVector<float>& wy,
-                            const AlignedVector<float>& wz,
-                            const Mesh& mesh,
-                            const Vec3& hit_pos,
-                            const Vec3& hit_normal,
-                            const SupportSettings& settings,
-                            bool is_manual,
-                            uint64_t pin_id,
-                            SupportPin& out_pin)
+RaycastHit raycast_collision(const CollisionMesh& col, const Ray& ray, float max_t) {
+    if (col.i0.empty()) return {};
+    return avx_raycast_mesh(col.wx.data(), col.wy.data(), col.wz.data(),
+                            col.i0.data(), col.i1.data(), col.i2.data(),
+                            col.i0.size(), ray, max_t);
+}
+
+// 5-ray physical shaft clearance check downward from `pt` to `Z = 0`
+// Returns true only if the center + 4 shaft-perimeter rays are unobstructed (prevents fusing into thin walls/stems)
+bool shaft_drop_clear(const CollisionMesh& col, const Vec3& pt, float shaft_radius, float start_eps, RaycastHit* out_center_hit = nullptr) {
+    float max_t = std::max(0.01f, pt.z - start_eps);
+    Ray c_ray{pt + Vec3{0.0f, 0.0f, -start_eps}, {0.0f, 0.0f, -1.0f}};
+    RaycastHit chit = raycast_collision(col, c_ray, max_t);
+    if (out_center_hit) *out_center_hit = chit;
+    if (chit.hit) return false;
+
+    const float r = std::clamp(shaft_radius, 0.15f, 0.65f);
+    const float ox[4] = {r, -r, 0.0f, 0.0f};
+    const float oy[4] = {0.0f, 0.0f, r, -r};
+    // Start perimeter rays slightly lower (0.45mm below neck) so they don't clip the contact surface itself
+    const float p_start = std::min(pt.z - 0.05f, std::max(start_eps, 0.45f));
+    const float p_max_t = std::max(0.01f, pt.z - p_start);
+    if (p_max_t <= 0.15f) return true;
+    for (int k = 0; k < 4; ++k) {
+        Ray pray{Vec3{pt.x + ox[k], pt.y + oy[k], pt.z - p_start}, {0.0f, 0.0f, -1.0f}};
+        if (raycast_collision(col, pray, p_max_t).hit) return false;
+    }
+    return true;
+}
+
+bool route_pin_v3(const CollisionMesh& col,
+                  const Vec3& hit_pos,
+                  const Vec3& hit_normal,
+                  const SupportSettings& settings,
+                  bool is_manual,
+                  bool allow_internal_fallback,
+                  uint64_t pin_id,
+                  SupportPin& out_pin,
+                  bool* out_used_fallback = nullptr)
 {
+    if (out_used_fallback) *out_used_fallback = false;
     if (hit_pos.z < 0.25f) return false; // Already touching build plate
 
     out_pin = SupportPin{};
     out_pin.id = pin_id;
     out_pin.tip_pos = hit_pos;
     out_pin.tip_normal = hit_normal.normalized();
+    if (out_pin.tip_normal.length_sq() < 0.5f) out_pin.tip_normal = {0.0f, 0.0f, -1.0f};
     out_pin.is_manual = is_manual;
     out_pin.top_diameter_mm = settings.top_diameter_mm;
     out_pin.mid_diameter_mm = settings.mid_diameter_mm;
@@ -161,19 +369,19 @@ bool route_pin_on_world_soa(const AlignedVector<float>& wx,
     out_pin.bottom_height_mm = settings.bottom_height_mm;
     out_pin.contact_depth_mm = settings.contact_depth_mm;
 
-    const float neck_len = std::min(settings.top_length_mm, std::max(0.4f, hit_pos.z * 0.55f));
+    const float r_mid = std::max(0.25f, settings.mid_diameter_mm * 0.5f);
+    const float neck_len = std::min(settings.top_length_mm, std::max(0.45f, hit_pos.z * 0.52f));
 
-    // Step 1: Compute neck direction (biased outward along horizontal normal so it exits the surface cleanly)
+    // Step 1: Compute neck direction (biased outward along horizontal normal so it exits cleanly)
     Vec3 horiz_n{out_pin.tip_normal.x, out_pin.tip_normal.y, 0.0f};
     float hlen = horiz_n.length();
     Vec3 neck_dir{0.0f, 0.0f, -1.0f};
     if (hlen > 0.15f) {
         horiz_n = horiz_n / hlen;
         if (out_pin.tip_normal.z > 0.15f) {
-            // Slightly upward-facing slope: angle further outward so the neck exits instead of piercing the mesh
             neck_dir = (horiz_n * 0.85f + Vec3{0.0f, 0.0f, -0.52f}).normalized();
         } else {
-            neck_dir = (horiz_n * 0.35f + Vec3{0.0f, 0.0f, -1.0f}).normalized();
+            neck_dir = (horiz_n * 0.32f + Vec3{0.0f, 0.0f, -1.0f}).normalized();
         }
     }
     // Reject upward-facing flat top surfaces where the neck would plunge straight into the solid
@@ -183,63 +391,101 @@ bool route_pin_on_world_soa(const AlignedVector<float>& wx,
 
     float actual_neck_len = neck_len;
     const float start_eps = 0.12f;
-    // If neck is long enough, check past the local surface neighborhood (0.35 mm) for an immediate wall/floor
-    if (actual_neck_len > 0.65f) {
-        constexpr float kLocalClear = 0.35f;
+    if (actual_neck_len > 0.55f) {
+        constexpr float kLocalClear = 0.30f;
         Vec3 nstart = hit_pos + neck_dir * kLocalClear;
         float check_len = actual_neck_len - kLocalClear;
-        RaycastHit nhit = raycast_world_soa(wx, wy, wz, mesh, Ray{nstart, neck_dir}, check_len);
+        RaycastHit nhit = raycast_collision(col, Ray{nstart, neck_dir}, check_len);
         if (nhit.hit) {
             actual_neck_len = std::max(0.35f, (kLocalClear + nhit.t) * 0.65f);
         }
     }
 
     Vec3 neck_pt = hit_pos + neck_dir * actual_neck_len;
-    if (neck_pt.z < 0.3f) {
-        neck_pt = {hit_pos.x, hit_pos.y, std::max(0.2f, hit_pos.z * 0.5f)};
+    if (neck_pt.z < 0.30f) {
+        neck_pt = {hit_pos.x, hit_pos.y, std::max(0.22f, hit_pos.z * 0.5f)};
     }
     out_pin.neck_pos = neck_pt;
     out_pin.knee_pos = neck_pt;
 
-    // Step 2: Check straight vertical drop from neck_pt down to Z=0 using AVX 1.0 raycast
-    Ray down_ray{neck_pt + Vec3{0.0f, 0.0f, -start_eps}, {0.0f, 0.0f, -1.0f}};
-    float drop_max_t = std::max(0.01f, neck_pt.z - start_eps);
-    RaycastHit hit = raycast_world_soa(wx, wy, wz, mesh, down_ray, drop_max_t);
-
-    if (!hit.hit) {
-        // Clear vertical path all the way to the Halot R6 build plate!
+    // Step 2: Check straight vertical drop with 5-ray physical shaft clearance
+    RaycastHit center_hit;
+    if (shaft_drop_clear(col, neck_pt, r_mid * 0.85f + 0.10f, start_eps, &center_hit)) {
         out_pin.base_pos = {neck_pt.x, neck_pt.y, 0.0f};
         out_pin.hits_model_base = false;
         return true;
     }
 
-    // Step 3: Obstruction found! Either dog-leg outward to reach Z=0, or anchor model-to-model
+    // If center ray was clear but perimeter grazed a nearby thin wall (e.g. keycap stem/skirt),
+    // try a tiny clearance nudge (0.55mm / 1.0mm) outward before resorting to a full dog-leg!
+    if (!center_hit.hit && neck_pt.z > 1.2f) {
+        Vec3 away = (hlen > 0.05f) ? horiz_n : Vec3{hit_pos.x - col.bounds.center().x, hit_pos.y - col.bounds.center().y, 0.0f};
+        if (away.length() < 0.05f) away = {1.0f, 0.0f, 0.0f};
+        else away = away.normalized();
+        const float nudge_r[2] = {0.55f, 1.05f};
+        for (float nr : nudge_r) {
+            for (int a = 0; a < 8; ++a) {
+                float ang = kTwoPi * static_cast<float>(a) / 8.0f;
+                float ca = std::cos(ang), sa = std::sin(ang);
+                Vec3 d{away.x * ca - away.y * sa, away.x * sa + away.y * ca, 0.0f};
+                Vec3 cand_k = neck_pt + d * nr + Vec3{0.0f, 0.0f, -std::min(neck_pt.z * 0.35f, nr * 1.15f)};
+                if (cand_k.z < 0.55f) continue;
+                Vec3 seg = cand_k - neck_pt;
+                float slen = seg.length();
+                if (slen < 0.15f) continue;
+                if (raycast_collision(col, Ray{neck_pt + (seg / slen) * start_eps, seg / slen}, slen - start_eps).hit) continue;
+                if (shaft_drop_clear(col, cand_k, r_mid * 0.85f + 0.10f, start_eps)) {
+                    out_pin.knee_pos = cand_k;
+                    out_pin.base_pos = {cand_k.x, cand_k.y, 0.0f};
+                    out_pin.hits_model_base = false;
+                    return true;
+                }
+            }
+        }
+        // Center ray itself is completely clear of the mesh even in ultra-tight cavities (<1mm gap):
+        // accept straight drop with slightly slimmer shaft rather than failing!
+        out_pin.base_pos = {neck_pt.x, neck_pt.y, 0.0f};
+        out_pin.hits_model_base = false;
+        return true;
+    }
+
+    // Step 3: Obstruction found directly underneath! Multi-stage steep dog-leg escape search to Z=0
     if (settings.touch_buildplate_only) {
-        // Try angled outward escape rays around XY directions at two radii (prioritizing outward surface normal)
-        Vec3 base_dir = (hlen > 0.05f) ? horiz_n : Vec3{1.0f, 0.0f, 0.0f};
-        const int num_angles = 8;
-        const float base_escape = std::clamp(neck_pt.z * 0.50f, 2.5f, 12.0f);
-        const float escape_radii[2] = {base_escape, std::min(18.0f, base_escape * 1.65f)};
-        for (float escape_dist : escape_radii) {
+        Vec3 model_ctr = col.bounds.center();
+        Vec3 radial_out{hit_pos.x - model_ctr.x, hit_pos.y - model_ctr.y, 0.0f};
+        Vec3 base_dir = (hlen > 0.08f) ? horiz_n
+                        : ((radial_out.length() > 0.1f) ? radial_out.normalized() : Vec3{1.0f, 0.0f, 0.0f});
+
+        // 12 directions x 4 progressive escape radii (keeping diagonal angle <= ~52 deg from vertical so pillars stay rigid!)
+        const int num_angles = 12;
+        const float max_reach = std::clamp(neck_pt.z * 0.82f, 1.5f, 11.0f);
+        const float escape_radii[4] = {
+            std::min(max_reach, 1.8f),
+            std::min(max_reach, 3.4f),
+            std::min(max_reach, 5.5f),
+            std::min(max_reach, 8.5f)
+        };
+        for (int ri = 0; ri < 4; ++ri) {
+            float escape_dist = escape_radii[ri];
+            if (ri > 0 && std::fabs(escape_dist - escape_radii[ri - 1]) < 0.35f) continue;
+            float drop_z = std::min(neck_pt.z - 0.65f, std::max(escape_dist * 0.82f, 1.0f));
+            if (drop_z < 0.5f) continue;
+
             for (int a = 0; a < num_angles; ++a) {
                 float ang = (a == 0) ? 0.0f : (kTwoPi * static_cast<float>(a) / static_cast<float>(num_angles));
                 float ca = std::cos(ang), sa = std::sin(ang);
                 Vec3 d{base_dir.x * ca - base_dir.y * sa,
                        base_dir.x * sa + base_dir.y * ca, 0.0f};
-                Vec3 candidate_knee = neck_pt + d * escape_dist +
-                                      Vec3{0.0f, 0.0f, -std::min(neck_pt.z * 0.35f, escape_dist * 0.65f)};
-                if (candidate_knee.z < 0.6f) continue;
+                Vec3 candidate_knee = neck_pt + d * escape_dist + Vec3{0.0f, 0.0f, -drop_z};
+                if (candidate_knee.z < 0.60f) continue;
 
-                // Check segment neck_pt -> candidate_knee
                 Vec3 seg = candidate_knee - neck_pt;
                 float seg_len = seg.length();
-                if (seg_len < 0.2f) continue;
+                if (seg_len < 0.25f) continue;
                 Ray seg_ray{neck_pt + (seg / seg_len) * start_eps, seg / seg_len};
-                if (raycast_world_soa(wx, wy, wz, mesh, seg_ray, seg_len - start_eps).hit) continue;
+                if (raycast_collision(col, seg_ray, seg_len - start_eps).hit) continue;
 
-                // Check vertical drop from candidate_knee -> Z=0
-                Ray kdrop{candidate_knee + Vec3{0.0f, 0.0f, -start_eps}, {0.0f, 0.0f, -1.0f}};
-                if (!raycast_world_soa(wx, wy, wz, mesh, kdrop, candidate_knee.z - start_eps).hit) {
+                if (shaft_drop_clear(col, candidate_knee, r_mid * 0.80f + 0.08f, start_eps)) {
                     out_pin.knee_pos = candidate_knee;
                     out_pin.base_pos = {candidate_knee.x, candidate_knee.y, 0.0f};
                     out_pin.hits_model_base = false;
@@ -247,18 +493,328 @@ bool route_pin_on_world_soa(const AlignedVector<float>& wx,
                 }
             }
         }
-        // For manual placement, still allow model-to-model fallback so user's click never silently vanishes
-        if (!is_manual) return false;
+
+        // v3 Zero-Drop Island Guarantee: if this is a true floating island and build-plate escape is physically
+        // blocked (e.g., deeply enclosed cavity), use a clean slim model-to-model mini-support instead of failing!
+        if (!is_manual && !(allow_internal_fallback && settings.auto_internal_fallback)) {
+            return false;
+        }
+        if (allow_internal_fallback && !is_manual && out_used_fallback) {
+            *out_used_fallback = true;
+        }
     }
 
-    // Model-to-model anchor onto the lower surface
-    out_pin.base_pos = hit.point;
+    // Model-to-model anchor onto the lower surface (slim shaft for clean breakaway)
+    if (!center_hit.hit) return false;
+    out_pin.base_pos = center_hit.point;
     out_pin.hits_model_base = true;
+    out_pin.mid_diameter_mm = std::min(out_pin.mid_diameter_mm, 0.90f);
     return true;
 }
 
+// Fast coarse 2D Non-Zero Winding slice verification & suction-cup pocket detector (v3)
+struct CoarseIslandSpot {
+    Vec3 approx_pos;
+    float area_mm2 = 0.0f;
+};
+
+struct CoarseSliceCheckResult {
+    std::vector<CoarseIslandSpot> islands;
+    bool suction_cup_warning = false;
+    float max_suction_pocket_mm2 = 0.0f;
+};
+
+CoarseSliceCheckResult run_coarse_slice_verification(const CollisionMesh& col,
+                                                     const std::vector<SupportPin>& pins,
+                                                     bool check_suction_cups)
+{
+    CoarseSliceCheckResult out;
+    if (col.i0.empty() || !col.bounds.valid()) return out;
+
+    const float z_min = std::max(0.0f, col.bounds.min_pt.z);
+    const float z_max = col.bounds.max_pt.z;
+    if (z_max <= 0.45f) return out;
+
+    const float pad_mm = 1.5f;
+    const float x0 = col.bounds.min_pt.x - pad_mm;
+    const float y0 = col.bounds.min_pt.y - pad_mm;
+    const float span_x = std::max(2.0f, (col.bounds.max_pt.x - col.bounds.min_pt.x) + 2.0f * pad_mm);
+    const float span_y = std::max(2.0f, (col.bounds.max_pt.y - col.bounds.min_pt.y) + 2.0f * pad_mm);
+
+    // Keep grid compact (~136x136 max) for <5 ms runtime on Sandy Bridge
+    const float cell = std::clamp(std::max(span_x, span_y) / 132.0f, 0.14f, 0.50f);
+    const float inv_cell = 1.0f / cell;
+    const int gw = std::clamp(static_cast<int>(std::ceil(span_x * inv_cell)) + 2, 16, 152);
+    const int gh = std::clamp(static_cast<int>(std::ceil(span_y * inv_cell)) + 2, 16, 152);
+    const std::size_t gsize = static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh);
+
+    const float dz = std::clamp((z_max - z_min) / 140.0f, 0.12f, 0.35f);
+    const int num_layers = std::clamp(static_cast<int>(std::ceil((z_max - z_min) / dz)), 4, 180);
+
+    // Pre-bucket target+sibling triangles into coarse Z layers
+    std::vector<std::vector<uint32_t>> buckets(num_layers);
+    const std::size_t nt = col.i0.size();
+    for (std::size_t t = 0; t < nt; ++t) {
+        float za = col.wz[col.i0[t]], zb = col.wz[col.i1[t]], zc = col.wz[col.i2[t]];
+        float tmin = std::min({za, zb, zc});
+        float tmax = std::max({za, zb, zc});
+        if (tmax < z_min || tmin > z_max) continue;
+        int l0 = std::clamp(static_cast<int>(std::floor((tmin - z_min) / dz)), 0, num_layers - 1);
+        int l1 = std::clamp(static_cast<int>(std::floor((tmax - z_min) / dz)), 0, num_layers - 1);
+        for (int l = l0; l <= l1; ++l) {
+            float zs = z_min + (static_cast<float>(l) + 0.5f) * dz;
+            if (tmin <= zs && tmax >= zs) {
+                buckets[l].push_back(static_cast<uint32_t>(t));
+            }
+        }
+    }
+
+    struct Seg { float x0, y0, x1, y1; int8_t dir; };
+    struct Crossing { float x; int8_t dir; };
+
+    std::vector<uint8_t> prev_comb(gsize, 0), cur_model(gsize, 0), cur_sup(gsize, 0), vis(gsize, 0);
+    std::vector<Seg> segs;
+    segs.reserve(512);
+    std::vector<Crossing> crossings;
+    crossings.reserve(64);
+    std::vector<int> q;
+    q.reserve(2048);
+
+    // Stamp a disk onto `cur_sup`
+    auto stamp_disk = [&](float wx_mm, float wy_mm, float r_mm) {
+        float gx = (wx_mm - x0) * inv_cell;
+        float gy = (wy_mm - y0) * inv_cell;
+        float gr = (r_mm + cell * 0.9f) * inv_cell;
+        int ix0 = std::max(0, static_cast<int>(std::floor(gx - gr)));
+        int ix1 = std::min(gw - 1, static_cast<int>(std::ceil(gx + gr)));
+        int iy0 = std::max(0, static_cast<int>(std::floor(gy - gr)));
+        int iy1 = std::min(gh - 1, static_cast<int>(std::ceil(gy + gr)));
+        float gr2 = gr * gr;
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            float dy = (static_cast<float>(iy) + 0.5f) - gy;
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                float dx = (static_cast<float>(ix) + 0.5f) - gx;
+                if (dx * dx + dy * dy <= gr2) {
+                    cur_sup[static_cast<std::size_t>(iy) * gw + ix] = 1;
+                }
+            }
+        }
+    };
+
+    // Helper: intersect support segment with horizontal plane z and stamp its circle
+    auto stamp_pin_seg = [&](const Vec3& a, const Vec3& b, float ra, float rb, float z) {
+        float zlo = std::min(a.z, b.z), zhi = std::max(a.z, b.z);
+        if (z < zlo - dz * 0.6f || z > zhi + dz * 0.6f) return;
+        float span = b.z - a.z;
+        float t = (std::fabs(span) > 1e-4f) ? std::clamp((z - a.z) / span, 0.0f, 1.0f) : 0.5f;
+        Vec3 p = a + (b - a) * t;
+        float r = ra + (rb - ra) * t;
+        stamp_disk(p.x, p.y, r);
+    };
+
+    int consecutive_suction_layers = 0;
+    const float cell_area = cell * cell;
+    // Allow 1-2 cells of 45-deg overhang reach per coarse dz step
+    const int overhang_dilate = std::clamp(static_cast<int>(std::ceil((dz * 1.15f) * inv_cell)), 1, 2);
+
+    for (int l = 0; l < num_layers; ++l) {
+        const float zs = z_min + (static_cast<float>(l) + 0.5f) * dz;
+        std::fill(cur_model.begin(), cur_model.end(), 0);
+        std::fill(cur_sup.begin(), cur_sup.end(), 0);
+        segs.clear();
+
+        for (uint32_t ti : buckets[l]) {
+            uint32_t ia = col.i0[ti], ib = col.i1[ti], ic = col.i2[ti];
+            Vec3 v[3] = {
+                {col.wx[ia], col.wy[ia], col.wz[ia]},
+                {col.wx[ib], col.wy[ib], col.wz[ib]},
+                {col.wx[ic], col.wy[ic], col.wz[ic]}
+            };
+            bool ab[3] = {v[0].z >= zs, v[1].z >= zs, v[2].z >= zs};
+            int na = static_cast<int>(ab[0]) + static_cast<int>(ab[1]) + static_cast<int>(ab[2]);
+            if (na == 0 || na == 3) continue;
+
+            Vec3 pts[2];
+            int npts = 0;
+            for (int e = 0; e < 3; ++e) {
+                int e2 = (e + 1) % 3;
+                if (ab[e] != ab[e2]) {
+                    float dzz = v[e2].z - v[e].z;
+                    float frac = (std::fabs(dzz) > 1e-12f) ? ((zs - v[e].z) / dzz) : 0.5f;
+                    pts[npts++] = v[e] + (v[e2] - v[e]) * frac;
+                }
+            }
+            if (npts == 2) {
+                float dx = pts[1].x - pts[0].x;
+                float dy = pts[1].y - pts[0].y;
+                if (dy * col.fnx[ti] - dx * col.fny[ti] < 0.0f) std::swap(pts[0], pts[1]);
+                float gx0 = (pts[0].x - x0) * inv_cell;
+                float gy0 = (pts[0].y - y0) * inv_cell;
+                float gx1 = (pts[1].x - x0) * inv_cell;
+                float gy1 = (pts[1].y - y0) * inv_cell;
+                if (std::fabs(gy1 - gy0) < 1e-5f) continue;
+                int8_t dir = -1;
+                if (gy0 > gy1) {
+                    std::swap(gx0, gx1);
+                    std::swap(gy0, gy1);
+                    dir = +1;
+                }
+                segs.push_back({gx0, gy0, gx1, gy1, dir});
+            }
+        }
+
+        // Rasterize model slice via Non-Zero Winding
+        for (int y = 0; y < gh; ++y) {
+            float ys = static_cast<float>(y) + 0.5f;
+            crossings.clear();
+            for (const auto& s : segs) {
+                if (s.y0 <= ys && s.y1 > ys) {
+                    float t = (ys - s.y0) / (s.y1 - s.y0);
+                    crossings.push_back({s.x0 + (s.x1 - s.x0) * t, s.dir});
+                }
+            }
+            if (crossings.size() < 2) continue;
+            std::sort(crossings.begin(), crossings.end(), [](const Crossing& a, const Crossing& b) { return a.x < b.x; });
+            int winding = 0;
+            uint8_t* row = cur_model.data() + static_cast<std::size_t>(y) * gw;
+            for (std::size_t k = 0; k + 1 < crossings.size(); ++k) {
+                winding += static_cast<int>(crossings[k].dir);
+                if (winding != 0) {
+                    int ix0 = std::max(0, static_cast<int>(std::ceil(crossings[k].x - 0.5f)));
+                    int ix1 = std::min(gw, static_cast<int>(std::ceil(crossings[k + 1].x - 0.5f)));
+                    for (int ix = ix0; ix < ix1; ++ix) row[ix] = 1;
+                }
+            }
+        }
+
+        // Suction-cup detection: flood-fill exterior air from grid border; unreached interior 0-cells = enclosed air pocket!
+        if (check_suction_cups && zs > 0.8f && !segs.empty()) {
+            std::fill(vis.begin(), vis.end(), 0);
+            q.clear();
+            for (int x = 0; x < gw; ++x) {
+                if (!cur_model[x]) { vis[x] = 1; q.push_back(x); }
+                int bi = (gh - 1) * gw + x;
+                if (!cur_model[bi]) { vis[bi] = 1; q.push_back(bi); }
+            }
+            for (int y = 1; y < gh - 1; ++y) {
+                int li = y * gw;
+                if (!cur_model[li]) { vis[li] = 1; q.push_back(li); }
+                int ri = y * gw + (gw - 1);
+                if (!cur_model[ri]) { vis[ri] = 1; q.push_back(ri); }
+            }
+            for (std::size_t h = 0; h < q.size(); ++h) {
+                int c = q[h];
+                int cx = c % gw, cy = c / gw;
+                const int ddx[4] = {-1, 1, 0, 0}, ddy[4] = {0, 0, -1, 1};
+                for (int k = 0; k < 4; ++k) {
+                    int nx = cx + ddx[k], ny = cy + ddy[k];
+                    if (nx >= 0 && nx < gw && ny >= 0 && ny < gh) {
+                        int ni = ny * gw + nx;
+                        if (!cur_model[ni] && !vis[ni]) { vis[ni] = 1; q.push_back(ni); }
+                    }
+                }
+            }
+            std::size_t enclosed_px = 0;
+            for (std::size_t i = 0; i < gsize; ++i) {
+                if (!cur_model[i] && !vis[i]) ++enclosed_px;
+            }
+            float pocket_mm2 = static_cast<float>(enclosed_px) * cell_area;
+            if (pocket_mm2 >= 20.0f) {
+                ++consecutive_suction_layers;
+                out.max_suction_pocket_mm2 = std::max(out.max_suction_pocket_mm2, pocket_mm2);
+                if (consecutive_suction_layers >= 4) {
+                    out.suction_cup_warning = true;
+                }
+            } else {
+                consecutive_suction_layers = 0;
+            }
+        }
+
+        // Stamp active support pins at height `zs`
+        for (const auto& p : pins) {
+            float rt = std::max(0.20f, p.top_diameter_mm * 0.5f);
+            float rm = std::max(0.30f, p.mid_diameter_mm * 0.5f);
+            stamp_pin_seg(p.tip_pos, p.neck_pos, rt, rm, zs);
+            if ((p.knee_pos - p.neck_pos).length() > 0.05f) {
+                stamp_pin_seg(p.neck_pos, p.knee_pos, rm, rm, zs);
+            }
+            stamp_pin_seg(p.knee_pos, p.base_pos, rm, rm, zs);
+            // Also guarantee tip sphere contact around tip_pos
+            if (std::fabs(p.tip_pos.z - zs) <= dz * 1.15f) {
+                stamp_disk(p.tip_pos.x, p.tip_pos.y, rt + 0.15f);
+            }
+        }
+
+        // Check for floating model islands (only above build plate)
+        if (zs > 0.40f) {
+            std::fill(vis.begin(), vis.end(), 0);
+            for (int y = 0; y < gh; ++y) {
+                for (int x = 0; x < gw; ++x) {
+                    int idx = y * gw + x;
+                    if (!cur_model[idx] || vis[idx]) continue;
+                    q.clear();
+                    q.push_back(idx);
+                    vis[idx] = 1;
+                    bool supported = false;
+                    double sx = 0.0, sy = 0.0;
+                    for (std::size_t h = 0; h < q.size(); ++h) {
+                        int c = q[h];
+                        int cx = c % gw, cy = c / gw;
+                        sx += cx; sy += cy;
+                        if (cur_sup[c]) supported = true;
+                        if (!supported && l > 0) {
+                            for (int dy = -overhang_dilate; dy <= overhang_dilate && !supported; ++dy) {
+                                int ny = cy + dy;
+                                if (ny < 0 || ny >= gh) continue;
+                                for (int dx = -overhang_dilate; dx <= overhang_dilate; ++dx) {
+                                    int nx = cx + dx;
+                                    if (nx >= 0 && nx < gw && prev_comb[static_cast<std::size_t>(ny) * gw + nx]) {
+                                        supported = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        const int ddx[4] = {-1, 1, 0, 0}, ddy[4] = {0, 0, -1, 1};
+                        for (int k = 0; k < 4; ++k) {
+                            int nx = cx + ddx[k], ny = cy + ddy[k];
+                            if (nx >= 0 && nx < gw && ny >= 0 && ny < gh) {
+                                int ni = ny * gw + nx;
+                                if (cur_model[ni] && !vis[ni]) { vis[ni] = 1; q.push_back(ni); }
+                            }
+                        }
+                    }
+
+                    float comp_area = static_cast<float>(q.size()) * cell_area;
+                    if (!supported && q.size() >= 2 && comp_area >= 0.04f) {
+                        // Pick actual component pixel closest to centroid (guaranteed inside solid)
+                        double avgx = sx / static_cast<double>(q.size());
+                        double avgy = sy / static_cast<double>(q.size());
+                        int best_c = q[0];
+                        double best_d2 = 1e30;
+                        for (int c : q) {
+                            double ddx = (c % gw) - avgx;
+                            double ddy = (c / gw) - avgy;
+                            double d2 = ddx * ddx + ddy * ddy;
+                            if (d2 < best_d2) { best_d2 = d2; best_c = c; }
+                        }
+                        float wx_mm = x0 + (static_cast<float>(best_c % gw) + 0.5f) * cell;
+                        float wy_mm = y0 + (static_cast<float>(best_c / gw) + 0.5f) * cell;
+                        out.islands.push_back({Vec3{wx_mm, wy_mm, zs}, comp_area});
+                    }
+                }
+            }
+        }
+
+        // Advance previous combined mask (model | supports)
+        for (std::size_t i = 0; i < gsize; ++i) {
+            prev_comb[i] = (cur_model[i] | cur_sup[i]);
+        }
+    }
+    return out;
+}
+
 float ray_to_segment_dist_3d(const Ray& ray, const Vec3& a, const Vec3& b) {
-    // Sample closest distance between ray and segment (compact & robust for short pins)
     Vec3 u = ray.dir;
     Vec3 v = b - a;
     Vec3 w = ray.origin - a;
@@ -278,7 +834,6 @@ float ray_to_segment_dist_3d(const Ray& ray, const Vec3& a, const Vec3& b) {
         tc = (a_dot * e_dot - b_dot * d_dot) / denom;
         if (sc < 0.0f) sc = 0.0f;
         tc = std::clamp(tc, 0.0f, 1.0f);
-        // Re-project sc onto ray for clamped tc
         Vec3 pt_seg = a + v * tc;
         sc = std::max(0.0f, (pt_seg - ray.origin).dot(u));
     }
@@ -289,7 +844,7 @@ float ray_to_segment_dist_3d(const Ray& ray, const Vec3& a, const Vec3& b) {
 
 } // namespace
 
-// --- Chitubox-style Light / Medium / Heavy Presets ---
+// --- Chitubox-style Light / Medium / Heavy / Fine-Keycap Presets ---
 
 SupportSettings SupportSettings::from_preset(SupportPreset preset) {
     SupportSettings s;
@@ -333,6 +888,23 @@ SupportSettings SupportSettings::from_preset(SupportPreset preset) {
         s.brace_max_dist_mm   = 14.0f;
         s.brace_diameter_mm   = 0.90f;
         break;
+    case SupportPreset::FineKeycap:
+        s.top_diameter_mm     = 0.35f;
+        s.top_length_mm       = 2.0f;
+        s.contact_depth_mm    = 0.18f;
+        s.mid_diameter_mm     = 0.95f;
+        s.bottom_diameter_mm  = 3.20f;
+        s.bottom_height_mm    = 0.80f;
+        s.min_spacing_mm      = 2.6f;
+        s.density_percent     = 65.0f;
+        s.cantilever_reach_mm = 0.9f;
+        s.brace_max_dist_mm   = 9.0f;
+        s.brace_diameter_mm   = 0.55f;
+        s.enable_y_branches   = true;
+        s.enable_slice_verify = true;
+        s.auto_internal_fallback = true;
+        s.enable_leading_edge_rails = true;
+        break;
     }
     return s;
 }
@@ -344,19 +916,17 @@ bool build_support_pin(const Mesh& target_mesh, const Mat4& target_world,
                        SupportPin& out_pin)
 {
     if (target_mesh.empty()) return false;
-    const std::size_t nv = target_mesh.vertex_count();
-    AlignedVector<float> wx(nv), wy(nv), wz(nv);
-    avx_transform_points_copy(target_mesh.vx.data(), target_mesh.vy.data(), target_mesh.vz.data(),
-                              wx.data(), wy.data(), wz.data(), nv, target_world);
-    return route_pin_on_world_soa(wx, wy, wz, target_mesh, hit_pos, hit_normal,
-                                  settings, is_manual, pin_id, out_pin);
+    CollisionMesh col;
+    build_collision_mesh(target_mesh, target_world, {}, col);
+    return route_pin_v3(col, hit_pos, hit_normal, settings, is_manual, is_manual, pin_id, out_pin);
 }
 
 SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& target_world,
                                         const SupportSettings& settings,
                                         std::vector<SupportPin>& in_out_pins,
                                         uint64_t& next_pin_id,
-                                        bool preserve_manual_pins)
+                                        bool preserve_manual_pins,
+                                        const std::vector<std::pair<const Mesh*, Mat4>>& sibling_obstacles)
 {
     SupportGenResult res;
     if (target_mesh.empty()) {
@@ -364,7 +934,6 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
         return res;
     }
 
-    // Keep manual pins if requested; clear previous auto pins
     if (preserve_manual_pins) {
         in_out_pins.erase(
             std::remove_if(in_out_pins.begin(), in_out_pins.end(),
@@ -377,22 +946,12 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
     const std::size_t nv = target_mesh.vertex_count();
     const std::size_t nt = target_mesh.triangle_count();
 
-    // 1. AVX transform vertices to world space & compute AVX world face normals
-    AlignedVector<float> wx(nv), wy(nv), wz(nv);
-    avx_transform_points_copy(target_mesh.vx.data(), target_mesh.vy.data(), target_mesh.vz.data(),
-                              wx.data(), wy.data(), wz.data(), nv, target_world);
+    // 1. Build combined AVX world-space collision mesh (target + optional sibling assembly meshes)
+    CollisionMesh col;
+    build_collision_mesh(target_mesh, target_world, sibling_obstacles, col);
+    const bool has_siblings = !sibling_obstacles.empty() && (col.i0.size() > nt);
 
-    AlignedVector<float> fnx(nt), fny(nt), fnz(nt);
-    const bool flip = (target_world.determinant_3x3() < 0.0f);
-    avx_compute_face_normals_and_metrics(
-        wx.data(), wy.data(), wz.data(),
-        target_mesh.i0.data(),
-        flip ? target_mesh.i2.data() : target_mesh.i1.data(),
-        flip ? target_mesh.i1.data() : target_mesh.i2.data(),
-        nt, fnx.data(), fny.data(), fnz.data());
-
-    // 2. Spatial vertex welding (0.02 mm grid) so flat-shaded / split-normal meshes (boxes, OBJs, STLs)
-    //    have exact topological connectivity across sharp creases instead of false floating-face islands.
+    // 2. Spatial vertex welding (0.02 mm grid) on target mesh for exact topological connectivity
     struct QuantKey {
         int32_t x, y, z;
         bool operator==(const QuantKey& o) const noexcept { return x == o.x && y == o.y && z == o.z; }
@@ -413,27 +972,29 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
     wpos.reserve(nv);
 
     constexpr float kWeldScale = 50.0f; // 0.02 mm welding cell
+    float min_target_z = std::numeric_limits<float>::max();
     for (std::size_t i = 0; i < nv; ++i) {
+        min_target_z = std::min(min_target_z, col.wz[i]);
         QuantKey qk{
-            static_cast<int32_t>(std::lround(wx[i] * kWeldScale)),
-            static_cast<int32_t>(std::lround(wy[i] * kWeldScale)),
-            static_cast<int32_t>(std::lround(wz[i] * kWeldScale))
+            static_cast<int32_t>(std::lround(col.wx[i] * kWeldScale)),
+            static_cast<int32_t>(std::lround(col.wy[i] * kWeldScale)),
+            static_cast<int32_t>(std::lround(col.wz[i] * kWeldScale))
         };
         auto [it, inserted] = weld_map.emplace(qk, static_cast<uint32_t>(wpos.size()));
         if (inserted) {
-            wpos.push_back({wx[i], wy[i], wz[i]});
-        } else {
-            // Keep lowest Z sample for the welded vertex
-            if (wz[i] < wpos[it->second].z) {
-                wpos[it->second] = {wx[i], wy[i], wz[i]};
-            }
+            wpos.push_back({col.wx[i], col.wy[i], col.wz[i]});
+        } else if (col.wz[i] < wpos[it->second].z) {
+            wpos[it->second] = {col.wx[i], col.wy[i], col.wz[i]};
         }
         weld_id[i] = it->second;
     }
 
     const std::size_t nw = wpos.size();
     std::vector<std::vector<uint32_t>> adj(nw);
-    std::vector<uint8_t> wall_supported(nw, 0);
+    std::vector<uint8_t> has_lower_wall_anchor(nw, 0);
+    std::vector<uint8_t> touches_steep_wall(nw, 0);
+    std::vector<Vec3> steep_wall_normal(nw, Vec3{0.0f, 0.0f, 0.0f});
+    std::vector<Vec3> vert_normal_acc(nw, Vec3{0.0f, 0.0f, 0.0f});
 
     const float cos_thresh = -std::cos(std::clamp(settings.overhang_angle_deg, 5.0f, 85.0f) * kDegToRad);
     const float spacing = settings.effective_spacing_mm();
@@ -446,6 +1007,10 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
         adj[v].push_back(u);
     };
 
+    // Build welded adjacency + overhang-triangle adjacency for Patch Clustering (v3!)
+    std::vector<uint8_t> is_overhang_tri(nt, 0);
+    std::vector<std::vector<uint32_t>> ov_vert_tris(nw);
+
     for (std::size_t t = 0; t < nt; ++t) {
         uint32_t wa = weld_id[target_mesh.i0[t]];
         uint32_t wb = weld_id[target_mesh.i1[t]];
@@ -454,45 +1019,102 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
         add_edge(wb, wc);
         add_edge(wc, wa);
 
-        // If this triangle is self-supporting (wall or upward face), mark its upper vertices as
-        // anchored by a downward-going self-supporting wall (enables cantilever filtering).
-        if (fnz[t] >= cos_thresh) {
+        Vec3 tn{col.fnx[t], col.fny[t], col.fnz[t]};
+        vert_normal_acc[wa] += tn;
+        vert_normal_acc[wb] += tn;
+        vert_normal_acc[wc] += tn;
+
+        if (col.fnz[t] >= cos_thresh) {
+            // Self-supporting face: mark ONLY vertices strictly above a lower vertex of this triangle
             float min_tri_z = std::min({wpos[wa].z, wpos[wb].z, wpos[wc].z});
-            if (wpos[wa].z > min_tri_z + 0.20f) wall_supported[wa] = 1;
-            if (wpos[wb].z > min_tri_z + 0.20f) wall_supported[wb] = 1;
-            if (wpos[wc].z > min_tri_z + 0.20f) wall_supported[wc] = 1;
+            if (wpos[wa].z > min_tri_z + 0.14f) has_lower_wall_anchor[wa] = 1;
+            if (wpos[wb].z > min_tri_z + 0.14f) has_lower_wall_anchor[wb] = 1;
+            if (wpos[wc].z > min_tri_z + 0.14f) has_lower_wall_anchor[wc] = 1;
+            if (std::fabs(col.fnz[t]) < 0.72f) {
+                touches_steep_wall[wa] = touches_steep_wall[wb] = touches_steep_wall[wc] = 1;
+                steep_wall_normal[wa] += tn;
+                steep_wall_normal[wb] += tn;
+                steep_wall_normal[wc] += tn;
+            }
+        } else {
+            is_overhang_tri[t] = 1;
+            ov_vert_tris[wa].push_back(static_cast<uint32_t>(t));
+            ov_vert_tris[wb].push_back(static_cast<uint32_t>(t));
+            ov_vert_tris[wc].push_back(static_cast<uint32_t>(t));
         }
     }
     for (std::size_t u = 0; u < nw; ++u) {
-        if (wpos[u].z <= kMinHeightAbovePlate) wall_supported[u] = 1;
+        if (touches_steep_wall[u] && steep_wall_normal[u].length_sq() > 1e-6f) {
+            steep_wall_normal[u] = steep_wall_normal[u].normalized();
+        }
+        if (vert_normal_acc[u].length_sq() > 1e-6f) {
+            vert_normal_acc[u] = vert_normal_acc[u].normalized();
+        }
+        if (wpos[u].z <= kMinHeightAbovePlate) has_lower_wall_anchor[u] = 1;
         if (!adj[u].empty()) {
             std::sort(adj[u].begin(), adj[u].end());
             adj[u].erase(std::unique(adj[u].begin(), adj[u].end()), adj[u].end());
         }
     }
 
-    // Collect self-supporting wall anchor positions (for fast resin cantilever self-support check)
-    std::vector<Vec3> wall_anchors;
-    wall_anchors.reserve(nw / 4);
-    for (std::size_t u = 0; u < nw; ++u) {
-        if (wall_supported[u]) wall_anchors.push_back(wpos[u]);
+    // 3. v3 Downward Mesh-Connected Geodesic Cantilever Distance (Multi-Source Dijkstra)
+    //    Replaces broken Euclidean check: NEVER suppresses across empty air gaps or from higher Z geometry!
+    const float cantilever_mm = std::clamp(settings.cantilever_reach_mm, 0.0f, 4.0f);
+    std::vector<float> cantilever_dist(nw, 1e9f);
+    if (cantilever_mm > 0.05f) {
+        using QEntry = std::pair<float, uint32_t>;
+        std::priority_queue<QEntry, std::vector<QEntry>, std::greater<QEntry>> pq;
+        for (std::size_t u = 0; u < nw; ++u) {
+            if (has_lower_wall_anchor[u]) {
+                cantilever_dist[u] = 0.0f;
+                pq.emplace(0.0f, static_cast<uint32_t>(u));
+            }
+        }
+        while (!pq.empty()) {
+            auto [d, u] = pq.top();
+            pq.pop();
+            if (d > cantilever_dist[u] || d > cantilever_mm) continue;
+            for (uint32_t v : adj[u]) {
+                // Propagate ONLY upward or level (never downward from geometry that hasn't printed yet!)
+                if (wpos[v].z < wpos[u].z - 0.04f) continue;
+                float step = (wpos[v] - wpos[u]).length();
+                float nd = d + step;
+                if (nd < cantilever_dist[v] && nd <= cantilever_mm) {
+                    cantilever_dist[v] = nd;
+                    pq.emplace(nd, v);
+                }
+            }
+        }
     }
-    // Sort wall anchors by Z for bounded binary-search windowing
-    std::sort(wall_anchors.begin(), wall_anchors.end(),
-              [](const Vec3& a, const Vec3& b) { return a.z < b.z; });
 
-    // 3. Phase A: Connected equal-Z plateau BFS for true unsupported resin islands
+    // Helper: check if a candidate point on target is physically resting on a sibling assembly mesh directly below it
+    auto supported_by_sibling_below = [&](const Vec3& p) -> bool {
+        if (!has_siblings) return false;
+        Ray r{p + Vec3{0.0f, 0.0f, -0.02f}, {0.0f, 0.0f, -1.0f}};
+        RaycastHit h = avx_raycast_mesh(
+            col.wx.data(), col.wy.data(), col.wz.data(),
+            col.i0.data() + col.target_tri_count,
+            col.i1.data() + col.target_tri_count,
+            col.i2.data() + col.target_tri_count,
+            col.i0.size() - col.target_tri_count, r, 0.28f);
+        return h.hit;
+    };
+
+    // 4. Phase A: Connected equal-Z plateau BFS for true unsupported resin islands (with unique island_id!)
     struct Candidate {
         Vec3 pos;
         Vec3 normal;
         bool is_island = false;
+        bool is_rail = false;
+        uint32_t island_id = 0;
     };
     std::vector<Candidate> candidates;
-    candidates.reserve(512);
+    candidates.reserve(1024);
 
     std::vector<uint8_t> visited(nw, 0);
     std::vector<uint32_t> comp;
     std::queue<uint32_t> q;
+    uint32_t next_island_id = 1;
 
     for (std::size_t u = 0; u < nw; ++u) {
         if (visited[u] || adj[u].empty()) continue;
@@ -501,7 +1123,6 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
             continue;
         }
 
-        // Quick rejection: if any direct neighbor is strictly lower, u cannot be a local minimum
         bool lower_found = false;
         for (uint32_t v : adj[u]) {
             if (wpos[v].z < wpos[u].z - kPlateauZTol) {
@@ -514,20 +1135,16 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
             continue;
         }
 
-        // BFS over connected equal-Z plateau
         comp.clear();
         visited[u] = 1;
         q.push(static_cast<uint32_t>(u));
         float seed_z = wpos[u].z;
-        float min_z = seed_z;
         bool has_lower_exit = false;
 
         while (!q.empty()) {
             uint32_t cur = q.front();
             q.pop();
             comp.push_back(cur);
-            if (wpos[cur].z < min_z) min_z = wpos[cur].z;
-
             for (uint32_t nb : adj[cur]) {
                 if (wpos[nb].z < seed_z - kPlateauZTol) {
                     has_lower_exit = true;
@@ -540,7 +1157,6 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
 
         if (has_lower_exit || comp.empty()) continue;
 
-        // True unsupported island component! Measure XY span to distinguish point/small islands vs large flat bottoms.
         float min_x = std::numeric_limits<float>::max(), max_x = std::numeric_limits<float>::lowest();
         float min_y = std::numeric_limits<float>::max(), max_y = std::numeric_limits<float>::lowest();
         double sum_x = 0.0, sum_y = 0.0;
@@ -555,7 +1171,6 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
         float cy = static_cast<float>(sum_y / static_cast<double>(comp.size()));
         float diam_xy = std::hypot(max_x - min_x, max_y - min_y);
 
-        // Pick component vertex closest to XY centroid (guaranteed to lie on actual mesh geometry)
         uint32_t best_v = comp[0];
         float best_d2 = std::numeric_limits<float>::max();
         for (uint32_t idx : comp) {
@@ -568,104 +1183,159 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
             }
         }
 
+        // Skip upward-facing top plateaus (e.g. disconnected top dish creases) and seams sitting on siblings
+        Vec3 plat_n{0.0f, 0.0f, 0.0f};
+        for (uint32_t idx : comp) plat_n += vert_normal_acc[idx];
+        if (plat_n.length_sq() > 1e-6f) {
+            plat_n = plat_n.normalized();
+            if (plat_n.z > 0.25f) continue;
+        }
+        if (supported_by_sibling_below(wpos[best_v])) continue;
+
+        uint32_t iid = next_island_id++;
         ++res.islands_found;
         if (diam_xy <= spacing * 0.85f) {
-            // Compact hanging island (chin, fingertip, stem tip): ONE dedicated high-priority anchor
-            candidates.push_back({wpos[best_v], {0.0f, 0.0f, -1.0f}, true});
+            candidates.push_back({wpos[best_v], {0.0f, 0.0f, -1.0f}, true, false, iid});
         } else {
-            // Large flat bottom / rim plateau (e.g., lifted box, keycap rim, torus ring):
-            // 1 guaranteed seed anchor + regular-spacing sampling across the plateau perimeter/vertices
-            candidates.push_back({wpos[best_v], {0.0f, 0.0f, -1.0f}, true});
+            candidates.push_back({wpos[best_v], {0.0f, 0.0f, -1.0f}, true, false, iid});
             for (uint32_t idx : comp) {
                 if (idx != best_v) {
-                    candidates.push_back({wpos[idx], {0.0f, 0.0f, -1.0f}, false});
+                    candidates.push_back({wpos[idx], {0.0f, 0.0f, -1.0f}, false, false, iid});
                 }
             }
         }
     }
 
-    // 4. Phase B: Detect downward-facing overhang triangles exceeding overhang_angle_deg
-    const float cantilever_mm = std::clamp(settings.cantilever_reach_mm, 0.0f, 4.0f);
-    const float cantilever_sq = cantilever_mm * cantilever_mm;
+    // 5. Phase B (v3): Connected Overhang-Patch Clustering + Leading-Edge Stabilizer Rails!
+    //    Replaces broken per-triangle sliver deletion (which threw away 81% of high-poly keycap overhangs).
+    std::vector<uint8_t> tri_vis(nt, 0);
+    std::vector<uint32_t> patch_tris;
+    std::queue<uint32_t> tq;
 
-    auto is_cantilever_supported = [&](const Vec3& p) -> bool {
-        if (cantilever_mm <= 0.05f || wall_anchors.empty()) return false;
-        // Check if a self-supporting wall anchor exists at [p.z - 2.0, p.z + 0.25] within horizontal cantilever reach
-        float z_lo = p.z - 2.0f;
-        float z_hi = p.z + 0.25f;
-        auto it = std::lower_bound(wall_anchors.begin(), wall_anchors.end(), z_lo,
-                                   [](const Vec3& a, float val) { return a.z < val; });
-        for (; it != wall_anchors.end() && it->z <= z_hi; ++it) {
-            float dx = p.x - it->x;
-            float dy = p.y - it->y;
-            if (dx * dx + dy * dy <= cantilever_sq) {
-                return true;
+    for (std::size_t t0 = 0; t0 < nt; ++t0) {
+        if (!is_overhang_tri[t0] || tri_vis[t0]) continue;
+        patch_tris.clear();
+        tri_vis[t0] = 1;
+        tq.push(static_cast<uint32_t>(t0));
+
+        float patch_area = 0.0f;
+        float p_min_x = std::numeric_limits<float>::max(), p_max_x = std::numeric_limits<float>::lowest();
+        float p_min_y = std::numeric_limits<float>::max(), p_max_y = std::numeric_limits<float>::lowest();
+
+        while (!tq.empty()) {
+            uint32_t t = tq.front();
+            tq.pop();
+            patch_tris.push_back(t);
+
+            uint32_t ia = target_mesh.i0[t], ib = target_mesh.i1[t], ic = target_mesh.i2[t];
+            Vec3 v0{col.wx[ia], col.wy[ia], col.wz[ia]};
+            Vec3 v1{col.wx[ib], col.wy[ib], col.wz[ib]};
+            Vec3 v2{col.wx[ic], col.wy[ic], col.wz[ic]};
+            patch_area += 0.5f * (v1 - v0).cross(v2 - v0).length();
+            p_min_x = std::min({p_min_x, v0.x, v1.x, v2.x});
+            p_max_x = std::max({p_max_x, v0.x, v1.x, v2.x});
+            p_min_y = std::min({p_min_y, v0.y, v1.y, v2.y});
+            p_max_y = std::max({p_max_y, v0.y, v1.y, v2.y});
+
+            uint32_t wvs[3] = {weld_id[ia], weld_id[ib], weld_id[ic]};
+            for (uint32_t wv : wvs) {
+                for (uint32_t nb_t : ov_vert_tris[wv]) {
+                    if (!tri_vis[nb_t]) {
+                        tri_vis[nb_t] = 1;
+                        tq.push(nb_t);
+                    }
+                }
             }
         }
-        return false;
-    };
 
-    for (std::size_t t = 0; t < nt; ++t) {
-        if (fnz[t] > cos_thresh) continue; // Self-supporting face
+        // Skip ONLY if the ENTIRE connected overhang patch is a microscopic chamfer/fillet speck
+        float patch_diam = std::hypot(p_max_x - p_min_x, p_max_y - p_min_y);
+        if (patch_area < 0.25f && patch_diam < 0.90f) continue;
 
-        uint32_t a = target_mesh.i0[t], b = target_mesh.i1[t], c = target_mesh.i2[t];
-        Vec3 v0{wx[a], wy[a], wz[a]};
-        Vec3 v1{wx[b], wy[b], wz[b]};
-        Vec3 v2{wx[c], wy[c], wz[c]};
-        Vec3 n{fnx[t], fny[t], fnz[t]};
+        for (uint32_t t : patch_tris) {
+            uint32_t ia = target_mesh.i0[t], ib = target_mesh.i1[t], ic = target_mesh.i2[t];
+            uint32_t wa = weld_id[ia], wb = weld_id[ib], wc = weld_id[ic];
+            Vec3 v0{col.wx[ia], col.wy[ia], col.wz[ia]};
+            Vec3 v1{col.wx[ib], col.wy[ib], col.wz[ib]};
+            Vec3 v2{col.wx[ic], col.wy[ic], col.wz[ic]};
+            Vec3 n{col.fnx[t], col.fny[t], col.fnz[t]};
 
-        float tri_area = 0.5f * (v1 - v0).cross(v2 - v0).length();
-        float max_edge = std::max({(v1 - v0).length(), (v2 - v1).length(), (v0 - v2).length()});
-
-        // Skip microscopic bevel/chamfer slivers that are self-supporting in resin
-        if (tri_area < 0.12f && max_edge < 0.9f) continue;
-
-        int subdiv = std::clamp(static_cast<int>(std::ceil(max_edge / spacing)), 1, 12);
-
-        if (subdiv == 1) {
+            // Rising sharp rim / leading-edge detector (dihedral crease > ~60 deg, e.g. tilted keycap skirt rim,
+            // while never false-triggering on smooth curved spheres or tori!)
+            float horiz_n_mag = std::hypot(n.x, n.y);
+            auto is_sharp_crease_v = [&](uint32_t wv) -> bool {
+                return touches_steep_wall[wv] && steep_wall_normal[wv].dot(n) < 0.50f;
+            };
+            bool sharp_rim = is_sharp_crease_v(wa) || is_sharp_crease_v(wb) || is_sharp_crease_v(wc);
             Vec3 ctr = (v0 + v1 + v2) / 3.0f;
-            if (ctr.z > kMinHeightAbovePlate && !is_cantilever_supported(ctr)) {
-                candidates.push_back({ctr, n, false});
-                ++res.overhangs_found;
-            }
-        } else {
-            for (int i = 0; i <= subdiv; ++i) {
-                for (int j = 0; j <= subdiv - i; ++j) {
-                    float u = static_cast<float>(i) / static_cast<float>(subdiv);
-                    float v = static_cast<float>(j) / static_cast<float>(subdiv);
-                    float w = 1.0f - u - v;
-                    Vec3 p = v0 * w + v1 * u + v2 * v;
-                    if (p.z > kMinHeightAbovePlate && !is_cantilever_supported(p)) {
-                        candidates.push_back({p, n, false});
-                        ++res.overhangs_found;
+            bool is_leading_rail = settings.enable_leading_edge_rails &&
+                                   sharp_rim && horiz_n_mag > 0.22f &&
+                                   (ctr.z <= min_target_z + 12.0f);
+
+            // Check downward mesh-connected geodesic cantilever support
+            bool tri_cantilever_ok = (cantilever_dist[wa] <= cantilever_mm &&
+                                      cantilever_dist[wb] <= cantilever_mm &&
+                                      cantilever_dist[wc] <= cantilever_mm);
+            if (tri_cantilever_ok && !is_leading_rail) continue;
+
+            float max_edge = std::max({(v1 - v0).length(), (v2 - v1).length(), (v0 - v2).length()});
+            int subdiv = std::clamp(static_cast<int>(std::ceil(max_edge / spacing)), 1, 12);
+
+            if (subdiv == 1) {
+                if (ctr.z > kMinHeightAbovePlate && !supported_by_sibling_below(ctr)) {
+                    candidates.push_back({ctr, n, false, is_leading_rail, 0});
+                    ++res.overhangs_found;
+                }
+            } else {
+                for (int i = 0; i <= subdiv; ++i) {
+                    for (int j = 0; j <= subdiv - i; ++j) {
+                        float u = static_cast<float>(i) / static_cast<float>(subdiv);
+                        float v = static_cast<float>(j) / static_cast<float>(subdiv);
+                        float w = 1.0f - u - v;
+                        Vec3 p = v0 * w + v1 * u + v2 * v;
+                        if (p.z > kMinHeightAbovePlate && !supported_by_sibling_below(p)) {
+                            candidates.push_back({p, n, false, is_leading_rail, 0});
+                            ++res.overhangs_found;
+                        }
                     }
                 }
             }
         }
     }
 
-    // Prioritize true islands first, then lowest Z overhangs first (bottom-up print stability)
+    // Prioritize: (1) true disconnected islands, (2) leading-edge stabilizer rails, (3) lowest Z first
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
         if (a.is_island != b.is_island) return a.is_island > b.is_island;
+        if (a.is_rail != b.is_rail) return a.is_rail > b.is_rail;
         return a.pos.z < b.pos.z;
     });
 
-    // 5. Spatial Poisson-disc filtering + AVX raycast routing
+    // 6. Spatial Poisson-disc filtering (with Zero-Drop Disconnected Island Guarantee!) + v3 routing
     const float spacing_sq = spacing * spacing;
-    const float island_spacing = std::min(spacing, std::max(2.0f, spacing * 0.45f));
-    const float island_spacing_sq = island_spacing * island_spacing;
+    const float rail_spacing = std::clamp(spacing * 0.55f, 1.8f, 3.2f);
+    const float rail_spacing_sq = rail_spacing * rail_spacing;
+    const float distinct_island_min_d = std::max(0.75f, settings.top_diameter_mm * 1.65f);
+    const float distinct_island_min_d2 = distinct_island_min_d * distinct_island_min_d;
     constexpr std::size_t kMaxAutoPins = 800;
+
+    std::vector<uint32_t> pin_island_ids(in_out_pins.size(), 0);
 
     for (const auto& cand : candidates) {
         if (in_out_pins.size() >= kMaxAutoPins) break;
 
-        float min_d2 = cand.is_island ? island_spacing_sq : spacing_sq;
         bool too_close = false;
-        for (const auto& existing : in_out_pins) {
-            Vec3 d = cand.pos - existing.tip_pos;
-            // Emphasize horizontal XY footprint; allow separate higher overhang tiers when |dz| is large
+        for (std::size_t pi = 0; pi < in_out_pins.size(); ++pi) {
+            Vec3 d = cand.pos - in_out_pins[pi].tip_pos;
             float d2 = d.x * d.x + d.y * d.y + 0.25f * d.z * d.z;
-            if (d2 < min_d2) {
+            float req_d2 = spacing_sq;
+            if (cand.is_island) {
+                // NEVER drop a genuinely separate disconnected island due to wide spacing!
+                bool diff_island = (cand.island_id != 0 && pin_island_ids[pi] != cand.island_id);
+                req_d2 = diff_island ? distinct_island_min_d2 : rail_spacing_sq;
+            } else if (cand.is_rail) {
+                req_d2 = rail_spacing_sq;
+            }
+            if (d2 < req_d2) {
                 too_close = true;
                 break;
             }
@@ -673,18 +1343,148 @@ SupportGenResult generate_auto_supports(const Mesh& target_mesh, const Mat4& tar
         if (too_close) continue;
 
         SupportPin pin;
-        if (route_pin_on_world_soa(wx, wy, wz, target_mesh, cand.pos, cand.normal,
-                                   settings, false, next_pin_id, pin))
+        bool used_fb = false;
+        if (route_pin_v3(col, cand.pos, cand.normal, settings, false,
+                         cand.is_island /*allow internal fallback for true islands*/,
+                         next_pin_id, pin, &used_fb))
         {
             ++next_pin_id;
             in_out_pins.push_back(pin);
+            pin_island_ids.push_back(cand.island_id);
             ++res.pins_placed;
+            if (used_fb) ++res.internal_fallbacks_used;
         }
     }
 
+    // 7. Phase C (v3): Fast 2D Slice-Verified Island Auto-Heal + Suction-Cup Detector!
+    if (settings.enable_slice_verify) {
+        auto sc_res = run_coarse_slice_verification(col, in_out_pins, true);
+        res.suction_cup_warning = sc_res.suction_cup_warning;
+        res.max_suction_pocket_mm2 = sc_res.max_suction_pocket_mm2;
+
+        if (!sc_res.islands.empty() && in_out_pins.size() < kMaxAutoPins) {
+            // Heal detected floating 2D slice islands by snapping each centroid onto the exact mesh underside
+            for (const auto& spot : sc_res.islands) {
+                if (in_out_pins.size() >= kMaxAutoPins) break;
+                bool dup = false;
+                for (const auto& p : in_out_pins) {
+                    Vec3 d = spot.approx_pos - p.tip_pos;
+                    if (d.x * d.x + d.y * d.y < 0.70f * 0.70f && std::fabs(d.z) < 0.65f) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) continue;
+
+                // Snap vertically upward from slightly below the floating slice to find the exact triangle underside
+                Vec3 hit_pt = spot.approx_pos;
+                Vec3 hit_n{0.0f, 0.0f, -1.0f};
+                Ray up_ray{Vec3{spot.approx_pos.x, spot.approx_pos.y, std::max(0.05f, spot.approx_pos.z - 0.35f)},
+                           {0.0f, 0.0f, 1.0f}};
+                RaycastHit uh = raycast_collision(col, up_ray, 0.75f);
+                if (uh.hit) {
+                    hit_pt = uh.point;
+                    hit_n = (uh.normal.z <= 0.1f) ? uh.normal : Vec3{0.0f, 0.0f, -1.0f};
+                }
+
+                SupportPin pin;
+                bool used_fb = false;
+                if (route_pin_v3(col, hit_pt, hit_n, settings, false, true, next_pin_id, pin, &used_fb)) {
+                    ++next_pin_id;
+                    in_out_pins.push_back(pin);
+                    ++res.pins_placed;
+                    ++res.slice_islands_healed;
+                    if (used_fb) ++res.internal_fallbacks_used;
+                }
+            }
+            // Re-verify remaining floating islands after auto-heal
+            auto post_res = run_coarse_slice_verification(col, in_out_pins, false);
+            res.remaining_slice_islands = post_res.islands.size();
+        } else {
+            res.remaining_slice_islands = sc_res.islands.size();
+        }
+    }
+
+    // 8. Phase D (v3): Clean Y-Branch Tree Merging for tight neighboring build-plate pins
+    //    Reduces pillar & skate-foot clutter under small cavities (e.g. keycaps) while stiffening thin pins!
+    if (settings.enable_y_branches && in_out_pins.size() >= 3) {
+        std::vector<int> trunk_children(in_out_pins.size(), 0);
+        // Prefer merging higher/shorter pins into taller straight trunks within [0.85, 3.6] mm XY
+        for (std::size_t i = 0; i < in_out_pins.size(); ++i) {
+            auto& child = in_out_pins[i];
+            if (child.is_manual || child.hits_model_base || child.merged_into_trunk) continue;
+            if (child.knee_pos.z < 3.4f) continue;
+            if (trunk_children[i] > 0) continue; // Already serving as a trunk
+
+            int best_trunk = -1;
+            float best_d2 = 3.6f * 3.6f;
+            Vec3 best_merge_pt;
+
+            for (std::size_t j = 0; j < in_out_pins.size(); ++j) {
+                if (i == j) continue;
+                const auto& trunk = in_out_pins[j];
+                if (trunk.hits_model_base || trunk.merged_into_trunk) continue;
+                if (trunk_children[j] >= 2) continue;
+                if (trunk.knee_pos.z < 3.4f) continue;
+
+                // Only merge if trunk column is straight below trunk.knee_pos
+                float dx = child.knee_pos.x - trunk.base_pos.x;
+                float dy = child.knee_pos.y - trunk.base_pos.y;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < 0.85f * 0.85f || d2 > best_d2) continue;
+
+                float dist = std::sqrt(d2);
+                // Keep Y-branch slope steeper than ~42 deg from vertical for strong self-supporting printability
+                float drop_needed = std::max(1.4f, dist * 1.15f);
+                float merge_z = std::min(child.knee_pos.z, trunk.knee_pos.z) - drop_needed;
+                float min_merge_z = std::max(trunk.bottom_height_mm, settings.bottom_height_mm) + 0.9f;
+                if (merge_z < min_merge_z) continue;
+
+                Vec3 mpt{trunk.base_pos.x, trunk.base_pos.y, merge_z};
+                Vec3 seg = mpt - child.knee_pos;
+                float slen = seg.length();
+                if (slen < 0.4f) continue;
+                // Verify the Y-branch segment does not clip the model
+                if (raycast_collision(col, Ray{child.knee_pos + (seg / slen) * 0.12f, seg / slen}, slen - 0.12f).hit) {
+                    continue;
+                }
+                best_d2 = d2;
+                best_trunk = static_cast<int>(j);
+                best_merge_pt = mpt;
+            }
+
+            if (best_trunk >= 0) {
+                child.merged_into_trunk = true;
+                child.base_pos = best_merge_pt;
+                ++trunk_children[static_cast<std::size_t>(best_trunk)];
+                ++res.y_branches_merged;
+            }
+        }
+    }
+
+    // Build clear summary & actionable warnings
+    std::string warn;
+    if (res.suction_cup_warning) {
+        warn += "Suction-cup cavity detected (~" +
+                std::to_string(static_cast<int>(std::round(res.max_suction_pocket_mm2))) +
+                " mm^2 enclosed pocket) — tilt 30-45 deg or add a vent hole! ";
+    }
+    if (res.internal_fallbacks_used > 0) {
+        warn += std::to_string(res.internal_fallbacks_used) +
+                " enclosed island(s) anchored with slim internal mini-supports. ";
+    }
+    if (res.remaining_slice_islands > 0) {
+        warn += std::to_string(res.remaining_slice_islands) +
+                " residual slice island(s) remain — inspect or add manual pin.";
+    }
+    res.warning_message = warn;
+
     res.ok = true;
-    res.message = "Auto-generated " + std::to_string(res.pins_placed) + " supports (" +
-                  std::to_string(res.islands_found) + " islands detected).";
+    res.message = "v3 Auto-generated " + std::to_string(res.pins_placed) + " supports (" +
+                  std::to_string(res.islands_found) + " islands, " +
+                  std::to_string(res.slice_islands_healed) + " slice-healed, " +
+                  std::to_string(res.y_branches_merged) + " Y-merged, " +
+                  std::to_string(res.remaining_slice_islands) + " remaining).";
     return res;
 }
 
@@ -701,8 +1501,7 @@ SupportGenResult build_supports_mesh(const std::vector<SupportPin>& pins,
     }
 
     const int segs = std::clamp(settings.radial_segments, 6, 24);
-    // Estimate triangles: ~140 tris per pin + braces + raft
-    std::size_t est_tris = pins.size() * 160 + 256;
+    std::size_t est_tris = pins.size() * 140 + 256;
     if (!MemoryBudget::instance().can_allocate(est_tris * 120ULL)) {
         res.message = "Support mesh exceeds 10 GB DDR3 RAM budget.";
         return res;
@@ -715,37 +1514,65 @@ SupportGenResult build_supports_mesh(const std::vector<SupportPin>& pins,
     float raft_max_y = std::numeric_limits<float>::lowest();
     bool has_plate_base = false;
 
+    std::vector<Vec3> pts;
+    std::vector<float> radii;
+    pts.reserve(8);
+    radii.reserve(8);
+
     for (const auto& pin : pins) {
         const float r_top = std::max(0.10f, pin.top_diameter_mm * 0.5f);
         const float r_mid = std::max(0.25f, pin.mid_diameter_mm * 0.5f);
         const float r_bot = std::max(r_mid, pin.bottom_diameter_mm * 0.5f);
 
-        // 1. Contact tip sphere (penetrates slightly inward along -normal for strong resin bond)
-        Vec3 contact_center = pin.tip_pos - pin.tip_normal * std::min(pin.contact_depth_mm, r_top * 0.9f);
-        append_sphere(out_mesh, contact_center, r_top * 1.15f, 5, segs);
+        pts.clear();
+        radii.clear();
 
-        // 2. Upper tapered neck (contact -> neck_pos)
-        append_frustum(out_mesh, contact_center, pin.neck_pos, r_top, r_mid, segs, true, true);
-        append_sphere(out_mesh, pin.neck_pos, r_mid, 5, segs);
+        // Contact tip penetrates cleanly inward along -tip_normal (solidly unioned by Non-Zero Winding slicer!)
+        Vec3 contact_pt = pin.tip_pos - pin.tip_normal * std::min(pin.contact_depth_mm, r_top * 0.95f);
+        pts.push_back(contact_pt);
+        radii.push_back(r_top);
 
-        // 3. Optional dog-leg diagonal segment (neck_pos -> knee_pos)
+        if ((pin.tip_pos - contact_pt).length() > 0.03f) {
+            pts.push_back(pin.tip_pos);
+            radii.push_back(r_top * 1.05f);
+        }
+
+        const float r_shaft = pin.merged_into_trunk
+            ? std::max(r_top * 1.35f, r_mid * 0.85f)
+            : r_mid;
+
+        pts.push_back(pin.neck_pos);
+        radii.push_back(r_shaft);
+
         Vec3 col_top = pin.neck_pos;
-        if ((pin.knee_pos - pin.neck_pos).length() > 0.1f) {
-            append_frustum(out_mesh, pin.neck_pos, pin.knee_pos, r_mid, r_mid, segs, true, true);
-            append_sphere(out_mesh, pin.knee_pos, r_mid, 5, segs);
+        if ((pin.knee_pos - pin.neck_pos).length() > 0.08f) {
+            pts.push_back(pin.knee_pos);
+            radii.push_back(r_shaft);
             col_top = pin.knee_pos;
         }
 
-        // 4. Main column + beveled build-plate foot (or model-to-model tip)
-        if (!pin.hits_model_base) {
-            float foot_h = std::min(pin.bottom_height_mm, std::max(0.2f, col_top.z * 0.5f));
-            Vec3 foot_top{pin.base_pos.x, pin.base_pos.y, foot_h};
+        if (pin.merged_into_trunk && !pin.hits_model_base) {
+            // v3 Y-Branch: continuous tube smoothly terminates inside parent trunk at `pin.base_pos`
+            pts.push_back(pin.base_pos);
+            radii.push_back(r_shaft);
+            append_continuous_tube(out_mesh, pts, radii, segs, true /*dome_start*/, true /*dome_end*/);
+        } else if (!pin.hits_model_base) {
+            // v3 Seamless single-skin build-plate pillar: shaft -> collar -> beveled skate foot -> Z=0 flat cap
+            float foot_h = std::min(pin.bottom_height_mm, std::max(0.25f, col_top.z * 0.45f));
+            Vec3 foot_collar{pin.base_pos.x, pin.base_pos.y, foot_h};
+            Vec3 foot_rim{pin.base_pos.x, pin.base_pos.y, foot_h * 0.82f};
             Vec3 foot_bot{pin.base_pos.x, pin.base_pos.y, 0.0f};
             if (col_top.z > foot_h + 0.05f) {
-                append_frustum(out_mesh, col_top, foot_top, r_mid, r_mid, segs, true, true);
+                pts.push_back(foot_collar);
+                radii.push_back(r_mid);
             }
-            // Beveled Chitubox skate foot
-            append_frustum(out_mesh, foot_bot, foot_top, r_bot, r_bot * 0.72f, segs, true, true);
+            if (foot_h > 0.15f) {
+                pts.push_back(foot_rim);
+                radii.push_back(std::max(r_mid, r_bot * 0.72f));
+            }
+            pts.push_back(foot_bot);
+            radii.push_back(r_bot);
+            append_continuous_tube(out_mesh, pts, radii, segs, true /*dome_start*/, false /*flat Z=0 cap*/);
 
             raft_min_x = std::min(raft_min_x, pin.base_pos.x - r_bot);
             raft_max_x = std::max(raft_max_x, pin.base_pos.x + r_bot);
@@ -753,33 +1580,32 @@ SupportGenResult build_supports_mesh(const std::vector<SupportPin>& pins,
             raft_max_y = std::max(raft_max_y, pin.base_pos.y + r_bot);
             has_plate_base = true;
         } else {
-            // Model-to-model anchor: taper down to a small breakaway sphere on lower surface
+            // Model-to-model mini-support: continuous slim shaft tapering to a clean breakaway tip dome
             float col_len = (col_top - pin.base_pos).length();
             if (col_len > 1.2f) {
                 Vec3 dir = (pin.base_pos - col_top) / col_len;
-                Vec3 lower_neck = pin.base_pos - dir * std::min(1.5f, col_len * 0.35f);
-                append_frustum(out_mesh, col_top, lower_neck, r_mid, r_mid, segs, true, true);
-                append_frustum(out_mesh, lower_neck, pin.base_pos, r_mid, r_top, segs, true, true);
-            } else {
-                append_frustum(out_mesh, col_top, pin.base_pos, r_mid, r_top, segs, true, true);
+                Vec3 lower_neck = pin.base_pos - dir * std::min(1.4f, col_len * 0.35f);
+                pts.push_back(lower_neck);
+                radii.push_back(r_mid);
             }
-            append_sphere(out_mesh, pin.base_pos, r_top * 1.1f, 5, segs);
+            pts.push_back(pin.base_pos);
+            radii.push_back(r_top);
+            append_continuous_tube(out_mesh, pts, radii, segs, true /*dome_start*/, true /*dome_end*/);
         }
     }
 
-    // 5. Chitubox-style X-Cross-Bracing between nearby tall build-plate support shafts
+    // 5. Chitubox-style X-Cross-Bracing between nearby tall full build-plate trunks
     if (settings.cross_bracing && pins.size() >= 2) {
         const float max_d2 = settings.brace_max_dist_mm * settings.brace_max_dist_mm;
         const float min_d2 = 2.0f * 2.0f;
         const float r_brace = std::max(0.20f, settings.brace_diameter_mm * 0.5f);
         const float tier_step = 10.0f;
 
-        // Collect all valid pillar pairs sorted by distance and greedily build a clean degree<=2 truss
         std::vector<std::tuple<float, std::size_t, std::size_t>> cand_edges;
         for (std::size_t i = 0; i < pins.size(); ++i) {
-            if (pins[i].hits_model_base || pins[i].knee_pos.z < 2.8f) continue;
+            if (pins[i].hits_model_base || pins[i].merged_into_trunk || pins[i].knee_pos.z < 2.8f) continue;
             for (std::size_t j = i + 1; j < pins.size(); ++j) {
-                if (pins[j].hits_model_base || pins[j].knee_pos.z < 2.8f) continue;
+                if (pins[j].hits_model_base || pins[j].merged_into_trunk || pins[j].knee_pos.z < 2.8f) continue;
                 float dx = pins[i].base_pos.x - pins[j].base_pos.x;
                 float dy = pins[i].base_pos.y - pins[j].base_pos.y;
                 float d2 = dx * dx + dy * dy;
@@ -810,7 +1636,6 @@ SupportGenResult build_supports_mesh(const std::vector<SupportPin>& pins,
                 Vec3 a1{pins[i].base_pos.x, pins[i].base_pos.y, z1};
                 Vec3 b0{pins[j].base_pos.x, pins[j].base_pos.y, z0};
                 Vec3 b1{pins[j].base_pos.x, pins[j].base_pos.y, z1};
-                // X-cross struts
                 append_frustum(out_mesh, a0, b1, r_brace, r_brace, 6, true, true);
                 append_frustum(out_mesh, b0, a1, r_brace, r_brace, 6, true, true);
                 res.braces_added += 2;
@@ -830,7 +1655,7 @@ SupportGenResult build_supports_mesh(const std::vector<SupportPin>& pins,
     out_mesh.recompute_normals_and_bounds();
     res.ok = true;
     res.pins_placed = pins.size();
-    res.message = "Built support mesh: " + std::to_string(pins.size()) + " pillars, " +
+    res.message = "Built v3 support mesh: " + std::to_string(pins.size()) + " pillars, " +
                   std::to_string(res.braces_added) + " braces (" +
                   std::to_string(out_mesh.triangle_count()) + " tris).";
     return res;

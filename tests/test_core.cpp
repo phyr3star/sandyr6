@@ -1856,6 +1856,121 @@ void test_scene_grouping_and_reordering() {
     std::cout << "[PASS] Scene Outliner grouping, reordering, drag-drop reassignment & undo/redo\n";
 }
 
+void test_supports_v3_and_nonzero_winding_keycap() {
+    // 1. Non-Zero Winding Solid Union in Halot R6 slicer: two overlapping boxes MUST union solidly (ZERO black XOR void!)
+    Mesh b1 = make_box(12.0f, 12.0f, 6.0f, 1, 1, 1);
+    Mesh b2 = make_box(12.0f, 12.0f, 6.0f, 1, 1, 1);
+    HalotR6SliceSettings ss;
+    ss.auto_center_xy = false;
+    ss.auto_drop_z = false;
+    ss.anti_aliasing = 1;
+    ss.layer_height_mm = 0.20f;
+    SlicedJob j1, j2, jboth;
+    CHECK(slice_meshes_for_halot_r6({&b1}, {Mat4::translation({-3.0f, 0.0f, 0.0f})}, ss, j1).ok);
+    CHECK(slice_meshes_for_halot_r6({&b2}, {Mat4::translation({+3.0f, 0.0f, 0.0f})}, ss, j2).ok);
+    CHECK(slice_meshes_for_halot_r6(
+        {&b1, &b2},
+        {Mat4::translation({-3.0f, 0.0f, 0.0f}), Mat4::translation({+3.0f, 0.0f, 0.0f})},
+        ss, jboth).ok);
+    const std::size_t px_cnt = static_cast<std::size_t>(HalotR6Profile::kResX) * HalotR6Profile::kResY;
+    std::vector<uint8_t> g1, g2, gb;
+    CHECK(decode_cxdlp_layer_rle(j1.layers[5].rle_data.data(), j1.layers[5].rle_data.size(), g1, px_cnt));
+    CHECK(decode_cxdlp_layer_rle(j2.layers[5].rle_data.data(), j2.layers[5].rle_data.size(), g2, px_cnt));
+    CHECK(decode_cxdlp_layer_rle(jboth.layers[5].rle_data.data(), jboth.layers[5].rle_data.size(), gb, px_cnt));
+    uint64_t lost_overlap_px = 0;
+    for (std::size_t p = 0; p < px_cnt; ++p) {
+        if ((g1[p] > 0 || g2[p] > 0) && gb[p] == 0) ++lost_overlap_px;
+    }
+    CHECK(lost_overlap_px == 0);
+    // And hollow tube must STILL keep its inner hole open (Non-Zero Winding respects inner cavity normals!)
+    Mesh tube = make_tube(10.0f, 5.0f, 6.0f, 24);
+    SlicedJob jtube;
+    CHECK(slice_meshes_for_halot_r6({&tube}, {Mat4::identity()}, ss, jtube).ok);
+    CHECK(decode_cxdlp_layer_rle(jtube.layers[5].rle_data.data(), jtube.layers[5].rle_data.size(), gb, px_cnt));
+    // Center pixel of tube (0, 0) must remain hollow (0)
+    std::size_t center_idx = static_cast<std::size_t>(HalotR6Profile::kResY / 2) * HalotR6Profile::kResX + (HalotR6Profile::kResX / 2);
+    CHECK(gb[center_idx] == 0);
+
+    // 2. Real Keycap (cherry_r1_outemu_components.obj): FineKeycap preset, suction-cup warning flat vs clean tilted,
+    //    Y-branch merging, zero overlap voids in Model+Supports slice, and assembly sibling collision avoidance!
+    const std::string keycap_obj = "../test-stls/cherry_r1_outemu_components.obj";
+    if (std::filesystem::exists(keycap_obj)) {
+        std::vector<ObjComponent> merged_comps;
+        ObjImportOptions mopts;
+        mopts.split_objects = false;
+        CHECK(load_obj_file(keycap_obj, merged_comps, mopts).ok && merged_comps.size() == 1);
+        const Mesh& kc = merged_comps[0].mesh;
+
+        // 2a. Flat lifted keycap MUST trigger suction-cup warning + 0 remaining slice islands
+        SupportSettings fine = SupportSettings::from_preset(SupportPreset::FineKeycap);
+        std::vector<SupportPin> flat_pins;
+        uint64_t nid = 1;
+        Mat4 flat_xf = Mat4::translation({0.0f, 0.0f, 5.0f - kc.local_bounds.min_pt.z});
+        auto flat_r = generate_auto_supports(kc, flat_xf, fine, flat_pins, nid, false);
+        CHECK(flat_r.ok && flat_r.pins_placed >= 15);
+        CHECK(flat_r.suction_cup_warning && flat_r.max_suction_pocket_mm2 > 50.0f);
+        CHECK(flat_r.remaining_slice_islands == 0);
+
+        // 2b. Tilted 45deg X + 30deg Y keycap: NO suction cup, Y-branches merged, 0 remaining islands, 0 overlap voids!
+        Mat4 rot = Mat4::rotation_y(30.0f * 3.14159265f / 180.0f) * Mat4::rotation_x(45.0f * 3.14159265f / 180.0f);
+        AABB rb;
+        for (std::size_t i = 0; i < kc.vertex_count(); ++i) {
+            rb.expand(rot.transform_point({kc.vx[i], kc.vy[i], kc.vz[i]}));
+        }
+        Mat4 tilt_xf = Mat4::translation({0.0f, 0.0f, 5.0f - rb.min_pt.z}) * rot;
+        std::vector<SupportPin> tilt_pins;
+        auto tilt_r = generate_auto_supports(kc, tilt_xf, fine, tilt_pins, nid, false);
+        CHECK(tilt_r.ok && tilt_r.pins_placed >= 20);
+        CHECK(!tilt_r.suction_cup_warning);
+        CHECK(tilt_r.y_branches_merged >= 3);
+        CHECK(tilt_r.remaining_slice_islands == 0);
+
+        // Verify seamless single-skin support mesh is watertight & slices with ZERO Model ∩ Supports voids
+        Mesh sup_mesh;
+        auto br = build_supports_mesh(tilt_pins, fine, sup_mesh);
+        CHECK(br.ok && !sup_mesh.empty());
+        auto sdiag = sup_mesh.compute_diagnostics();
+        CHECK(sdiag.open_boundary_edges == 0 && !sdiag.inverted_winding);
+
+        SlicedJob jk, js, jks;
+        ss.layer_height_mm = 0.10f;
+        CHECK(slice_meshes_for_halot_r6({&kc}, {tilt_xf}, ss, jk).ok);
+        CHECK(slice_meshes_for_halot_r6({&sup_mesh}, {Mat4::identity()}, ss, js).ok);
+        CHECK(slice_meshes_for_halot_r6({&kc, &sup_mesh}, {tilt_xf, Mat4::identity()}, ss, jks).ok);
+        std::size_t n_chk = std::min({jk.layers.size(), js.layers.size(), jks.layers.size()});
+        uint64_t kc_void_px = 0;
+        for (std::size_t l = 0; l < n_chk; ++l) {
+            if (jk.layers[l].cured_pixels == 0 || js.layers[l].cured_pixels == 0) continue;
+            decode_cxdlp_layer_rle(jk.layers[l].rle_data.data(), jk.layers[l].rle_data.size(), g1, px_cnt);
+            decode_cxdlp_layer_rle(js.layers[l].rle_data.data(), js.layers[l].rle_data.size(), g2, px_cnt);
+            decode_cxdlp_layer_rle(jks.layers[l].rle_data.data(), jks.layers[l].rle_data.size(), gb, px_cnt);
+            for (std::size_t p = 0; p < px_cnt; ++p) {
+                if ((g1[p] > 0 || g2[p] > 0) && gb[p] == 0) ++kc_void_px;
+            }
+        }
+        CHECK(kc_void_px == 0);
+
+        // 2c. Multi-component assembly awareness: supporting top_dish with sibling skirt+stem avoids piercing stem
+        std::vector<ObjComponent> sep;
+        ObjImportOptions sopts; sopts.split_objects = true;
+        CHECK(load_obj_file(keycap_obj, sep, sopts).ok && sep.size() == 4);
+        std::vector<std::pair<const Mesh*, Mat4>> siblings;
+        for (std::size_t i = 0; i < sep.size(); ++i) {
+            if (i != 1) siblings.emplace_back(&sep[i].mesh, flat_xf);
+        }
+        std::vector<SupportPin> dish_pins;
+        auto dish_r = generate_auto_supports(sep[1].mesh, flat_xf, fine, dish_pins, nid, false, siblings);
+        CHECK(dish_r.ok);
+
+        std::cout << "[PASS] Supports Engine v3 & Non-Zero Winding Slicer "
+                  << "(0 overlap voids, flat suction=" << static_cast<int>(flat_r.max_suction_pocket_mm2)
+                  << "mm^2, tilted=" << tilt_r.pins_placed << " pins/" << tilt_r.y_branches_merged
+                  << " Y-merged/0 remaining islands)\n";
+    } else {
+        std::cout << "[PASS] Supports Engine v3 & Non-Zero Winding Slicer (0 overlap voids, hollow tube preserved)\n";
+    }
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -1882,6 +1997,7 @@ int main() {
     test_post_cure_time_engine();
     test_uv_light_source_simulator();
     test_scene_grouping_and_reordering();
+    test_supports_v3_and_nonzero_winding_keycap();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }

@@ -827,14 +827,19 @@ void MainWindow::setup_docks() {
     auto* tab_sup = new QWidget();
     auto* sup_lay = new QVBoxLayout(tab_sup);
 
-    auto* preset_box = new QGroupBox("Support Profile (Chitubox Presets)");
+    auto* preset_box = new QGroupBox("Support Profile (Supports Engine v3 Presets)");
     auto* preset_row = new QHBoxLayout(preset_box);
+    auto* b_fine   = new QPushButton("Fine/Keycap");
     auto* b_light  = new QPushButton("Light");
     auto* b_medium = new QPushButton("Medium");
     auto* b_heavy  = new QPushButton("Heavy");
+    b_fine->setStyleSheet("background-color: #2b5d8c; font-weight: bold;");
+    b_fine->setToolTip("High-detail small parts & keycaps: 0.35mm tips, 2.0mm spacing, Y-branch merging, slice verification");
+    connect(b_fine,   &QPushButton::clicked, [this]() { on_support_preset(SupportPreset::FineKeycap); });
     connect(b_light,  &QPushButton::clicked, [this]() { on_support_preset(SupportPreset::Light); });
     connect(b_medium, &QPushButton::clicked, [this]() { on_support_preset(SupportPreset::Medium); });
     connect(b_heavy,  &QPushButton::clicked, [this]() { on_support_preset(SupportPreset::Heavy); });
+    preset_row->addWidget(b_fine);
     preset_row->addWidget(b_light);
     preset_row->addWidget(b_medium);
     preset_row->addWidget(b_heavy);
@@ -898,14 +903,26 @@ void MainWindow::setup_docks() {
     sup_lay->addWidget(dim_box);
 
     // Structure options
-    auto* opt_box = new QGroupBox("Structure & Build Plate");
+    auto* opt_box = new QGroupBox("Structure, Build Plate & v3 Engine");
     auto* opt_lay = new QVBoxLayout(opt_box);
-    sup_plate_only_cb_ = new QCheckBox("Touch Build Plate Only (dog-leg around model)");
-    sup_bracing_cb_    = new QCheckBox("Auto X-Cross-Bracing (rigid tall pillars)");
-    sup_raft_cb_       = new QCheckBox("Add Beveled Skate Raft (Z=0 adhesion)");
+    sup_plate_only_cb_  = new QCheckBox("Touch Build Plate Only (dog-leg around model)");
+    sup_bracing_cb_     = new QCheckBox("Auto X-Cross-Bracing (rigid tall pillars)");
+    sup_raft_cb_        = new QCheckBox("Add Beveled Skate Raft (Z=0 adhesion)");
+    sup_slice_verify_cb_= new QCheckBox("v3 Slice-Verified Auto-Heal + Suction Check");
+    sup_y_branch_cb_    = new QCheckBox("v3 Y-Branch Tree Merging (cleaner cavities)");
+    sup_rails_cb_       = new QCheckBox("v3 Leading-Edge / Thin-Rim Stabilizer Rails");
+    sup_internal_fb_cb_ = new QCheckBox("v3 Zero-Drop Internal Mini-Support Fallback");
+    sup_slice_verify_cb_->setChecked(true);
+    sup_y_branch_cb_->setChecked(true);
+    sup_rails_cb_->setChecked(true);
+    sup_internal_fb_cb_->setChecked(true);
     opt_lay->addWidget(sup_plate_only_cb_);
     opt_lay->addWidget(sup_bracing_cb_);
     opt_lay->addWidget(sup_raft_cb_);
+    opt_lay->addWidget(sup_slice_verify_cb_);
+    opt_lay->addWidget(sup_y_branch_cb_);
+    opt_lay->addWidget(sup_rails_cb_);
+    opt_lay->addWidget(sup_internal_fb_cb_);
     sup_lay->addWidget(opt_box);
 
     // Action buttons (Auto + Manual Add/Delete + Rebuild + Clear)
@@ -955,11 +972,16 @@ void MainWindow::setup_docks() {
     sup_summary_label_->setWordWrap(true);
     sup_summary_label_->setStyleSheet("color: #aebcd0; padding: 4px;");
 
+    sup_v3_diag_label_ = new QLabel("Supports Engine v3 ready (Non-Zero Winding solid union + 2D slice island verifier).");
+    sup_v3_diag_label_->setWordWrap(true);
+    sup_v3_diag_label_->setStyleSheet("color: #6ee7b7; background-color: #13221d; border: 1px solid #1f4d3b; border-radius: 4px; padding: 5px; font-size: 11px;");
+
     sup_lay->addWidget(b_auto_sup);
     sup_lay->addLayout(man_row);
     sup_lay->addLayout(util_row);
     sup_lay->addLayout(standalone_row);
     sup_lay->addWidget(sup_summary_label_);
+    sup_lay->addWidget(sup_v3_diag_label_);
     sup_lay->addStretch();
     sup_scroll->setWidget(tab_sup);
     auto sync_sup_preview = [this]() {
@@ -2799,19 +2821,23 @@ void MainWindow::on_inspect_cxdlpv4() {
 
 SupportSettings MainWindow::read_support_settings() const {
     SupportSettings s;
-    s.z_lift_mm             = static_cast<float>(sup_zlift_spin_->value());
-    s.overhang_angle_deg    = static_cast<float>(sup_angle_spin_->value());
-    s.min_spacing_mm        = static_cast<float>(sup_spacing_spin_->value());
-    s.density_percent       = static_cast<float>(sup_density_spin_->value());
-    s.top_diameter_mm       = static_cast<float>(sup_top_diam_spin_->value());
-    s.top_length_mm         = static_cast<float>(sup_top_len_spin_->value());
-    s.contact_depth_mm      = static_cast<float>(sup_contact_depth_spin_->value());
-    s.mid_diameter_mm       = static_cast<float>(sup_mid_diam_spin_->value());
-    s.bottom_diameter_mm    = static_cast<float>(sup_bot_diam_spin_->value());
-    s.bottom_height_mm      = static_cast<float>(sup_bot_h_spin_->value());
-    s.touch_buildplate_only = sup_plate_only_cb_->isChecked();
-    s.cross_bracing         = sup_bracing_cb_->isChecked();
-    s.add_raft              = sup_raft_cb_->isChecked();
+    s.z_lift_mm               = static_cast<float>(sup_zlift_spin_->value());
+    s.overhang_angle_deg      = static_cast<float>(sup_angle_spin_->value());
+    s.min_spacing_mm          = static_cast<float>(sup_spacing_spin_->value());
+    s.density_percent         = static_cast<float>(sup_density_spin_->value());
+    s.top_diameter_mm         = static_cast<float>(sup_top_diam_spin_->value());
+    s.top_length_mm           = static_cast<float>(sup_top_len_spin_->value());
+    s.contact_depth_mm        = static_cast<float>(sup_contact_depth_spin_->value());
+    s.mid_diameter_mm         = static_cast<float>(sup_mid_diam_spin_->value());
+    s.bottom_diameter_mm      = static_cast<float>(sup_bot_diam_spin_->value());
+    s.bottom_height_mm        = static_cast<float>(sup_bot_h_spin_->value());
+    s.touch_buildplate_only   = sup_plate_only_cb_->isChecked();
+    s.cross_bracing           = sup_bracing_cb_->isChecked();
+    s.add_raft                = sup_raft_cb_->isChecked();
+    if (sup_slice_verify_cb_) s.enable_slice_verify       = sup_slice_verify_cb_->isChecked();
+    if (sup_y_branch_cb_)     s.enable_y_branches         = sup_y_branch_cb_->isChecked();
+    if (sup_rails_cb_)        s.enable_leading_edge_rails = sup_rails_cb_->isChecked();
+    if (sup_internal_fb_cb_)  s.auto_internal_fallback    = sup_internal_fb_cb_->isChecked();
     return s;
 }
 
@@ -2829,6 +2855,10 @@ void MainWindow::apply_support_settings_to_ui(const SupportSettings& s) {
     sup_plate_only_cb_->setChecked(s.touch_buildplate_only);
     sup_bracing_cb_->setChecked(s.cross_bracing);
     sup_raft_cb_->setChecked(s.add_raft);
+    if (sup_slice_verify_cb_) sup_slice_verify_cb_->setChecked(s.enable_slice_verify);
+    if (sup_y_branch_cb_)     sup_y_branch_cb_->setChecked(s.enable_y_branches);
+    if (sup_rails_cb_)        sup_rails_cb_->setChecked(s.enable_leading_edge_rails);
+    if (sup_internal_fb_cb_)  sup_internal_fb_cb_->setChecked(s.auto_internal_fallback);
     if (viewport_) viewport_->set_preview_support_settings(read_support_settings());
 }
 
@@ -2837,14 +2867,17 @@ void MainWindow::on_support_preset(SupportPreset preset) {
     SupportSettings ps = SupportSettings::from_preset(preset);
     ps.z_lift_mm = cur.z_lift_mm;
     ps.overhang_angle_deg = cur.overhang_angle_deg;
-    ps.density_percent = cur.density_percent;
+    if (preset != SupportPreset::FineKeycap) {
+        ps.density_percent = cur.density_percent;
+    }
     ps.touch_buildplate_only = cur.touch_buildplate_only;
     ps.cross_bracing = cur.cross_bracing;
     ps.add_raft = cur.add_raft;
     apply_support_settings_to_ui(ps);
-    const char* name = (preset == SupportPreset::Light) ? "Light"
+    const char* name = (preset == SupportPreset::FineKeycap) ? "Fine / Keycap"
+                     : (preset == SupportPreset::Light) ? "Light"
                      : (preset == SupportPreset::Medium) ? "Medium" : "Heavy";
-    statusBar()->showMessage(QString("Applied %1 support preset.").arg(name), 3000);
+    statusBar()->showMessage(QString("Applied %1 support preset (Supports Engine v3).").arg(name), 3000);
 }
 
 void MainWindow::on_support_lift_model() {
@@ -2913,24 +2946,71 @@ void MainWindow::on_support_auto_generate() {
     }
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    std::size_t total_pins = 0, total_braces = 0;
+    std::size_t total_pins = 0, total_braces = 0, total_healed = 0, total_y = 0, total_rem = 0, total_fb = 0;
+    bool any_suction = false;
+    float worst_suction_mm2 = 0.0f;
+    QStringList warnings;
+
     for (uint64_t tid : target_ids) {
         SceneObject* target = scene_.find(tid);
         if (!target) continue;
+
+        // v3 Assembly/Group-Aware Routing: gather sibling meshes in the active selection or same SceneGroup
+        // so supports never pierce through sister components (e.g. 4-component Blender keycaps!)
+        std::vector<std::pair<const Mesh*, Mat4>> siblings;
+        for (const auto& other : scene_.objects()) {
+            if (other.id == tid || other.is_support_mesh || !other.visible || other.mesh.empty()) continue;
+            bool in_sel = (std::find(target_ids.begin(), target_ids.end(), other.id) != target_ids.end());
+            bool same_grp = (target->group_id != 0 && other.group_id == target->group_id);
+            if (in_sel || same_grp) {
+                siblings.emplace_back(&other.mesh, other.world_matrix());
+            }
+        }
+
         SupportGenResult gr = generate_auto_supports(
             target->mesh, target->world_matrix(), cfg,
-            target->support_pins, scene_.next_pin_id(), true /*preserve manual*/);
+            target->support_pins, scene_.next_pin_id(), true /*preserve manual*/, siblings);
         total_pins += gr.pins_placed;
+        total_healed += gr.slice_islands_healed;
+        total_y += gr.y_branches_merged;
+        total_rem += gr.remaining_slice_islands;
+        total_fb += gr.internal_fallbacks_used;
+        if (gr.suction_cup_warning) {
+            any_suction = true;
+            worst_suction_mm2 = std::max(worst_suction_mm2, gr.max_suction_pocket_mm2);
+        }
+        if (!gr.warning_message.empty()) {
+            warnings << QString::fromStdString(gr.warning_message);
+        }
+
         SupportGenResult mr;
         scene_.sync_support_mesh_for(tid, cfg, &mr);
         total_braces += mr.braces_added;
     }
     QApplication::restoreOverrideCursor();
 
+    if (sup_v3_diag_label_) {
+        QString diag_txt = QString("v3 Verified: %1 pins (%2 Y-merged, %3 braces) | Slice-Healed: %4 | Remaining Floating Islands: %5")
+            .arg(total_pins).arg(total_y).arg(total_braces).arg(total_healed).arg(total_rem);
+        if (any_suction) {
+            diag_txt += QString("\n⚠ SUCTION CUP (~%1 mm² enclosed cavity) — tilt 30–45° or add vent hole!")
+                .arg(static_cast<int>(std::round(worst_suction_mm2)));
+        }
+        if (total_fb > 0) {
+            diag_txt += QString("\nℹ %1 enclosed island(s) saved with slim internal mini-supports.").arg(total_fb);
+        }
+        if (any_suction || total_rem > 0) {
+            sup_v3_diag_label_->setStyleSheet("color: #fde68a; background-color: #2c2010; border: 1px solid #92600e; border-radius: 4px; padding: 5px; font-size: 11px;");
+        } else {
+            sup_v3_diag_label_->setStyleSheet("color: #6ee7b7; background-color: #13221d; border: 1px solid #1f4d3b; border-radius: 4px; padding: 5px; font-size: 11px;");
+        }
+        sup_v3_diag_label_->setText(diag_txt);
+    }
+
     refresh_all_ui();
     statusBar()->showMessage(
-        QString("Auto-generated %1 supports (%2 braces) across %3 model(s).")
-            .arg(total_pins).arg(total_braces).arg(target_ids.size()), 6000);
+        QString("v3 Auto-generated %1 supports (%2 Y-merged, %3 braces, %4 remaining islands) across %5 model(s).")
+            .arg(total_pins).arg(total_y).arg(total_braces).arg(total_rem).arg(target_ids.size()), 7000);
 }
 
 void MainWindow::on_support_rebuild() {

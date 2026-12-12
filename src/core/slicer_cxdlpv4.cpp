@@ -171,8 +171,9 @@ void render_isometric_preview(const std::vector<WorldTri>& tris, const AABB& bou
     }
 }
 
-// Rasterize closed 2D segments into a single scanline buffer using an Active Edge Table (AET)
-// and exact half-open even-odd rule — O(active_edges) per scanline even on 100k+ tri meshes.
+// Rasterize oriented 2D contour segments into a single scanline buffer using an Active Edge Table (AET)
+// and Non-Zero Winding rule — overlapping solids (model + supports, joints, braces, multi-part assemblies)
+// always union cleanly without carving hollow Even-Odd voids!
 void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
                            uint16_t res_x, uint16_t res_y,
                            float half_w_mm, float half_h_mm,
@@ -189,7 +190,13 @@ void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
         float ymin, ymax;
         float x_at_ymin;
         float inv_slope; // dx / dy
+        int8_t dir;      // +1 = downward contour edge (enters solid), -1 = upward contour edge (exits solid)
     };
+    struct Crossing {
+        float x;
+        int8_t dir;
+    };
+
     std::vector<PixSeg> psegs;
     psegs.reserve(segs.size());
     int global_y_min = res_y;
@@ -202,13 +209,15 @@ void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
         float py1 = (s.y1 + half_h_mm) * inv_pitch;
         float dy = py1 - py0;
         if (std::fabs(dy) < 1e-6f) continue; // Horizontal edges don't cross scanlines
+        int8_t dir = -1; // py1 > py0 => upward edge (exits solid on +X)
         if (py0 > py1) {
             std::swap(px0, px1);
             std::swap(py0, py1);
             dy = -dy;
+            dir = +1;    // originally downward => enters solid from -X
         }
         if (py1 < 0.0f || py0 >= static_cast<float>(res_y)) continue;
-        psegs.push_back({py0, py1, px0, (px1 - px0) / dy});
+        psegs.push_back({py0, py1, px0, (px1 - px0) / dy, dir});
         global_y_min = std::min(global_y_min, std::max(0, static_cast<int>(std::floor(py0))));
         global_y_max = std::max(global_y_max, std::min(static_cast<int>(res_y) - 1, static_cast<int>(std::ceil(py1))));
     }
@@ -221,7 +230,7 @@ void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
 
     std::vector<PixSeg> active;
     active.reserve(128);
-    std::vector<float> crossings;
+    std::vector<Crossing> crossings;
     crossings.reserve(128);
     std::size_t next_edge = 0;
 
@@ -233,18 +242,22 @@ void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
             }
             ++next_edge;
         }
-        // Collect X crossings & prune finished edges in one compact pass
+        // Collect signed X crossings & prune finished edges in one compact pass
         crossings.clear();
         std::size_t write_idx = 0;
         for (std::size_t i = 0; i < active.size(); ++i) {
             const PixSeg& e = active[i];
             if (e.ymax > ys) {
                 // Half-open [ymin, ymax): guaranteed ymin <= ys < ymax
-                crossings.push_back(e.x_at_ymin + (ys - e.ymin) * e.inv_slope);
+                crossings.push_back({e.x_at_ymin + (ys - e.ymin) * e.inv_slope, e.dir});
                 active[write_idx++] = e;
             }
         }
         active.resize(write_idx);
+    };
+
+    auto cmp_crossing = [](const Crossing& a, const Crossing& b) {
+        return a.x < b.x;
     };
 
     if (aa_level <= 1) {
@@ -253,14 +266,20 @@ void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
             float ys = static_cast<float>(y) + 0.5f;
             advance_active_and_crossings(ys);
             if (crossings.size() < 2) continue;
-            std::sort(crossings.begin(), crossings.end());
+            std::sort(crossings.begin(), crossings.end(), cmp_crossing);
             uint8_t* row = out_gray7.data() + static_cast<std::size_t>(y) * res_x;
-            for (std::size_t k = 0; k + 1 < crossings.size(); k += 2) {
-                int x_start = std::max(0, static_cast<int>(std::ceil(crossings[k] - 0.5f)));
-                int x_end   = std::min(static_cast<int>(res_x), static_cast<int>(std::ceil(crossings[k + 1] - 0.5f)));
-                if (x_end > x_start) {
-                    std::memset(row + x_start, 127, static_cast<std::size_t>(x_end - x_start));
-                    cured += static_cast<uint64_t>(x_end - x_start);
+            int winding = 0;
+            int prev_x_end = 0;
+            for (std::size_t k = 0; k + 1 < crossings.size(); ++k) {
+                winding += static_cast<int>(crossings[k].dir);
+                if (winding != 0) {
+                    int x_start = std::max(prev_x_end, static_cast<int>(std::ceil(crossings[k].x - 0.5f)));
+                    int x_end   = std::min(static_cast<int>(res_x), static_cast<int>(std::ceil(crossings[k + 1].x - 0.5f)));
+                    if (x_end > x_start) {
+                        std::memset(row + x_start, 127, static_cast<std::size_t>(x_end - x_start));
+                        cured += static_cast<uint64_t>(x_end - x_start);
+                        prev_x_end = x_end;
+                    }
                 }
             }
         }
@@ -281,18 +300,24 @@ void rasterize_layer_gray7(const std::vector<Seg2D>& segs,
                 float ys = static_cast<float>(y) + (static_cast<float>(sy) + 0.5f) * sub_step;
                 advance_active_and_crossings(ys);
                 if (crossings.size() < 2) continue;
-                std::sort(crossings.begin(), crossings.end());
+                std::sort(crossings.begin(), crossings.end(), cmp_crossing);
                 row_touched = true;
-                for (std::size_t k = 0; k + 1 < crossings.size(); k += 2) {
-                    int sx0 = std::max(0, static_cast<int>(std::ceil(crossings[k] * aa - 0.5f)));
-                    int sx1 = std::min(static_cast<int>(res_x) * aa, static_cast<int>(std::ceil(crossings[k + 1] * aa - 0.5f)));
-                    if (sx1 <= sx0) continue;
-                    int px0 = sx0 / aa;
-                    int px1 = (sx1 - 1) / aa;
-                    min_px = std::min(min_px, px0);
-                    max_px = std::max(max_px, px1);
-                    for (int sx = sx0; sx < sx1; ++sx) {
-                        ++row_acc[static_cast<std::size_t>(sx / aa)];
+                int winding = 0;
+                int prev_sx1 = 0;
+                for (std::size_t k = 0; k + 1 < crossings.size(); ++k) {
+                    winding += static_cast<int>(crossings[k].dir);
+                    if (winding != 0) {
+                        int sx0 = std::max(prev_sx1, static_cast<int>(std::ceil(crossings[k].x * aa - 0.5f)));
+                        int sx1 = std::min(static_cast<int>(res_x) * aa, static_cast<int>(std::ceil(crossings[k + 1].x * aa - 0.5f)));
+                        if (sx1 <= sx0) continue;
+                        prev_sx1 = sx1;
+                        int px0 = sx0 / aa;
+                        int px1 = (sx1 - 1) / aa;
+                        min_px = std::min(min_px, px0);
+                        max_px = std::max(max_px, px1);
+                        for (int sx = sx0; sx < sx1; ++sx) {
+                            ++row_acc[static_cast<std::size_t>(sx / aa)];
+                        }
                     }
                 }
             }
@@ -640,6 +665,12 @@ SliceResult slice_meshes_for_halot_r6(
                     }
                 }
                 if (npts == 2) {
+                    // Orient 2D slice contour CCW around solid interior (right-hand outward normal aligns with tri normal)
+                    float dx = pts[1].x - pts[0].x;
+                    float dy = pts[1].y - pts[0].y;
+                    if (dy * t.normal.x - dx * t.normal.y < 0.0f) {
+                        std::swap(pts[0], pts[1]);
+                    }
                     segs.push_back({pts[0].x, pts[0].y, pts[1].x, pts[1].y});
                 }
             }
