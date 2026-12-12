@@ -1942,10 +1942,10 @@ void MainWindow::populate_starter_scene() {
 
 void MainWindow::update_window_title() {
     if (current_file_path_.isEmpty()) {
-        setWindowTitle("STL-CLO v0.5 — AVX 3D STL/OBJ Modeler, Sculptor, Supports & Halot R6 Slicer");
+        setWindowTitle("STL-CLO v0.6rc — AVX 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
     } else {
         QString fname = QFileInfo(current_file_path_).fileName();
-        setWindowTitle(QString("%1%2 — STL-CLO v0.5")
+        setWindowTitle(QString("%1%2 — STL-CLO v0.6rc")
                            .arg(fname)
                            .arg(scene_dirty_ ? "*" : ""));
     }

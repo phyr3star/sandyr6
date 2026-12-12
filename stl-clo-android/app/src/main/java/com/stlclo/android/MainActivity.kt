@@ -144,7 +144,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#DDE3EC"))
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
-            text = "STL-CLO v0.5 Android — Dimensity 7360-Turbo ARM NEON"
+            text = "STL-CLO v0.6rc Android — Dimensity 7360-Turbo ARM NEON"
         }
         topWrap.addView(statusBar)
 
@@ -285,8 +285,8 @@ class MainActivity : AppCompatActivity() {
         val ioCard = UiKit.makeCard(this, "File I/O, Selection, Clipboard & Delete")
         ioCard.addView(UiKit.makeRow(this, 0,
             UiKit.makeBtn(this, "Import STL/OBJ", "#2C6AA0") { importLauncher.launch(arrayOf("*/*")) },
-            UiKit.makeBtn(this, "Save STL", "#2B7A4B") { saveStlLauncher.launch("stlclo_v0.5.stl") },
-            UiKit.makeBtn(this, "Save OBJ", "#2B7A4B") { saveObjLauncher.launch("stlclo_v0.5.obj") }
+            UiKit.makeBtn(this, "Save STL", "#2B7A4B") { saveStlLauncher.launch("stlclo_v0.6rc.stl") },
+            UiKit.makeBtn(this, "Save OBJ", "#2B7A4B") { saveObjLauncher.launch("stlclo_v0.6rc.obj") }
         ))
         ioCard.addView(UiKit.makeRow(this, 5,
             UiKit.makeBtn(this, "Copy", "#293240") { runNative { NativeEngine.nativeCopy() }; toast("Copied selection.") },
@@ -677,7 +677,7 @@ class MainActivity : AppCompatActivity() {
 
         sliceResultBox.text = "Slicing visible models for Creality Halot R6 (NEON + OpenMP)..."
         bgExecutor.execute {
-            val tmp = File(cacheDir, "halot_r6_v0.5.cxdlpv4")
+            val tmp = File(cacheDir, "halot_r6_v0.6rc.cxdlpv4")
             val msg = NativeEngine.nativeSliceHalotR6Full(tmp.absolutePath, lh, exp, bExp, bL, loff, liftH, liftS)
             runOnUiThread {
                 sliceResultBox.text = msg

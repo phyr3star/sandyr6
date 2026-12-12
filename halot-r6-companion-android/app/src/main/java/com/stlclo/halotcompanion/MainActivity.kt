@@ -199,7 +199,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "Halot R6 Offline Companion v0.5.1"
+            text = "Halot R6 Offline Companion v0.6rc"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#E6EDF7"))
