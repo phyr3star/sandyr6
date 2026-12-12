@@ -12,14 +12,19 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -140,44 +145,100 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
     @Volatile var strictLanOnly: Boolean = true
     @Volatile var telemetryEnabled: Boolean = true
     @Volatile var telemetryIntervalMs: Long = 2500L
+    @Volatile private var backgroundMode: Boolean = false
 
-    private val ioExec = Executors.newCachedThreadPool()
+    // Bounded dedicated executors (prevents unbounded thread explosion when printer WiFi drops)
+    private val connExec: ExecutorService = Executors.newSingleThreadExecutor()
+    private val txExec: ExecutorService = Executors.newSingleThreadExecutor()
+    private val scanExec: ExecutorService = Executors.newSingleThreadExecutor()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private val destroyed = AtomicBoolean(false)
+    private val pendingTx = AtomicInteger(0)
+    private val connectSeq = AtomicLong(0L)
     private val rng = SecureRandom()
     private val writeLock = Any()
+    private val uploadLock = Any()
 
     @Volatile private var socket: Socket? = null
     @Volatile private var outStream: OutputStream? = null
-    @Volatile private var connectedFlag = AtomicBoolean(false)
+    private val connectedFlag = AtomicBoolean(false)
     @Volatile private var password: String = ""
     @Volatile private var pollTask: ScheduledFuture<*>? = null
     @Volatile private var uploadAckTask: ScheduledFuture<*>? = null
     @Volatile private var uploadTimeoutTask: ScheduledFuture<*>? = null
     @Volatile private var lastReqSentMs: Long = 0L
+    @Volatile private var lastRxMs: Long = 0L
 
     @Volatile private var status = HalotPrinterStatus()
     private val history = ArrayList<TelemetrySample>(64)
     private val remoteFiles = ArrayList<PrinterFileEntry>()
 
-    // Confirmed-working Creality Halot R6 ACK-paced chunked upload state
+    // Confirmed-working Creality Halot R6 ACK-paced chunked upload state (guarded by uploadLock)
     @Volatile private var uploading = false
-    @Volatile private var uploadStartAfter = false
-    @Volatile private var uploadWaitingStartAck = false
-    @Volatile private var uploadStreamStarted = false
-    @Volatile private var uploadPrinterCompress = false
-    @Volatile private var uploadCodecLocked = false
-    @Volatile private var uploadWaitingChunkAck = false
+    private var uploadStartAfter = false
+    private var uploadWaitingStartAck = false
+    private var uploadStreamStarted = false
+    private var uploadPrinterCompress = false
+    private var uploadCodecLocked = false
+    private var uploadWaitingChunkAck = false
     private var uploadCodecQueue: List<UploadCodec> = emptyList()
     private var uploadCodecIdx = 0
     private var uploadFileName = ""
+    private var uploadFromNative = false
+    private var uploadTotalSize: Long = 0L
     private var uploadBytes: ByteArray = ByteArray(0)
     private var uploadOffset: Long = 0L
+    private var uploadGen: Long = 0L
 
     fun isConnected(): Boolean = connectedFlag.get()
     fun currentStatus(): HalotPrinterStatus = status
 
+    private fun safeSubmit(exec: ExecutorService, task: () -> Unit) {
+        if (destroyed.get() || exec.isShutdown) return
+        try {
+            exec.execute {
+                try {
+                    task()
+                } catch (_: Throwable) {}
+            }
+        } catch (_: RejectedExecutionException) {}
+    }
+
+    private fun safeSchedule(delayMs: Long, task: () -> Unit): ScheduledFuture<*>? {
+        if (destroyed.get() || scheduler.isShutdown) return null
+        return try {
+            scheduler.schedule({
+                try {
+                    if (!destroyed.get()) task()
+                } catch (_: Throwable) {}
+            }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    fun setBackgroundMode(inBackground: Boolean) {
+        if (backgroundMode == inBackground) return
+        backgroundMode = inBackground
+        if (isConnected()) {
+            startPolling()
+            if (!inBackground && !uploading) {
+                requestStatus()
+            }
+        }
+    }
+
+    fun shutdown() {
+        if (!destroyed.compareAndSet(false, true)) return
+        disconnect()
+        try { scheduler.shutdownNow() } catch (_: Exception) {}
+        try { txExec.shutdownNow() } catch (_: Exception) {}
+        try { connExec.shutdownNow() } catch (_: Exception) {}
+        try { scanExec.shutdownNow() } catch (_: Exception) {}
+    }
+
     fun discoverPrinters(port: Int = 18188) {
-        ioExec.execute {
+        safeSubmit(scanExec) {
             val found = LinkedHashSet<String>()
             val prefixes = LinkedHashSet<String>()
             try {
@@ -206,38 +267,43 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
             }
 
             listener.onProtocolLog("INFO", "Scanning ${targets.size} local WiFi LAN hosts on port $port...")
-            val pool = Executors.newFixedThreadPool(32)
-            val futures = targets.map { ip ->
-                pool.submit {
-                    try {
-                        Socket().use { s ->
-                            s.connect(InetSocketAddress(ip, port), 260)
-                            synchronized(found) {
-                                if (found.add(ip)) {
-                                    val isSim = ip == "127.0.0.1"
-                                    listener.onPrinterDiscovered(
-                                        DiscoveredPrinter(
-                                            ip = ip,
-                                            port = port,
-                                            name = if (isSim) "HALOT-R6 (Virtual Sim)" else "HALOT-R6",
-                                            source = if (isSim) "Loopback" else "WiFi LAN :$port"
+            val pool = Executors.newFixedThreadPool(24)
+            try {
+                val futures = targets.map { ip ->
+                    pool.submit {
+                        if (destroyed.get()) return@submit
+                        try {
+                            Socket().use { s ->
+                                s.connect(InetSocketAddress(ip, port), 260)
+                                synchronized(found) {
+                                    if (found.add(ip)) {
+                                        val isSim = ip == "127.0.0.1"
+                                        listener.onPrinterDiscovered(
+                                            DiscoveredPrinter(
+                                                ip = ip,
+                                                port = port,
+                                                name = if (isSim) "HALOT-R6 (Virtual Sim)" else "HALOT-R6",
+                                                source = if (isSim) "Loopback" else "WiFi LAN :$port"
+                                            )
                                         )
-                                    )
+                                    }
                                 }
                             }
-                        }
-                    } catch (_: Exception) {}
+                        } catch (_: Exception) {}
+                    }
                 }
+                for (f in futures) {
+                    try { f.get(1500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+                }
+            } finally {
+                pool.shutdownNow()
             }
-            for (f in futures) {
-                try { f.get() } catch (_: Exception) {}
-            }
-            pool.shutdownNow()
-            listener.onDiscoveryFinished(found.size)
+            if (!destroyed.get()) listener.onDiscoveryFinished(found.size)
         }
     }
 
     fun connect(host: String, port: Int, pin: String) {
+        if (destroyed.get()) return
         val clean = host.trim()
         if (strictLanOnly && !isLocalLanAddress(clean)) {
             val msg = "Blocked non-LAN host '$clean' (100% Offline Local-LAN Guard active)."
@@ -245,18 +311,26 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
             listener.onConnectionChanged(false, msg)
             return
         }
-        disconnect()
+        val mySeq = connectSeq.incrementAndGet()
+        disconnectInternal(notifyDisconnected = false)
         password = pin
         synchronized(history) { history.clear() }
         status = HalotPrinterStatus(state = "Connecting...")
         listener.onStatusUpdated(status, emptyList())
         listener.onProtocolLog("INFO", "Connecting offline to ws://$clean:$port/ ...")
 
-        ioExec.execute {
+        safeSubmit(connExec) {
+            if (destroyed.get() || connectSeq.get() != mySeq) return@safeSubmit
             try {
                 val s = Socket()
                 s.tcpNoDelay = true
+                s.keepAlive = true
+                s.soTimeout = 15000
                 s.connect(InetSocketAddress(clean, port), 5000)
+                if (destroyed.get() || connectSeq.get() != mySeq) {
+                    try { s.close() } catch (_: Exception) {}
+                    return@safeSubmit
+                }
                 val out = s.getOutputStream()
                 val inp = DataInputStream(BufferedInputStream(s.getInputStream(), 65536))
 
@@ -273,7 +347,7 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                     append("Connection: Upgrade\r\n")
                     append("Sec-WebSocket-Key: $wsKey\r\n")
                     append("Sec-WebSocket-Version: 13\r\n")
-                    append("User-Agent: SandyR6-HalotR6-Android/0.7\r\n\r\n")
+                    append("User-Agent: SandyR6-HalotR6-Android/0.7-hotfix\r\n\r\n")
                 }
                 out.write(req.toByteArray(Charsets.US_ASCII))
                 out.flush()
@@ -311,6 +385,8 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
 
                 socket = s
                 outStream = out
+                lastRxMs = System.currentTimeMillis()
+                pendingTx.set(0)
                 connectedFlag.set(true)
                 status = status.copy(connected = true, state = "Connected", tokenError = false)
                 listener.onConnectionChanged(true, "Connected to ws://$clean:$port (100% offline LAN)")
@@ -318,57 +394,103 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
 
                 // Stagger VERSION_CHECK -> GET_PRINT_STATUS by 180 ms (no TCP coalescing)
                 sendJson(JSONObject().put("cmd", "VERSION_CHECK"))
-                scheduler.schedule({
+                safeSchedule(180L) {
                     if (isConnected() && !uploading) requestStatus()
-                }, 180, TimeUnit.MILLISECONDS)
+                }
                 startPolling()
 
                 // Read loop for incoming WebSocket frames (Text 0x01 & Binary 0x02)
-                readLoop(inp)
+                readLoop(inp, mySeq)
             } catch (e: Exception) {
+                if (connectSeq.get() != mySeq) return@safeSubmit
                 val wasConn = connectedFlag.getAndSet(false)
-                cleanupSocket()
+                cancelUpload()
+                stopPolling()
+                cleanupSocketAsync()
                 val msg = e.message ?: "Connection failed"
-                if (wasConn) {
-                    listener.onProtocolLog("INFO", "Disconnected: $msg")
-                } else {
-                    listener.onProtocolLog("ERR", msg)
+                if (!destroyed.get()) {
+                    if (wasConn) {
+                        listener.onProtocolLog("INFO", "Disconnected: $msg")
+                    } else {
+                        listener.onProtocolLog("ERR", msg)
+                    }
+                    status = status.copy(connected = false, state = "Disconnected")
+                    listener.onStatusUpdated(status, snapshotHistory())
+                    listener.onConnectionChanged(false, "Disconnected: $msg")
                 }
-                status = status.copy(connected = false, state = "Disconnected")
-                listener.onStatusUpdated(status, snapshotHistory())
-                listener.onConnectionChanged(false, "Disconnected: $msg")
             }
         }
     }
 
     fun disconnect() {
+        connectSeq.incrementAndGet()
+        disconnectInternal(notifyDisconnected = true)
+    }
+
+    private fun disconnectInternal(notifyDisconnected: Boolean) {
         cancelUpload()
         stopPolling()
         val was = connectedFlag.getAndSet(false)
-        try {
-            if (was) sendWsFrame(0x08, ByteArray(0))
-        } catch (_: Exception) {}
-        cleanupSocket()
-        status = status.copy(connected = false, state = "Disconnected")
-        listener.onStatusUpdated(status, snapshotHistory())
-        if (was) listener.onConnectionChanged(false, "Disconnected from Halot R6.")
-    }
-
-    private fun cleanupSocket() {
-        try { socket?.close() } catch (_: Exception) {}
+        val oldSock = socket
+        val oldOut = outStream
         socket = null
         outStream = null
+        // Close asynchronously on a lightweight daemon thread so Main UI Thread NEVER blocks or hits NetworkOnMainThreadException!
+        if (oldSock != null || oldOut != null) {
+            Thread({
+                try {
+                    if (was && oldOut != null) {
+                        try {
+                            synchronized(writeLock) {
+                                oldOut.write(byteArrayOf(0x88.toByte(), 0x80.toByte(), 0, 0, 0, 0))
+                                oldOut.flush()
+                            }
+                        } catch (_: Exception) {}
+                    }
+                } finally {
+                    try { oldSock?.close() } catch (_: Exception) {}
+                }
+            }, "HalotWsClose").apply { isDaemon = true; start() }
+        }
+        status = status.copy(connected = false, state = "Disconnected")
+        if (!destroyed.get()) {
+            listener.onStatusUpdated(status, snapshotHistory())
+            if (was && notifyDisconnected) {
+                listener.onConnectionChanged(false, "Disconnected from Halot R6.")
+            }
+        }
+    }
+
+    private fun cleanupSocketAsync() {
+        val oldSock = socket
+        socket = null
+        outStream = null
+        if (oldSock != null) {
+            try { oldSock.close() } catch (_: Exception) {}
+        }
     }
 
     private fun startPolling() {
         stopPolling()
-        if (!telemetryEnabled) return
-        val interval = telemetryIntervalMs.coerceIn(500L, 10000L)
-        pollTask = scheduler.scheduleWithFixedDelay({
-            if (isConnected() && telemetryEnabled && !uploading) {
-                requestStatus()
-            }
-        }, interval, interval, TimeUnit.MILLISECONDS)
+        if (destroyed.get() || !telemetryEnabled || scheduler.isShutdown) return
+        // In background mode (screen off / switched apps on Funtouch OS 15):
+        // gently poll every 10s ONLY if actively printing, or pause polling completely if idle.
+        val effectiveInterval = if (backgroundMode) {
+            val activePrint = (status.state == "Printing" || status.state == "Paused")
+            if (!activePrint) return
+            10000L
+        } else {
+            telemetryIntervalMs.coerceIn(500L, 10000L)
+        }
+        try {
+            pollTask = scheduler.scheduleWithFixedDelay({
+                try {
+                    if (!destroyed.get() && isConnected() && telemetryEnabled && !uploading && pendingTx.get() <= 1) {
+                        requestStatus()
+                    }
+                } catch (_: Throwable) {}
+            }, effectiveInterval, effectiveInterval, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {}
     }
 
     private fun stopPolling() {
@@ -430,134 +552,286 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
     }
 
     fun sendRawJson(raw: String) {
-        if (!isConnected()) return
-        ioExec.execute {
+        if (!isConnected() || destroyed.get()) return
+        pendingTx.incrementAndGet()
+        safeSubmit(txExec) {
             try {
+                if (!isConnected()) return@safeSubmit
                 listener.onProtocolLog("TX", raw)
                 sendWsFrame(0x01, raw.toByteArray(Charsets.UTF_8))
                 status = status.copy(txPackets = status.txPackets + 1)
                 listener.onStatusUpdated(status, snapshotHistory())
             } catch (e: Exception) {
                 listener.onProtocolLog("ERR", "Send failed: ${e.message}")
+            } finally {
+                pendingTx.decrementAndGet()
             }
         }
     }
 
+    // Zero-copy native chunk upload: streams 64-128 KB chunks straight from C++ g_doc.raw_bytes()
+    // so uploading a 100 MB .cxdlpv4 uses <512 KB Java heap instead of causing OutOfMemoryError!
+    fun uploadCxdlpv4FromNative(fileName: String, totalBytes: Long, startAfter: Boolean): Boolean {
+        if (!isConnected() || destroyed.get() || totalBytes <= 0L) return false
+        val gen: Long
+        val baseName = fileName.substringAfterLast('/')
+        synchronized(uploadLock) {
+            if (uploading) return false
+            uploading = true
+            uploadStartAfter = startAfter
+            uploadWaitingStartAck = true
+            uploadStreamStarted = false
+            uploadPrinterCompress = false
+            uploadCodecLocked = false
+            uploadWaitingChunkAck = false
+            uploadFileName = baseName
+            uploadFromNative = true
+            uploadTotalSize = totalBytes
+            uploadBytes = ByteArray(0)
+            uploadOffset = 0L
+            gen = ++uploadGen
+        }
+
+        listener.onUploadProgress(0L, totalBytes, "Computing MD5 & handshaking $baseName...")
+        safeSubmit(txExec) {
+            try {
+                val md = MessageDigest.getInstance("MD5")
+                var off = 0L
+                while (off < totalBytes) {
+                    if (!isUploadActive(gen) || !isConnected()) return@safeSubmit
+                    val take = min(262144L, totalBytes - off).toInt()
+                    val chunk = HalotNative.readLoadedChunk(off, take)
+                        ?: throw IllegalStateException("Native document unloaded during MD5.")
+                    if (chunk.isEmpty()) break
+                    md.update(chunk)
+                    off += chunk.size.toLong()
+                }
+                if (!isUploadActive(gen) || !isConnected()) return@safeSubmit
+                val digest = md.digest()
+                val sb = StringBuilder(32)
+                for (b in digest) sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
+                val md5 = sb.toString()
+
+                val tok = currentToken()
+                val startObj = JSONObject()
+                    .put("cmd", "START_FILE")
+                    .put("compress", false)
+                    .put("filename", baseName)
+                    .put("key", md5)
+                    .put("offset", "0")
+                    .put("size", totalBytes.toString())
+                if (tok.isNotEmpty()) startObj.put("token", tok)
+
+                listener.onUploadProgress(0L, totalBytes, "Handshaking START_FILE for $baseName...")
+                sendJsonDirectOnTxThread(startObj)
+
+                uploadAckTask?.cancel(false)
+                uploadAckTask = safeSchedule(400L) {
+                    val shouldStart = synchronized(uploadLock) {
+                        uploading && uploadGen == gen && uploadWaitingStartAck && isConnected()
+                    }
+                    if (shouldStart) {
+                        listener.onProtocolLog("INFO", "No START_FILE ACK in 400ms — starting chunked transfer...")
+                        beginNativeTransfer(gen)
+                    }
+                }
+            } catch (e: Exception) {
+                cancelUpload()
+                if (!destroyed.get()) listener.onUploadFinished(false, "Upload init error: ${e.message}")
+            }
+        }
+        return true
+    }
+
     fun uploadCxdlpv4Bytes(fileName: String, bytes: ByteArray, startAfter: Boolean): Boolean {
-        if (!isConnected() || uploading || bytes.isEmpty()) return false
-        uploading = true
-        uploadStartAfter = startAfter
-        uploadWaitingStartAck = true
-        uploadStreamStarted = false
-        uploadPrinterCompress = false
-        uploadCodecLocked = false
-        uploadWaitingChunkAck = false
-        uploadFileName = fileName.substringAfterLast('/')
-        uploadBytes = bytes
-        uploadOffset = 0L
+        if (!isConnected() || destroyed.get() || bytes.isEmpty()) return false
+        val gen: Long
+        val baseName = fileName.substringAfterLast('/')
+        synchronized(uploadLock) {
+            if (uploading) return false
+            uploading = true
+            uploadStartAfter = startAfter
+            uploadWaitingStartAck = true
+            uploadStreamStarted = false
+            uploadPrinterCompress = false
+            uploadCodecLocked = false
+            uploadWaitingChunkAck = false
+            uploadFileName = baseName
+            uploadFromNative = false
+            uploadTotalSize = bytes.size.toLong()
+            uploadBytes = bytes
+            uploadOffset = 0L
+            gen = ++uploadGen
+        }
 
         val md5 = md5Hex(bytes)
         val tok = currentToken()
         val startObj = JSONObject()
             .put("cmd", "START_FILE")
             .put("compress", false)
-            .put("filename", uploadFileName)
+            .put("filename", baseName)
             .put("key", md5)
             .put("offset", "0")
             .put("size", bytes.size.toString())
         if (tok.isNotEmpty()) startObj.put("token", tok)
 
-        listener.onUploadProgress(0L, bytes.size.toLong(), "Handshaking START_FILE for $uploadFileName...")
+        listener.onUploadProgress(0L, bytes.size.toLong(), "Handshaking START_FILE for $baseName...")
         sendJson(startObj)
 
         uploadAckTask?.cancel(false)
-        uploadAckTask = scheduler.schedule({
-            if (uploading && uploadWaitingStartAck && isConnected()) {
-                listener.onProtocolLog("INFO", "No START_FILE ACK in 400ms — starting chunked transfer...")
-                beginNativeTransfer()
+        uploadAckTask = safeSchedule(400L) {
+            val shouldStart = synchronized(uploadLock) {
+                uploading && uploadGen == gen && uploadWaitingStartAck && isConnected()
             }
-        }, 400, TimeUnit.MILLISECONDS)
+            if (shouldStart) {
+                listener.onProtocolLog("INFO", "No START_FILE ACK in 400ms — starting chunked transfer...")
+                beginNativeTransfer(gen)
+            }
+        }
         return true
+    }
+
+    private fun isUploadActive(gen: Long): Boolean = synchronized(uploadLock) {
+        uploading && uploadGen == gen
     }
 
     fun cancelUpload() {
         uploadAckTask?.cancel(false)
         uploadTimeoutTask?.cancel(false)
-        uploading = false
-        uploadWaitingStartAck = false
-        uploadStreamStarted = false
-        uploadWaitingChunkAck = false
-        uploadBytes = ByteArray(0)
+        synchronized(uploadLock) {
+            uploadGen++
+            uploading = false
+            uploadWaitingStartAck = false
+            uploadStreamStarted = false
+            uploadWaitingChunkAck = false
+            uploadFromNative = false
+            uploadTotalSize = 0L
+            uploadBytes = ByteArray(0)
+            uploadOffset = 0L
+            uploadCodecQueue = emptyList()
+            uploadCodecIdx = 0
+        }
     }
 
-    private fun beginNativeTransfer() {
-        if (!uploading || !isConnected() || uploadStreamStarted) return
-        uploadWaitingStartAck = false
-        uploadStreamStarted = true
-        uploadCodecLocked = false
-        uploadCodecIdx = 0
-        uploadCodecQueue = if (uploadPrinterCompress) {
-            listOf(UploadCodec.QT_QCOMPRESS, UploadCodec.RAW_ZLIB, UploadCodec.GZIP, UploadCodec.RAW_UNCOMPRESSED)
-        } else {
-            listOf(UploadCodec.RAW_UNCOMPRESSED, UploadCodec.QT_QCOMPRESS, UploadCodec.RAW_ZLIB, UploadCodec.GZIP)
+    private fun beginNativeTransfer(gen: Long) {
+        val logMsg: String
+        synchronized(uploadLock) {
+            if (!uploading || uploadGen != gen || !isConnected() || uploadStreamStarted) return
+            uploadWaitingStartAck = false
+            uploadStreamStarted = true
+            uploadCodecLocked = false
+            uploadCodecIdx = 0
+            uploadCodecQueue = if (uploadPrinterCompress) {
+                listOf(UploadCodec.QT_QCOMPRESS, UploadCodec.RAW_ZLIB, UploadCodec.GZIP, UploadCodec.RAW_UNCOMPRESSED)
+            } else {
+                listOf(UploadCodec.RAW_UNCOMPRESSED, UploadCodec.QT_QCOMPRESS, UploadCodec.RAW_ZLIB, UploadCodec.GZIP)
+            }
+            logMsg = "START_FILE accepted (compress=$uploadPrinterCompress, offset=$uploadOffset, size=$uploadTotalSize) — starting chunked transfer..."
         }
-        listener.onProtocolLog(
-            "INFO",
-            "START_FILE accepted (compress=$uploadPrinterCompress, offset=$uploadOffset, size=${uploadBytes.size}) — starting chunked transfer..."
-        )
-        sendNextChunk()
+        listener.onProtocolLog("INFO", logMsg)
+        sendNextChunk(gen)
     }
 
-    private fun sendNextChunk() {
-        if (!uploading || !isConnected()) return
-        val total = uploadBytes.size.toLong()
-        if (uploadOffset >= total) {
-            listener.onUploadProgress(total, total, "Sent 100% — waiting for Halot R6 CHECK_DATA...")
-            scheduleUploadTimeout(20000L)
-            return
+    private fun sendNextChunk(gen: Long) {
+        val total: Long
+        val off: Long
+        val rawLen: Int
+        val codec: UploadCodec
+        val codecLocked: Boolean
+        val fromNative: Boolean
+        val rawChunk: ByteArray
+
+        synchronized(uploadLock) {
+            if (!uploading || uploadGen != gen || !isConnected()) return
+            total = uploadTotalSize
+            off = uploadOffset
+            if (off >= total) {
+                listener.onUploadProgress(total, total, "Sent 100% — waiting for Halot R6 CHECK_DATA...")
+                scheduleUploadTimeout(20000L, gen)
+                return
+            }
+            if (uploadCodecIdx !in uploadCodecQueue.indices) {
+                cancelUpload()
+                listener.onUploadFinished(false, "Upload codec state invalid.")
+                return
+            }
+            val maxChunk = if (uploadCodecLocked) STREAM_CHUNK_BYTES else PROBE_CHUNK_BYTES
+            rawLen = min((total - off).toInt(), maxChunk)
+            codec = uploadCodecQueue[uploadCodecIdx]
+            codecLocked = uploadCodecLocked
+            fromNative = uploadFromNative
+            rawChunk = if (fromNative) {
+                ByteArray(0) // Read lazily on txExec below
+            } else {
+                val endIdx = off.toInt() + rawLen
+                if (off < 0L || endIdx > uploadBytes.size) return
+                uploadBytes.copyOfRange(off.toInt(), endIdx)
+            }
         }
 
-        val maxChunk = if (uploadCodecLocked) STREAM_CHUNK_BYTES else PROBE_CHUNK_BYTES
-        val rawLen = min((total - uploadOffset).toInt(), maxChunk)
-        val rawChunk = uploadBytes.copyOfRange(uploadOffset.toInt(), uploadOffset.toInt() + rawLen)
-        val codec = uploadCodecQueue[uploadCodecIdx]
-
-        ioExec.execute {
+        safeSubmit(txExec) {
             try {
-                val payload = when (codec) {
-                    UploadCodec.RAW_UNCOMPRESSED -> rawChunk
-                    UploadCodec.QT_QCOMPRESS -> HalotNative.qCompress(rawChunk, 1)
-                    UploadCodec.RAW_ZLIB -> HalotNative.rawZlibCompress(rawChunk, 1)
-                    UploadCodec.GZIP -> HalotNative.gzipCompress(rawChunk, 1)
+                if (!isUploadActive(gen) || !isConnected()) return@safeSubmit
+                val chunkBytes = if (fromNative) {
+                    HalotNative.readLoadedChunk(off, rawLen)
+                        ?: throw IllegalStateException("Failed to read native upload chunk @$off")
+                } else {
+                    rawChunk
                 }
-                uploadWaitingChunkAck = true
-                if (!uploadCodecLocked) {
-                    listener.onProtocolLog("TX", "<Probe chunk @$uploadOffset: $rawLen raw B -> ${payload.size} wire B via ${codec.label}>")
+                if (chunkBytes.isEmpty()) throw IllegalStateException("Empty upload chunk @$off")
+
+                val payload = when (codec) {
+                    UploadCodec.RAW_UNCOMPRESSED -> chunkBytes
+                    UploadCodec.QT_QCOMPRESS -> HalotNative.qCompress(chunkBytes, 1)
+                    UploadCodec.RAW_ZLIB -> HalotNative.rawZlibCompress(chunkBytes, 1)
+                    UploadCodec.GZIP -> HalotNative.gzipCompress(chunkBytes, 1)
+                } ?: throw IllegalStateException("Compression failed (${codec.label}) — low memory")
+
+                synchronized(uploadLock) {
+                    if (!uploading || uploadGen != gen) return@safeSubmit
+                    uploadWaitingChunkAck = true
+                }
+                if (!codecLocked) {
+                    listener.onProtocolLog("TX", "<Probe chunk @$off: ${chunkBytes.size} raw B -> ${payload.size} wire B via ${codec.label}>")
                 }
                 sendWsFrame(0x02, payload)
-                scheduleUploadTimeout(15000L)
+                scheduleUploadTimeout(15000L, gen)
             } catch (e: Exception) {
-                cancelUpload()
-                listener.onUploadFinished(false, "Upload send error: ${e.message}")
+                if (isUploadActive(gen)) {
+                    cancelUpload()
+                    if (!destroyed.get()) listener.onUploadFinished(false, "Upload send error: ${e.message}")
+                }
             }
         }
     }
 
-    private fun scheduleUploadTimeout(ms: Long) {
+    private fun scheduleUploadTimeout(ms: Long, gen: Long) {
         uploadTimeoutTask?.cancel(false)
-        uploadTimeoutTask = scheduler.schedule({
-            if (uploading) {
+        uploadTimeoutTask = safeSchedule(ms) {
+            if (isUploadActive(gen)) {
                 cancelUpload()
                 listener.onUploadFinished(false, "Timed out waiting for Halot R6 START_DATA / CHECK_DATA.")
             }
-        }, ms, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun sendJsonDirectOnTxThread(obj: JSONObject) {
+        if (!isConnected()) return
+        val text = obj.toString()
+        if (lastReqSentMs == 0L) lastReqSentMs = System.currentTimeMillis()
+        listener.onProtocolLog("TX", text)
+        sendWsFrame(0x01, text.toByteArray(Charsets.UTF_8))
+        status = status.copy(txPackets = status.txPackets + 1)
+        listener.onStatusUpdated(status, snapshotHistory())
     }
 
     private fun sendJson(obj: JSONObject) {
+        if (!isConnected() || destroyed.get()) return
         val text = obj.toString()
-        ioExec.execute {
-            if (!isConnected()) return@execute
+        pendingTx.incrementAndGet()
+        safeSubmit(txExec) {
             try {
+                if (!isConnected()) return@safeSubmit
                 if (lastReqSentMs == 0L) lastReqSentMs = System.currentTimeMillis()
                 listener.onProtocolLog("TX", text)
                 sendWsFrame(0x01, text.toByteArray(Charsets.UTF_8))
@@ -565,6 +839,8 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                 listener.onStatusUpdated(status, snapshotHistory())
             } catch (e: Exception) {
                 listener.onProtocolLog("ERR", "TX failed: ${e.message}")
+            } finally {
+                pendingTx.decrementAndGet()
             }
         }
     }
@@ -605,14 +881,24 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
         }
     }
 
-    private fun readLoop(inp: DataInputStream) {
+    private fun readLoop(inp: DataInputStream, mySeq: Long) {
         val fragBuf = ByteArrayOutputStream()
         var fragOpcode = 0
-        while (connectedFlag.get()) {
-            val b0 = inp.read()
+        while (connectedFlag.get() && !destroyed.get() && connectSeq.get() == mySeq) {
+            val b0 = try {
+                inp.read()
+            } catch (_: SocketTimeoutException) {
+                if (!connectedFlag.get() || destroyed.get() || connectSeq.get() != mySeq) break
+                val quietMs = System.currentTimeMillis() - lastRxMs
+                if (telemetryEnabled && !backgroundMode && !uploading && quietMs > 30000L) {
+                    throw IllegalStateException("Printer stopped responding (30s WiFi timeout).")
+                }
+                continue
+            }
             if (b0 < 0) break
             val b1 = inp.read()
             if (b1 < 0) break
+            lastRxMs = System.currentTimeMillis()
 
             val fin = (b0 and 0x80) != 0
             val opcode = b0 and 0x0F
@@ -727,12 +1013,18 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                 listener.onUploadFinished(false, msg)
                 return
             }
-            if (uploading && uploadWaitingStartAck) {
-                uploadPrinterCompress = root.optBoolean("compress", false)
-                val off = optDoubleFlex(root, "offset")?.toLong() ?: 0L
-                if (off in 1 until uploadBytes.size.toLong()) uploadOffset = off
+            var startGen: Long? = null
+            synchronized(uploadLock) {
+                if (uploading && uploadWaitingStartAck) {
+                    uploadPrinterCompress = root.optBoolean("compress", false)
+                    val off = optDoubleFlex(root, "offset")?.toLong() ?: 0L
+                    if (off in 1 until uploadTotalSize) uploadOffset = off
+                    startGen = uploadGen
+                }
+            }
+            if (startGen != null) {
                 uploadAckTask?.cancel(false)
-                beginNativeTransfer()
+                beginNativeTransfer(startGen!!)
             }
             return
         }
@@ -745,34 +1037,53 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                 return
             }
             val rec = optDoubleFlex(root, "received")?.toLong() ?: 0L
-            val tot = optDoubleFlex(root, "size")?.toLong() ?: uploadBytes.size.toLong()
-            if (uploading && uploadWaitingChunkAck) {
-                uploadWaitingChunkAck = false
-                if (rec > uploadOffset) {
-                    if (!uploadCodecLocked) {
-                        uploadCodecLocked = true
-                        listener.onProtocolLog("INFO", "Halot R6 accepted '${uploadCodecQueue[uploadCodecIdx].label}' (received=$rec / $tot)!")
+            var action = 0 // 0=none, 1=sendNext, 2=waitCheckData, 3=retryCodec, 4=failAll
+            var gen = 0L
+            var tot = 0L
+            var fname = ""
+            var logInfo: String? = null
+
+            synchronized(uploadLock) {
+                tot = optDoubleFlex(root, "size")?.toLong() ?: uploadTotalSize
+                fname = uploadFileName
+                gen = uploadGen
+                if (uploading && uploadWaitingChunkAck) {
+                    uploadWaitingChunkAck = false
+                    if (rec > uploadOffset) {
+                        if (!uploadCodecLocked && uploadCodecIdx in uploadCodecQueue.indices) {
+                            uploadCodecLocked = true
+                            logInfo = "Halot R6 accepted '${uploadCodecQueue[uploadCodecIdx].label}' (received=$rec / $tot)!"
+                        }
+                        uploadOffset = rec
+                        action = if (uploadOffset < uploadTotalSize) 1 else 2
+                    } else if (!uploadCodecLocked && uploadCodecIdx in uploadCodecQueue.indices) {
+                        val prev = uploadCodecQueue[uploadCodecIdx].label
+                        uploadCodecIdx++
+                        if (uploadCodecIdx < uploadCodecQueue.size) {
+                            val next = uploadCodecQueue[uploadCodecIdx].label
+                            logInfo = "Printer returned received=$rec with $prev — retrying chunk #0 with $next..."
+                            action = 3
+                        } else {
+                            action = 4
+                        }
                     }
-                    uploadOffset = rec
+                }
+            }
+            if (logInfo != null) listener.onProtocolLog("INFO", logInfo!!)
+            when (action) {
+                1 -> {
                     val pct = if (tot > 0) ((rec * 100) / tot).toInt() else 0
-                    listener.onUploadProgress(rec, tot, "Halot R6 receiving $uploadFileName ($pct%)...")
-                    if (uploadOffset < uploadBytes.size.toLong()) {
-                        sendNextChunk()
-                    } else {
-                        listener.onUploadProgress(tot, tot, "Sent 100% — waiting for CHECK_DATA...")
-                        scheduleUploadTimeout(20000L)
-                    }
-                } else if (!uploadCodecLocked) {
-                    val prev = uploadCodecQueue[uploadCodecIdx].label
-                    uploadCodecIdx++
-                    if (uploadCodecIdx < uploadCodecQueue.size) {
-                        val next = uploadCodecQueue[uploadCodecIdx].label
-                        listener.onProtocolLog("INFO", "Printer returned received=$rec with $prev — retrying chunk #0 with $next...")
-                        sendNextChunk()
-                    } else {
-                        cancelUpload()
-                        listener.onUploadFinished(false, "Halot R6 returned received=0 for all codecs.")
-                    }
+                    listener.onUploadProgress(rec, tot, "Halot R6 receiving $fname ($pct%)...")
+                    sendNextChunk(gen)
+                }
+                2 -> {
+                    listener.onUploadProgress(tot, tot, "Sent 100% — waiting for CHECK_DATA...")
+                    scheduleUploadTimeout(20000L, gen)
+                }
+                3 -> sendNextChunk(gen)
+                4 -> {
+                    cancelUpload()
+                    listener.onUploadFinished(false, "Halot R6 returned received=0 for all codecs.")
                 }
             }
             return
@@ -782,9 +1093,14 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
             // Confirmed on physical Halot R6: checkstate == 1 means verified OK, 0 means failed!
             val cst = optIntFlex(root, "checkstate") ?: 1
             val ok = (cst == 1)
-            val autoStart = uploadStartAfter
-            val doneName = uploadFileName
-            val doneSize = uploadBytes.size.toLong()
+            val autoStart: Boolean
+            val doneName: String
+            val doneSize: Long
+            synchronized(uploadLock) {
+                autoStart = uploadStartAfter
+                doneName = uploadFileName
+                doneSize = uploadTotalSize
+            }
             cancelUpload()
             listener.onUploadFinished(
                 ok,
@@ -798,9 +1114,9 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                     listener.onFilesUpdated(remoteFiles.toList())
                 }
                 if (autoStart) {
-                    scheduler.schedule({
+                    safeSchedule(250L) {
                         if (isConnected()) startPrint(doneName)
-                    }, 250, TimeUnit.MILLISECONDS)
+                    }
                 }
             }
             return
@@ -813,9 +1129,9 @@ class HalotWifiEngine(private val listener: HalotWifiListener) {
                 listener.onTokenError("Halot R6 returned TOKEN_ERROR on $cmd — verify your 1-8 char HALOT BOX Password.")
                 listener.onStatusUpdated(status, snapshotHistory())
             } else {
-                scheduler.schedule({
+                safeSchedule(250L) {
                     if (isConnected() && !uploading) requestStatus()
-                }, 250, TimeUnit.MILLISECONDS)
+                }
             }
             return
         }
@@ -1095,7 +1411,7 @@ class LocalHalotSimulator(private val onLog: (String) -> Unit) {
                             }
                         }
                     } else if (op == 0x02 && rxExpected > 0L) {
-                        val dec = HalotNative.qUncompress(payload)
+                        val dec = HalotNative.qUncompress(payload) ?: ByteArray(0)
                         rxReceived += dec.size.toLong()
                         sendText(
                             JSONObject()

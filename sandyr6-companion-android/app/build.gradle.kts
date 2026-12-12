@@ -12,8 +12,8 @@ android {
         applicationId = "com.sandyr6.halotcompanion"
         minSdk = 26
         targetSdk = 35 // Android 15 (vivo V60 Lite 5G / Funtouch OS 15)
-        versionCode = 5
-        versionName = "0.7-android"
+        versionCode = 6
+        versionName = "0.7-hotfix-android"
 
         ndk {
             // Strictly arm64-v8a for MediaTek Dimensity 7360-Turbo (4x Cortex-A78 @ 2.5GHz + 4x Cortex-A55 @ 2.0GHz)

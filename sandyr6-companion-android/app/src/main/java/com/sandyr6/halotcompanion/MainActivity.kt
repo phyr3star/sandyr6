@@ -31,10 +31,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 class MainActivity : AppCompatActivity(), HalotWifiListener {
@@ -130,7 +135,9 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private var docFileName = ""
     private var docLayerCount = 0
     private var playingLayers = false
-    private var pendingPatchedBytes: ByteArray? = null
+    private var pendingPatchedFile: File? = null
+    private val pendingDocLayerIdx = AtomicInteger(-1)
+    private val pendingLiveLayerIdx = AtomicInteger(-1)
 
     // Tab 3: Printer Files
     private lateinit var filesContainer: LinearLayout
@@ -140,19 +147,56 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private lateinit var logText: TextView
     private lateinit var rawJsonEdit: EditText
     private val logLines = ArrayDeque<String>(250)
+    private var logDirty = false
+
+    private fun isUiAlive(): Boolean = !isFinishing && !isDestroyed
+
+    private fun postUi(block: () -> Unit) {
+        mainHandler.post {
+            if (!isUiAlive()) return@post
+            try {
+                block()
+            } catch (t: Throwable) {
+                recordCrashTrace("UI-RECOVERED", t)
+            }
+        }
+    }
+
+    private fun safeBg(tag: String, block: () -> Unit) {
+        if (isDestroyed || bgExec.isShutdown) return
+        try {
+            bgExec.execute {
+                try {
+                    if (!isDestroyed) block()
+                } catch (t: Throwable) {
+                    recordCrashTrace(tag, t)
+                    postUi { toast("$tag error: ${t.message ?: t.javaClass.simpleName}") }
+                }
+            }
+        } catch (_: RejectedExecutionException) {}
+    }
+
+    private fun recordCrashTrace(tag: String, t: Throwable) {
+        try {
+            val sw = StringWriter()
+            t.printStackTrace(PrintWriter(sw))
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            File(filesDir, "last_crash.txt").writeText("[$stamp] [$tag]\n$sw")
+        } catch (_: Throwable) {}
+    }
 
     private val playRunnable = object : Runnable {
         override fun run() {
-            if (!playingLayers || !docLoaded || docLayerCount <= 0) return
+            if (!isUiAlive() || !playingLayers || !docLoaded || docLayerCount <= 0) return
             val next = (layerSeek.progress + 1) % docLayerCount
             layerSeek.progress = next
-            mainHandler.postDelayed(this, 110L)
+            mainHandler.postDelayed(this, 140L)
         }
     }
 
     private val elapsedTickRunnable = object : Runnable {
         override fun run() {
-            if (!elapsedRunning) return
+            if (!isUiAlive() || !elapsedRunning) return
             refreshElapsedHud()
             mainHandler.postDelayed(this, 1000L)
         }
@@ -163,24 +207,45 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     private val createPatchLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        val data = pendingPatchedBytes
-        pendingPatchedBytes = null
-        if (uri != null && data != null) {
-            bgExec.execute {
+        val staged = pendingPatchedFile
+        pendingPatchedFile = null
+        if (uri != null && staged != null && staged.exists()) {
+            safeBg("SAVE-PATCH") {
                 try {
-                    contentResolver.openOutputStream(uri)?.use { it.write(data) }
-                    mainHandler.post {
-                        toast("Saved patched .cxdlpv4 (${formatBytes(data.size.toLong())}) with fresh CRC-32!")
+                    var total = 0L
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        staged.inputStream().use { inp ->
+                            val buf = ByteArray(65536)
+                            while (true) {
+                                val r = inp.read(buf)
+                                if (r <= 0) break
+                                out.write(buf, 0, r)
+                                total += r.toLong()
+                            }
+                            out.flush()
+                        }
+                    } ?: throw IllegalStateException("Cannot open destination output stream.")
+                    postUi {
+                        toast("Saved patched .cxdlpv4 (${formatBytes(total)}) with fresh CRC-32!")
                     }
-                } catch (e: Exception) {
-                    mainHandler.post { toast("Save failed: ${e.message}") }
+                } finally {
+                    try { staged.delete() } catch (_: Exception) {}
                 }
             }
+        } else {
+            try { staged?.delete() } catch (_: Exception) {}
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Capture any uncaught crash trace to filesDir/last_crash.txt so it is inspectable on next launch
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            recordCrashTrace("FATAL/${thread.name}", throwable)
+            prevHandler?.uncaughtException(thread, throwable)
+        }
 
         wifi = HalotWifiEngine(this)
         simulator = LocalHalotSimulator { msg -> onProtocolLog("SIM", msg) }
@@ -199,7 +264,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "SandyR6 Companion v0.7"
+            text = "SandyR6 Companion v0.7-hotfix"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#E6EDF7"))
@@ -252,15 +317,49 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         if (HalotNative.verifyDesKat()) {
             onProtocolLog("INFO", "ARM64 NEON core ready (${HalotNative.hardwareSimdInfo()}); NIST FIPS 46-3 DES KAT PASS.")
         }
+
+        // Surface any previous crash report inside WiFi Log for easy diagnosis
+        try {
+            val crashFile = File(filesDir, "last_crash.txt")
+            if (crashFile.exists()) {
+                val txt = crashFile.readText().take(1800).trim()
+                if (txt.isNotEmpty()) {
+                    onProtocolLog("LAST_CRASH", txt)
+                    toast("Recovered previous crash log in WiFi Log tab.")
+                }
+                crashFile.delete()
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onStart() {
+        super.onStart()
+        wifi.setBackgroundMode(false)
+        if (elapsedRunning) {
+            mainHandler.removeCallbacks(elapsedTickRunnable)
+            mainHandler.postDelayed(elapsedTickRunnable, 1000L)
+        }
+    }
+
+    override fun onStop() {
+        if (playingLayers) {
+            playingLayers = false
+            mainHandler.removeCallbacks(playRunnable)
+            playBtn.text = "Play Layers"
+        }
+        mainHandler.removeCallbacks(elapsedTickRunnable)
+        wifi.setBackgroundMode(true)
+        super.onStop()
     }
 
     override fun onDestroy() {
         playingLayers = false
         elapsedRunning = false
-        mainHandler.removeCallbacks(playRunnable)
-        mainHandler.removeCallbacks(elapsedTickRunnable)
-        wifi.disconnect()
+        mainHandler.removeCallbacksAndMessages(null)
+        wifi.shutdown()
         simulator.stop()
+        try { pendingPatchedFile?.delete() } catch (_: Exception) {}
+        pendingPatchedFile = null
         bgExec.shutdownNow()
         super.onDestroy()
     }
@@ -767,6 +866,11 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
             tabButtons[i].background = roundBg(if (i == idx) "#2F5D8C" else "#232A35")
             tabButtons[i].setTextColor(if (i == idx) Color.WHITE else Color.parseColor("#AEBBD0"))
         }
+        if (idx == 3 && logDirty) {
+            logDirty = false
+            logText.text = logLines.joinToString("\n")
+            logScroll.post { if (isUiAlive()) logScroll.fullScroll(View.FOCUS_DOWN) }
+        }
     }
 
     private fun startWifiScan() {
@@ -797,20 +901,30 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         if (!simRunning) {
             val port = portEdit.text.toString().toIntOrNull() ?: 18188
             val pin = pinEdit.text.toString()
-            if (simulator.start(port, pin)) {
-                simRunning = true
-                simBtn.text = "Stop Sim"
-                simBtn.background = roundBg("#7A3B8A")
-                ipEdit.setText("127.0.0.1")
-                portEdit.setText(simulator.listeningPort.toString())
-                wifi.connect("127.0.0.1", simulator.listeningPort, pin)
+            simBtn.isEnabled = false
+            safeBg("SIM-START") {
+                val ok = simulator.start(port, pin)
+                val boundPort = simulator.listeningPort
+                postUi {
+                    simBtn.isEnabled = true
+                    if (ok) {
+                        simRunning = true
+                        simBtn.text = "Stop Sim"
+                        simBtn.background = roundBg("#7A3B8A")
+                        ipEdit.setText("127.0.0.1")
+                        portEdit.setText(boundPort.toString())
+                        wifi.connect("127.0.0.1", boundPort, pin)
+                    } else {
+                        toast("Virtual Simulator failed to bind port $port.")
+                    }
+                }
             }
         } else {
             simRunning = false
             simBtn.text = "Virtual Sim"
             simBtn.background = roundBg("#5C4B7A")
             wifi.disconnect()
-            simulator.stop()
+            safeBg("SIM-STOP") { simulator.stop() }
         }
     }
 
@@ -844,29 +958,46 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         playBtn.text = "Play Layers"
 
         var name = "model.cxdlpv4"
-        contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
-        }
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
+            }
+        } catch (_: Exception) {}
 
         docTitleText.text = "Loading $name..."
-        bgExec.execute {
+        safeBg("LOAD-DOC") {
+            val staged = File(cacheDir, "staged_load.cxdlpv4")
             try {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("Cannot read selected file.")
-                val jsonStr = HalotNative.loadCxdlpv4(bytes, name)
+                // Stream file in 64 KB chunks directly to cache -> C++ native memory (avoids Java heap OOM on 100 MB prints!)
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    staged.outputStream().use { out ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val r = inp.read(buf)
+                            if (r <= 0) break
+                            out.write(buf, 0, r)
+                        }
+                        out.flush()
+                    }
+                } ?: throw IllegalStateException("Cannot read selected file.")
+
+                val jsonStr = HalotNative.loadCxdlpv4FromFile(staged.absolutePath, name)
                 val obj = JSONObject(jsonStr)
                 if (!obj.optBoolean("ok", false)) {
                     val err = obj.optString("error", "Invalid .cxdlpv4")
-                    mainHandler.post { toast("Open failed: $err"); docTitleText.text = "Open failed: $err" }
-                    return@execute
+                    postUi { toast("Open failed: $err"); docTitleText.text = "Open failed: $err" }
+                    return@safeBg
                 }
                 val thumbArr = HalotNative.renderThumbnailArgb()
-                val thumbBmp = if (thumbArr != null && thumbArr.size > 2) {
+                val thumbBmp = if (thumbArr != null && thumbArr.size > 2 &&
+                    thumbArr[0] > 0 && thumbArr[1] > 0 &&
+                    thumbArr.size >= 2 + thumbArr[0] * thumbArr[1]
+                ) {
                     Bitmap.createBitmap(thumbArr, 2, thumbArr[0], thumbArr[0], thumbArr[1], Bitmap.Config.ARGB_8888)
                 } else null
 
-                mainHandler.post {
+                postUi {
                     docLoaded = true
                     docFileName = obj.optString("fileName", name)
                     docLayerCount = obj.optInt("layerCount", 0)
@@ -920,24 +1051,30 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
                     updateControlStates(wifi.isConnected())
                     if (docLayerCount > 0) renderLayerAsync(0)
                 }
-            } catch (e: Exception) {
-                mainHandler.post { toast("Load error: ${e.message}") }
+            } finally {
+                try { staged.delete() } catch (_: Exception) {}
             }
         }
     }
 
     private fun renderLayerAsync(idx: Int) {
-        bgExec.execute {
-            val arr = HalotNative.renderLayerArgb(idx, 640) ?: return@execute
-            if (arr.size < 6) return@execute
+        pendingDocLayerIdx.set(idx)
+        safeBg("RENDER-LAYER") {
+            // Skip stale queued scrub frames so fast SeekBar dragging never piles up Bitmaps / OOMs
+            if (pendingDocLayerIdx.get() != idx) return@safeBg
+            val arr = HalotNative.renderLayerArgb(idx, 560) ?: return@safeBg
+            if (arr.size < 6) return@safeBg
             val w = arr[0]
             val h = arr[1]
+            if (w <= 0 || h <= 0 || arr.size < 5 + w * h) return@safeBg
+            if (pendingDocLayerIdx.get() != idx) return@safeBg
             val curedPx = (arr[2].toLong() and 0xFFFFFFFFL) or ((arr[3].toLong() and 0xFFFFFFFFL) shl 32)
             val areaMm2 = arr[4].toDouble() / 100.0
             val bmp = Bitmap.createBitmap(arr, 5, w, w, h, Bitmap.Config.ARGB_8888)
             val meta = JSONObject(HalotNative.getLayerMetaJson(idx))
 
-            mainHandler.post {
+            postUi {
+                if (pendingDocLayerIdx.get() != idx) return@postUi
                 layerView.setImageBitmap(bmp)
                 layerInfoText.text = String.format(
                     Locale.US,
@@ -961,12 +1098,12 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         if (!docLoaded) return
         peakBtn.isEnabled = false
         peakBtn.text = "Scanning..."
-        bgExec.execute {
+        safeBg("PEAK-PEEL") {
             val r = JSONObject(HalotNative.scanPeakPeelJson())
-            mainHandler.post {
+            postUi {
                 peakBtn.isEnabled = true
                 peakBtn.text = "Find Peak Peel Layer"
-                if (!r.optBoolean("ok", false)) return@post
+                if (!r.optBoolean("ok", false)) return@postUi
                 val pIdx = r.optInt("peakLayer", 0)
                 layerSeek.progress = pIdx
                 AlertDialog.Builder(this)
@@ -991,21 +1128,23 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
 
     private fun savePatchedDoc() {
         if (!docLoaded) return
-        bgExec.execute {
-            val out = HalotNative.buildPatchedCxdlpv4(
-                patchExpEdit.text.toString().toFloatOrNull() ?: 2.0f,
-                patchBotExpEdit.text.toString().toFloatOrNull() ?: 25.0f,
-                patchLightOffEdit.text.toString().toFloatOrNull() ?: 1.5f,
-                patchLiftHEdit.text.toString().toFloatOrNull() ?: 5.0f,
-                patchLiftSpdEdit.text.toString().toFloatOrNull() ?: 120.0f,
-                patchRetSpdEdit.text.toString().toFloatOrNull() ?: 120.0f
-            )
-            mainHandler.post {
-                if (out == null) {
+        // Snapshot EditText fields safely ON THE MAIN UI THREAD before dispatching background work!
+        val nExp = patchExpEdit.text.toString().toFloatOrNull() ?: 2.0f
+        val bExp = patchBotExpEdit.text.toString().toFloatOrNull() ?: 25.0f
+        val loff = patchLightOffEdit.text.toString().toFloatOrNull() ?: 1.5f
+        val liftH = patchLiftHEdit.text.toString().toFloatOrNull() ?: 5.0f
+        val liftSpd = patchLiftSpdEdit.text.toString().toFloatOrNull() ?: 120.0f
+        val retSpd = patchRetSpdEdit.text.toString().toFloatOrNull() ?: 120.0f
+        val base = docFileName.removeSuffix(".cxdlpv4")
+
+        safeBg("PATCH-DOC") {
+            val staged = File(cacheDir, "staged_patched.cxdlpv4")
+            val ok = HalotNative.savePatchedCxdlpv4ToFile(staged.absolutePath, nExp, bExp, loff, liftH, liftSpd, retSpd)
+            postUi {
+                if (!ok || !staged.exists()) {
                     toast("Patch failed.")
                 } else {
-                    pendingPatchedBytes = out
-                    val base = docFileName.removeSuffix(".cxdlpv4")
+                    pendingPatchedFile = staged
                     createPatchLauncher.launch("${base}_patched.cxdlpv4")
                 }
             }
@@ -1021,14 +1160,15 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
             toast("Connect to your Halot R6 on the Printer tab first.")
             return
         }
-        bgExec.execute {
-            val raw = HalotNative.getLoadedRawBytes()
-            mainHandler.post {
-                if (raw == null || raw.isEmpty()) {
+        val fname = docFileName
+        safeBg("SEND-FILE") {
+            val totalSize = HalotNative.getLoadedFileSize()
+            postUi {
+                if (totalSize <= 0L) {
                     toast("No file bytes loaded.")
-                    return@post
+                    return@postUi
                 }
-                if (wifi.uploadCxdlpv4Bytes(docFileName, raw, startAfter)) {
+                if (wifi.uploadCxdlpv4FromNative(fname, totalSize, startAfter)) {
                     sendBtn.isEnabled = false
                     sendPrintBtn.isEnabled = false
                     cancelUploadBtn.isEnabled = true
@@ -1037,10 +1177,10 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
     }
 
-    // --- HalotWifiListener callbacks (marshalled onto UI thread) ---
+    // --- HalotWifiListener callbacks (marshalled onto UI thread with lifecycle guards) ---
 
     override fun onConnectionChanged(connected: Boolean, message: String) {
-        mainHandler.post {
+        postUi {
             if (!connected) {
                 liveParamsSyncedOnce = false
                 if (elapsedRunning && elapsedSegStartMs >= 0L) {
@@ -1060,7 +1200,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     override fun onTokenError(detail: String) {
-        mainHandler.post {
+        postUi {
             tokenErrorBanner.text = "TOKEN ERROR: $detail"
             tokenErrorBanner.visibility = View.VISIBLE
             pinEdit.background = roundBg("#2B1414", "#E55353")
@@ -1068,7 +1208,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     override fun onStatusUpdated(st: HalotPrinterStatus, history: List<TelemetrySample>) {
-        mainHandler.post {
+        postUi {
             lastPrinterStatus = st
             updateElapsedTimerFromStatus(st)
 
@@ -1168,14 +1308,14 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     override fun onFilesUpdated(files: List<PrinterFileEntry>) {
-        mainHandler.post {
+        postUi {
             filesContainer.removeAllViews()
             if (files.isEmpty()) {
                 filesContainer.addView(TextView(this).apply {
                     text = "No uploaded files tracked yet."
                     setTextColor(Color.parseColor("#9EB0C6"))
                 })
-                return@post
+                return@postUi
             }
             for (f in files) {
                 val row = LinearLayout(this).apply {
@@ -1200,7 +1340,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     override fun onUploadProgress(sent: Long, total: Long, label: String) {
-        mainHandler.post {
+        postUi {
             val pct = if (total > 0L) ((sent * 100L) / total).toInt().coerceIn(0, 100) else 0
             uploadBar.progress = pct
             uploadStatusText.text = label
@@ -1208,7 +1348,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     override fun onUploadFinished(ok: Boolean, message: String) {
-        mainHandler.post {
+        postUi {
             cancelUploadBtn.isEnabled = false
             updateControlStates(wifi.isConnected())
             uploadBar.progress = if (ok) 100 else 0
@@ -1218,21 +1358,26 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     }
 
     override fun onProtocolLog(direction: String, payload: String) {
-        mainHandler.post {
+        postUi {
             val line = "[${timeFmt.format(Date())}] [$direction] $payload"
             logLines.addLast(line)
             while (logLines.size > 220) logLines.removeFirst()
-            logText.text = logLines.joinToString("\n")
-            logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+            if (currentTab == 3) {
+                logDirty = false
+                logText.text = logLines.joinToString("\n")
+                logScroll.post { if (isUiAlive()) logScroll.fullScroll(View.FOCUS_DOWN) }
+            } else {
+                logDirty = true
+            }
         }
     }
 
     override fun onPrinterDiscovered(printer: DiscoveredPrinter) {
-        mainHandler.post { discoveredList.add(printer) }
+        postUi { discoveredList.add(printer) }
     }
 
     override fun onDiscoveryFinished(count: Int) {
-        mainHandler.post {
+        postUi {
             scanBtn.isEnabled = true
             scanBtn.text = "Scan WiFi"
             if (discoveredList.isEmpty()) {
@@ -1581,17 +1726,21 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         if (docLayerCount <= 0) return
         val fileSnapshot = docFileName
         val layerCountSnap = docLayerCount
-        bgExec.execute {
+        pendingLiveLayerIdx.set(targetIdx)
+        safeBg("LIVE-SLICE") {
+            if (pendingLiveLayerIdx.get() != targetIdx) return@safeBg
             val raw = HalotNative.renderLayerArgb(targetIdx, 420)
             val metaJson = HalotNative.getLayerMetaJson(targetIdx)
-            if (raw == null || raw.size <= 5) return@execute
+            if (raw == null || raw.size <= 5) return@safeBg
             val w = raw[0]
             val h = raw[1]
+            if (w <= 0 || h <= 0 || raw.size < 5 + w * h) return@safeBg
+            if (pendingLiveLayerIdx.get() != targetIdx) return@safeBg
             val areaMm2 = raw[4] / 100.0
             val bmp = Bitmap.createBitmap(raw, 5, w, w, h, Bitmap.Config.ARGB_8888)
             val meta = JSONObject(metaJson)
-            mainHandler.post {
-                if (!docLoaded || docFileName != fileSnapshot) return@post
+            postUi {
+                if (!docLoaded || docFileName != fileSnapshot || pendingLiveLayerIdx.get() != targetIdx) return@postUi
                 liveSliceView.setImageBitmap(bmp)
                 val zMm = meta.optDouble("zMm", 0.0)
                 val expS = meta.optDouble("exposureS", 0.0)
