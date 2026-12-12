@@ -129,6 +129,7 @@ bool Scene::remove_object(uint64_t id, bool push_undo) {
     }
 
     selected_ids_.erase(std::remove(selected_ids_.begin(), selected_ids_.end(), id), selected_ids_.end());
+    prune_empty_groups();
     sanitize_selection();
     if (selected_ids_.empty() && !objects_.empty()) {
         selected_id_ = objects_.back().id;
@@ -177,6 +178,7 @@ bool Scene::remove_selected(bool push_undo) {
     }
 
     selected_ids_.clear();
+    prune_empty_groups();
     selected_id_ = objects_.empty() ? 0 : objects_.back().id;
     if (selected_id_ != 0) selected_ids_.push_back(selected_id_);
     secondary_id_ = 0;
@@ -713,13 +715,315 @@ uint64_t Scene::paste(bool in_place) {
 }
 
 void Scene::clear_all(bool push_undo) {
-    if (objects_.empty()) return;
+    if (objects_.empty() && groups_.empty()) return;
     if (push_undo) push_undo_state("New Scene");
     objects_.clear();
+    groups_.clear();
     selected_ids_.clear();
     selected_id_ = 0;
     secondary_id_ = 0;
     update_memory_accounting();
+}
+
+// --- Scene Grouping & Inspector Item Ordering ---
+
+SceneGroup* Scene::find_group(uint64_t gid) {
+    if (gid == 0) return nullptr;
+    for (auto& g : groups_) {
+        if (g.id == gid) return &g;
+    }
+    return nullptr;
+}
+
+const SceneGroup* Scene::find_group(uint64_t gid) const {
+    if (gid == 0) return nullptr;
+    for (const auto& g : groups_) {
+        if (g.id == gid) return &g;
+    }
+    return nullptr;
+}
+
+std::vector<uint64_t> Scene::group_member_ids(uint64_t gid) const {
+    std::vector<uint64_t> out;
+    if (gid == 0) return out;
+    for (const auto& o : objects_) {
+        if (o.group_id == gid) out.push_back(o.id);
+    }
+    return out;
+}
+
+void Scene::prune_empty_groups() {
+    groups_.erase(
+        std::remove_if(groups_.begin(), groups_.end(), [&](const SceneGroup& g) {
+            for (const auto& o : objects_) {
+                if (o.group_id == g.id) return false;
+            }
+            return true;
+        }),
+        groups_.end());
+    for (auto& o : objects_) {
+        if (o.group_id != 0 && find_group(o.group_id) == nullptr) {
+            o.group_id = 0;
+        }
+    }
+}
+
+uint64_t Scene::group_selected(const std::string& name, bool push_undo) {
+    std::vector<uint64_t> ids;
+    for (uint64_t id : selected_ids_) {
+        if (find(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) {
+            ids.push_back(id);
+            if (const auto* sup = find_support_object_for(id)) {
+                if (std::find(ids.begin(), ids.end(), sup->id) == ids.end()) {
+                    ids.push_back(sup->id);
+                }
+            }
+        }
+    }
+    if (ids.empty() && selected_id_ != 0 && find(selected_id_)) {
+        ids.push_back(selected_id_);
+        if (const auto* sup = find_support_object_for(selected_id_)) {
+            ids.push_back(sup->id);
+        }
+    }
+    if (ids.empty()) return 0;
+
+    std::string grp_name = name;
+    if (grp_name.empty()) {
+        grp_name = "Group " + std::to_string(next_group_id_);
+    }
+
+    if (push_undo) push_undo_state("Group (" + grp_name + ")");
+
+    SceneGroup g;
+    g.id = next_group_id_++;
+    g.name = grp_name;
+    g.visible = true;
+    g.collapsed = false;
+    groups_.push_back(g);
+
+    for (uint64_t id : ids) {
+        if (auto* o = find(id)) {
+            o->group_id = g.id;
+        }
+    }
+    prune_empty_groups();
+    return g.id;
+}
+
+bool Scene::ungroup(uint64_t gid, bool push_undo) {
+    auto* grp = find_group(gid);
+    if (!grp) return false;
+    if (push_undo) push_undo_state("Ungroup " + grp->name);
+    for (auto& o : objects_) {
+        if (o.group_id == gid) o.group_id = 0;
+    }
+    groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
+                                 [gid](const SceneGroup& g) { return g.id == gid; }),
+                  groups_.end());
+    return true;
+}
+
+bool Scene::ungroup_selected(bool push_undo) {
+    std::vector<uint64_t> gids;
+    for (const auto* o : selected_objects()) {
+        if (o && o->group_id != 0 &&
+            std::find(gids.begin(), gids.end(), o->group_id) == gids.end()) {
+            gids.push_back(o->group_id);
+        }
+    }
+    if (gids.empty()) return false;
+    if (push_undo) push_undo_state("Ungroup (" + std::to_string(gids.size()) + ")");
+    for (uint64_t gid : gids) {
+        for (auto& o : objects_) {
+            if (o.group_id == gid) o.group_id = 0;
+        }
+        groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
+                                     [gid](const SceneGroup& g) { return g.id == gid; }),
+                      groups_.end());
+    }
+    return true;
+}
+
+bool Scene::assign_object_to_group(uint64_t obj_id, uint64_t target_group_id, bool push_undo) {
+    auto* obj = find(obj_id);
+    if (!obj) return false;
+    if (target_group_id != 0 && find_group(target_group_id) == nullptr) return false;
+    if (obj->group_id == target_group_id) return false;
+
+    if (push_undo) {
+        const auto* tgt = find_group(target_group_id);
+        push_undo_state(tgt ? ("Move " + obj->name + " to " + tgt->name)
+                            : ("Remove " + obj->name + " from Group"));
+    }
+    obj->group_id = target_group_id;
+    if (auto* sup = find_support_object_for(obj_id)) {
+        sup->group_id = target_group_id;
+    }
+    prune_empty_groups();
+    return true;
+}
+
+bool Scene::rename_group(uint64_t gid, const std::string& new_name, bool push_undo) {
+    auto* grp = find_group(gid);
+    if (!grp || new_name.empty() || grp->name == new_name) return false;
+    if (push_undo) push_undo_state("Rename Group " + grp->name);
+    grp->name = new_name;
+    return true;
+}
+
+bool Scene::set_group_visible(uint64_t gid, bool visible, bool push_undo) {
+    auto* grp = find_group(gid);
+    if (!grp) return false;
+    if (push_undo) push_undo_state(visible ? ("Show " + grp->name) : ("Hide " + grp->name));
+    grp->visible = visible;
+    for (auto& o : objects_) {
+        if (o.group_id == gid) o.visible = visible;
+    }
+    return true;
+}
+
+void Scene::select_group(uint64_t gid, bool additive) {
+    std::vector<uint64_t> members = group_member_ids(gid);
+    if (members.empty()) return;
+    uint64_t primary = members.front();
+    for (uint64_t id : members) {
+        if (const auto* o = find(id); o && !o->is_support_mesh) {
+            primary = id;
+            break;
+        }
+    }
+    if (additive) {
+        std::vector<uint64_t> merged = selected_ids_;
+        for (uint64_t id : members) {
+            if (std::find(merged.begin(), merged.end(), id) == merged.end()) {
+                merged.push_back(id);
+            }
+        }
+        set_selected_ids(merged, primary);
+    } else {
+        set_selected_ids(members, primary);
+    }
+}
+
+bool Scene::move_object_in_order(uint64_t obj_id, int delta, bool push_undo) {
+    if (delta == 0) return false;
+    std::size_t idx = objects_.size();
+    for (std::size_t i = 0; i < objects_.size(); ++i) {
+        if (objects_[i].id == obj_id) { idx = i; break; }
+    }
+    if (idx >= objects_.size()) return false;
+
+    const uint64_t gid = objects_[idx].group_id;
+    // Find nearest sibling in the same group (or top-level if gid == 0) in direction of delta
+    std::size_t swap_idx = objects_.size();
+    if (delta < 0) {
+        for (std::size_t i = idx; i > 0; --i) {
+            if (objects_[i - 1].group_id == gid) { swap_idx = i - 1; break; }
+        }
+    } else {
+        for (std::size_t i = idx + 1; i < objects_.size(); ++i) {
+            if (objects_[i].group_id == gid) { swap_idx = i; break; }
+        }
+    }
+    if (swap_idx >= objects_.size()) return false;
+
+    if (push_undo) push_undo_state(delta < 0 ? ("Move " + objects_[idx].name + " Up")
+                                             : ("Move " + objects_[idx].name + " Down"));
+    std::swap(objects_[idx], objects_[swap_idx]);
+    return true;
+}
+
+bool Scene::move_group_in_order(uint64_t gid, int delta, bool push_undo) {
+    if (delta == 0 || groups_.size() < 2) return false;
+    std::size_t idx = groups_.size();
+    for (std::size_t i = 0; i < groups_.size(); ++i) {
+        if (groups_[i].id == gid) { idx = i; break; }
+    }
+    if (idx >= groups_.size()) return false;
+    int target = static_cast<int>(idx) + (delta < 0 ? -1 : 1);
+    if (target < 0 || target >= static_cast<int>(groups_.size())) return false;
+
+    if (push_undo) push_undo_state(delta < 0 ? ("Move " + groups_[idx].name + " Up")
+                                             : ("Move " + groups_[idx].name + " Down"));
+    std::swap(groups_[idx], groups_[static_cast<std::size_t>(target)]);
+    return true;
+}
+
+bool Scene::reorder_from_outliner(
+    const std::vector<uint64_t>& ordered_object_ids,
+    const std::vector<std::pair<uint64_t, uint64_t>>& object_group_assignments,
+    const std::vector<uint64_t>& ordered_group_ids,
+    bool push_undo)
+{
+    if (ordered_object_ids.empty() && ordered_group_ids.empty()) return false;
+
+    // Verify something actually changed before pushing an undo snapshot
+    bool changed = false;
+    if (ordered_group_ids.size() == groups_.size()) {
+        for (std::size_t i = 0; i < groups_.size(); ++i) {
+            if (groups_[i].id != ordered_group_ids[i]) { changed = true; break; }
+        }
+    }
+    if (!changed && ordered_object_ids.size() == objects_.size()) {
+        for (std::size_t i = 0; i < objects_.size(); ++i) {
+            if (objects_[i].id != ordered_object_ids[i]) { changed = true; break; }
+        }
+    }
+    if (!changed) {
+        for (const auto& [oid, gid] : object_group_assignments) {
+            if (const auto* o = find(oid); o && o->group_id != gid) { changed = true; break; }
+        }
+    }
+    if (!changed) return false;
+
+    if (push_undo) push_undo_state("Reorder Scene Inspector");
+
+    // 1. Reorder groups_ preserving any unmentioned groups at the end
+    std::vector<SceneGroup> new_groups;
+    new_groups.reserve(groups_.size());
+    for (uint64_t gid : ordered_group_ids) {
+        if (const auto* g = find_group(gid)) {
+            if (std::find_if(new_groups.begin(), new_groups.end(),
+                             [gid](const SceneGroup& x) { return x.id == gid; }) == new_groups.end()) {
+                new_groups.push_back(*g);
+            }
+        }
+    }
+    for (const auto& g : groups_) {
+        if (std::find_if(new_groups.begin(), new_groups.end(),
+                         [&](const SceneGroup& x) { return x.id == g.id; }) == new_groups.end()) {
+            new_groups.push_back(g);
+        }
+    }
+    groups_ = std::move(new_groups);
+
+    // 2. Reorder objects_ by moving existing SceneObjects into new_objects
+    std::vector<SceneObject> new_objects;
+    new_objects.reserve(objects_.size());
+    std::vector<bool> taken(objects_.size(), false);
+    for (uint64_t oid : ordered_object_ids) {
+        for (std::size_t i = 0; i < objects_.size(); ++i) {
+            if (!taken[i] && objects_[i].id == oid) {
+                taken[i] = true;
+                new_objects.push_back(std::move(objects_[i]));
+                break;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < objects_.size(); ++i) {
+        if (!taken[i]) new_objects.push_back(std::move(objects_[i]));
+    }
+    objects_ = std::move(new_objects);
+
+    // 3. Apply group memberships
+    for (const auto& [oid, gid] : object_group_assignments) {
+        if (auto* o = find(oid)) {
+            o->group_id = (gid == 0 || find_group(gid) != nullptr) ? gid : 0;
+        }
+    }
+    prune_empty_groups();
+    return true;
 }
 
 SceneObject* Scene::find(uint64_t id) {
@@ -1073,6 +1377,7 @@ SceneObject* Scene::sync_support_mesh_for(uint64_t model_id, const SupportSettin
     sup_obj.color = {0.26f, 0.80f, 0.64f}; // Chitubox emerald/teal support tint
     sup_obj.is_support_mesh = true;
     sup_obj.support_parent_id = model_id;
+    sup_obj.group_id = model->group_id;
     sup_obj.locked = true; // Prevent accidental gizmo drag on support mesh independently
     objects_.push_back(std::move(sup_obj));
     update_memory_accounting();
@@ -1273,6 +1578,7 @@ Scene::Snapshot Scene::capture_snapshot(const std::string& label) const {
     Snapshot s;
     s.label = label;
     s.objects = objects_;
+    s.groups = groups_;
     s.selected_id = selected_id_;
     s.secondary_id = secondary_id_;
     s.selected_ids = selected_ids_;
@@ -1284,6 +1590,7 @@ Scene::Snapshot Scene::capture_snapshot(const std::string& label) const {
 
 void Scene::restore_snapshot(const Snapshot& snap) {
     objects_ = snap.objects;
+    groups_ = snap.groups;
     for (auto& o : objects_) o.mesh.mark_dirty();
     selected_id_ = snap.selected_id;
     secondary_id_ = snap.secondary_id;

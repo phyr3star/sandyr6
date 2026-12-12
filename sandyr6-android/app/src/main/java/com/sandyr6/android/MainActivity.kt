@@ -338,7 +338,21 @@ class MainActivity : AppCompatActivity() {
         ))
         col.addView(autoCard)
 
-        val outCard = UiKit.makeCard(this, "Scene Outliner (Tap Select | [B] CSG | Eye | Del)")
+        val outCard = UiKit.makeCard(this, "Scene Outliner (Tap: Sel | Hold: Multi | ↑↓ Move | Groups)")
+        outCard.addView(UiKit.makeRow(this, 6,
+            UiKit.makeBtn(this, "Group Sel", "#2B5D8C") {
+                val gid = NativeEngine.nativeGroupSelected("")
+                glView.requestRender()
+                refreshSceneUi()
+                toast(if (gid > 0L) "Grouped selected objects." else "Select one or more objects first.")
+            },
+            UiKit.makeBtn(this, "Ungroup Sel", "#3B4657") {
+                val ok = NativeEngine.nativeUngroupSelected()
+                glView.requestRender()
+                refreshSceneUi()
+                toast(if (ok) "Ungrouped selected items." else "Selection is not in a group.")
+            }
+        ))
         outlinerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         outCard.addView(outlinerContainer)
         col.addView(outCard)
@@ -717,6 +731,7 @@ class MainActivity : AppCompatActivity() {
         statusBar.text = NativeEngine.nativeGetStatusSummary()
         val json = try { JSONObject(NativeEngine.nativeGetSceneObjectsJson()) } catch (_: Exception) { return }
         val arr = json.optJSONArray("objects") ?: return
+        val groupsArr = json.optJSONArray("groups")
 
         outlinerContainer.removeAllViews()
         if (arr.length() == 0) {
@@ -728,18 +743,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val allObjects = ArrayList<JSONObject>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val id = o.optLong("id")
-            val name = o.optString("name")
-            val tris = o.optInt("tris")
-            val vis = o.optBoolean("visible", true)
-            val isPri = o.optBoolean("isPrimary", false)
-            val isSec = o.optBoolean("isSecondary", false)
-            val isSel = o.optBoolean("selected", false)
-            val pins = o.optInt("pinCount", 0)
-
-            if (isPri) {
+            allObjects.add(o)
+            if (o.optBoolean("isPrimary", false)) {
                 posXEd.setText(String.format(Locale.US, "%.2f", o.optDouble("posX")))
                 posYEd.setText(String.format(Locale.US, "%.2f", o.optDouble("posY")))
                 posZEd.setText(String.format(Locale.US, "%.2f", o.optDouble("posZ")))
@@ -750,6 +758,17 @@ class MainActivity : AppCompatActivity() {
                 sclYEd.setText(String.format(Locale.US, "%.2f", o.optDouble("scaleY")))
                 sclZEd.setText(String.format(Locale.US, "%.2f", o.optDouble("scaleZ")))
             }
+        }
+
+        fun addObjectRow(o: JSONObject, indentDp: Int) {
+            val id = o.optLong("id")
+            val name = o.optString("name")
+            val tris = o.optInt("tris")
+            val vis = o.optBoolean("visible", true)
+            val isPri = o.optBoolean("isPrimary", false)
+            val isSec = o.optBoolean("isSecondary", false)
+            val isSel = o.optBoolean("selected", false)
+            val pins = o.optInt("pinCount", 0)
 
             val rowBg = when {
                 isPri -> "#223A54"
@@ -772,9 +791,19 @@ class MainActivity : AppCompatActivity() {
             val pinSuffix = if (pins > 0) " • ${pins}p" else ""
             val lbl = TextView(this).apply {
                 text = "$tag$name\n${tris} tris (${String.format(Locale.US, "%.1fx%.1fx%.1f", o.optDouble("sizeX"), o.optDouble("sizeY"), o.optDouble("sizeZ"))} mm$pinSuffix)"
-                textSize = 11.5f
+                textSize = 11.2f
                 setTextColor(if (vis) Color.parseColor("#E6EDF7") else Color.parseColor("#738194"))
                 setOnClickListener { runNative { NativeEngine.nativeSelectObject(id, false) } }
+                setOnLongClickListener {
+                    runNative { NativeEngine.nativeToggleSelectObject(id) }
+                    true
+                }
+            }
+            val btnUp = UiKit.makeBtn(this, "↑", "#2A3342") {
+                runNative { NativeEngine.nativeMoveObjectOrder(id, -1) }
+            }
+            val btnDn = UiKit.makeBtn(this, "↓", "#2A3342") {
+                runNative { NativeEngine.nativeMoveObjectOrder(id, +1) }
             }
             val btnB = UiKit.makeBtn(this, "B", if (isSec) "#2A7A7A" else "#293240") {
                 runNative { NativeEngine.nativeSelectObject(id, true) }
@@ -786,12 +815,74 @@ class MainActivity : AppCompatActivity() {
                 runNative { NativeEngine.nativeDeleteObject(id) }
             }
             row.addView(lbl, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(btnB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 3) })
-            row.addView(btnEye, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 3) })
-            row.addView(btnDel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 3) })
+            row.addView(btnUp, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+            row.addView(btnDn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+            row.addView(btnB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+            row.addView(btnEye, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+            row.addView(btnDel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
             outlinerContainer.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = UiKit.dp(this@MainActivity, indentDp)
                 bottomMargin = UiKit.dp(this@MainActivity, 4)
             })
+        }
+
+        val renderedGroupIds = HashSet<Long>()
+        if (groupsArr != null) {
+            for (gIdx in 0 until groupsArr.length()) {
+                val g = groupsArr.getJSONObject(gIdx)
+                val gid = g.optLong("id")
+                val gname = g.optString("name")
+                val gvis = g.optBoolean("visible", true)
+                val gcount = g.optInt("count", 0)
+                renderedGroupIds.add(gid)
+
+                val grow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = UiKit.roundBg(this@MainActivity, "#1A2B42", "#3B6A9C")
+                    setPadding(UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 5), UiKit.dp(this@MainActivity, 5), UiKit.dp(this@MainActivity, 5))
+                }
+                val glbl = TextView(this).apply {
+                    text = "▣ $gname ($gcount)"
+                    textSize = 11.8f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(if (gvis) Color.parseColor("#93C5FD") else Color.parseColor("#6B7D96"))
+                    setOnClickListener { runNative { NativeEngine.nativeSelectGroup(gid, false) } }
+                }
+                val gUp = UiKit.makeBtn(this, "↑", "#273A54") {
+                    runNative { NativeEngine.nativeMoveGroupOrder(gid, -1) }
+                }
+                val gDn = UiKit.makeBtn(this, "↓", "#273A54") {
+                    runNative { NativeEngine.nativeMoveGroupOrder(gid, +1) }
+                }
+                val gEye = UiKit.makeBtn(this, if (gvis) "On" else "Off", if (gvis) "#2B5A42" else "#383F4B") {
+                    runNative { NativeEngine.nativeSetGroupVisible(gid, !gvis) }
+                }
+                val gUng = UiKit.makeBtn(this, "Ungrp", "#5C3D3D") {
+                    runNative { NativeEngine.nativeUngroup(gid) }
+                }
+                grow.addView(glbl, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                grow.addView(gUp, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+                grow.addView(gDn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+                grow.addView(gEye, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+                grow.addView(gUng, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiKit.dp(this@MainActivity, 2) })
+                outlinerContainer.addView(grow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = UiKit.dp(this@MainActivity, 3)
+                })
+
+                for (o in allObjects) {
+                    if (o.optLong("groupId", 0L) == gid) {
+                        addObjectRow(o, 14)
+                    }
+                }
+            }
+        }
+
+        for (o in allObjects) {
+            val gid = o.optLong("groupId", 0L)
+            if (gid == 0L || !renderedGroupIds.contains(gid)) {
+                addObjectRow(o, 0)
+            }
         }
     }
 

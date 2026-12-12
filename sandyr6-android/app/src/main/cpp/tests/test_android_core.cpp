@@ -170,6 +170,20 @@ int main() {
     auto ur2 = simulate_uv_light_source(uv_tor, uv_xf, u_tt, 1);
     CHECK(ur1.valid && ur2.valid && ur2.shadowed_area_pct < ur1.shadowed_area_pct);
 
+    // Scene Outliner Grouping & Reordering (with Undo/Redo)
+    Scene gsc;
+    uint64_t ga = gsc.add_object("Part A", make_box(10, 10, 10), false);
+    uint64_t gb = gsc.add_object("Part B", make_cylinder(4, 10, 12), false);
+    uint64_t gc = gsc.add_object("Part C", make_sphere(5, 8, 12), false);
+    gsc.set_selected_ids({ga, gb}, ga);
+    uint64_t gid = gsc.group_selected("Kit", true);
+    CHECK(gid != 0 && gsc.groups().size() == 1 && gsc.group_member_ids(gid).size() == 2);
+    CHECK(gsc.move_object_in_order(gb, -1, true));
+    CHECK(gsc.group_member_ids(gid)[0] == gb);
+    CHECK(gsc.set_group_visible(gid, false, false) && !gsc.find(ga)->visible && !gsc.find(gb)->visible && gsc.find(gc)->visible);
+    CHECK(gsc.ungroup(gid, true) && gsc.groups().empty());
+    CHECK(gsc.undo() && gsc.groups().size() == 1);
+
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;
 }

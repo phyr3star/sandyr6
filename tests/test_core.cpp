@@ -1781,6 +1781,81 @@ void test_uv_light_source_simulator() {
               << r_tt.effective_diy_uv_mw_cm2 << " mW/cm^2)\n";
 }
 
+void test_scene_grouping_and_reordering() {
+    Scene sc;
+    uint64_t a = sc.add_object("Alpha", make_box(10, 10, 10), false);
+    uint64_t b = sc.add_object("Beta", make_cylinder(5, 12, 16), false);
+    uint64_t c = sc.add_object("Gamma", make_sphere(6, 10, 16), false);
+    uint64_t d = sc.add_object("Delta", make_cone(6, 0, 12, 16), false);
+
+    // 1. Group selected objects (Alpha + Beta -> Group 1)
+    sc.set_selected_ids({a, b}, a);
+    uint64_t g1 = sc.group_selected("Assembly A", true);
+    CHECK(g1 != 0);
+    CHECK(sc.groups().size() == 1);
+    CHECK(sc.find_group(g1) != nullptr && sc.find_group(g1)->name == "Assembly A");
+    CHECK(sc.find(a)->group_id == g1 && sc.find(b)->group_id == g1 && sc.find(c)->group_id == 0);
+    CHECK(sc.group_member_ids(g1).size() == 2);
+
+    // 2. Rename group, toggle visibility, and select entire group
+    CHECK(sc.rename_group(g1, "Upper Housing", true));
+    CHECK(sc.find_group(g1)->name == "Upper Housing");
+    CHECK(sc.set_group_visible(g1, false, false));
+    CHECK(!sc.find(a)->visible && !sc.find(b)->visible && sc.find(c)->visible);
+    CHECK(sc.set_group_visible(g1, true, false));
+    CHECK(sc.find(a)->visible && sc.find(b)->visible);
+
+    sc.set_selected(c);
+    sc.select_group(g1, false);
+    CHECK(sc.selection_count() == 2 && sc.is_selected(a) && sc.is_selected(b) && !sc.is_selected(c));
+
+    // 3. Create second group (Gamma + Delta -> Group 2) and reorder groups
+    sc.set_selected_ids({c, d}, c);
+    uint64_t g2 = sc.group_selected("Lower Housing", true);
+    CHECK(g2 != 0 && sc.groups().size() == 2);
+    CHECK(sc.groups()[0].id == g1 && sc.groups()[1].id == g2);
+
+    CHECK(sc.move_group_in_order(g2, -1, true));
+    CHECK(sc.groups()[0].id == g2 && sc.groups()[1].id == g1);
+    CHECK(sc.move_group_in_order(g2, +1, true));
+    CHECK(sc.groups()[0].id == g1 && sc.groups()[1].id == g2);
+
+    // 4. Move object inside its group (Beta above Alpha)
+    CHECK(sc.move_object_in_order(b, -1, true));
+    auto g1_mems = sc.group_member_ids(g1);
+    CHECK(g1_mems.size() == 2 && g1_mems[0] == b && g1_mems[1] == a);
+
+    // 5. Drag-and-drop reorder_from_outliner: move Delta into g1 and Gamma to ungrouped (prunes empty g2!)
+    CHECK(sc.reorder_from_outliner(
+        {a, d, b, c},
+        {{a, g1}, {d, g1}, {b, g1}, {c, 0}},
+        {g1, g2},
+        true));
+    CHECK(sc.groups().size() == 1); // g2 became empty and was pruned
+    CHECK(sc.find(d)->group_id == g1 && sc.find(c)->group_id == 0);
+    auto g1_after = sc.group_member_ids(g1);
+    CHECK(g1_after.size() == 3 && g1_after[0] == a && g1_after[1] == d && g1_after[2] == b);
+
+    // 6. Undo restores g2 and prior order cleanly; Redo re-applies drag-and-drop
+    CHECK(sc.undo());
+    CHECK(sc.groups().size() == 2 && sc.find(d)->group_id == g2 && sc.find(c)->group_id == g2);
+    CHECK(sc.redo());
+    CHECK(sc.groups().size() == 1 && sc.find(d)->group_id == g1 && sc.find(c)->group_id == 0);
+
+    // 7. Assign object out of group & ungroup selected
+    CHECK(sc.assign_object_to_group(d, 0, true));
+    CHECK(sc.find(d)->group_id == 0 && sc.group_member_ids(g1).size() == 2);
+    sc.select_group(g1, false);
+    CHECK(sc.ungroup_selected(true));
+    CHECK(sc.groups().empty() && sc.find(a)->group_id == 0 && sc.find(b)->group_id == 0);
+
+    // Undo restores the ungrouped group
+    CHECK(sc.undo());
+    CHECK(sc.groups().size() == 1 && sc.find(a)->group_id == g1 && sc.find(b)->group_id == g1);
+
+    std::cout << "[PASS] Scene Outliner grouping, reordering, drag-drop reassignment & undo/redo\n";
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -1806,6 +1881,7 @@ int main() {
     test_structural_thickness_and_load_capacity();
     test_post_cure_time_engine();
     test_uv_light_source_simulator();
+    test_scene_grouping_and_reordering();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }

@@ -14,14 +14,26 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
-#include <QListWidget>
 #include <QMainWindow>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
+#include <QTreeWidget>
 
 namespace sandyr6 {
+
+class OutlinerTreeWidget : public QTreeWidget {
+    Q_OBJECT
+public:
+    explicit OutlinerTreeWidget(QWidget* parent = nullptr);
+
+signals:
+    void items_reordered();
+
+protected:
+    void dropEvent(QDropEvent* event) override;
+};
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -80,6 +92,10 @@ private slots:
     void on_auto_copy();
     void on_delete();
     void on_rename_selected();
+    void on_group_selected();
+    void on_ungroup_selected();
+    void on_move_outliner_up();
+    void on_move_outliner_down();
     void on_change_color();
     void on_drop_to_plate();
     void on_apply_transform();
@@ -141,7 +157,11 @@ private slots:
     void on_transform_spin_edited();
     void on_size_mm_spin_edited();
     void on_outliner_selection_changed();
-    void on_outliner_item_changed(QListWidgetItem* item);
+    void on_outliner_item_changed(QTreeWidgetItem* item, int column);
+    void on_outliner_reordered();
+    void on_outliner_context_menu(const QPoint& pos);
+    void on_outliner_item_expanded(QTreeWidgetItem* item);
+    void on_outliner_item_collapsed(QTreeWidgetItem* item);
     void update_hardware_monitor();
 
 private:
@@ -168,7 +188,7 @@ private:
     ViewportWidget* viewport_ = nullptr;
 
     // Outliner & new primitive size widgets
-    QListWidget* outliner_list_ = nullptr;
+    OutlinerTreeWidget* outliner_tree_ = nullptr;
     QDoubleSpinBox* new_x_mm_ = nullptr;
     QDoubleSpinBox* new_y_mm_ = nullptr;
     QDoubleSpinBox* new_z_mm_ = nullptr;

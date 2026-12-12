@@ -26,6 +26,7 @@ struct SceneObject {
     std::array<float, 3> color{0.34f, 0.65f, 0.90f};
     bool visible = true;
     bool locked = false;
+    uint64_t group_id = 0; // 0 = top-level ungrouped; >0 = member of SceneGroup::id
 
     // Resin support linkage (Chitubox-style per-model support pins + generated support mesh)
     bool is_support_mesh = false;
@@ -48,6 +49,13 @@ struct SceneObject {
     uint64_t memory_bytes() const {
         return mesh.memory_bytes() + sizeof(SceneObject) + support_pins.capacity() * sizeof(SupportPin);
     }
+};
+
+struct SceneGroup {
+    uint64_t id = 0;
+    std::string name;
+    bool visible = true;
+    bool collapsed = false;
 };
 
 struct ScenePickResult {
@@ -119,6 +127,27 @@ public:
     const std::vector<SceneObject>& objects() const { return objects_; }
     std::vector<SceneObject>& objects() { return objects_; }
 
+    // Scene Grouping & Inspector Ordering API (non-destructive groups + reorder/drag-drop)
+    const std::vector<SceneGroup>& groups() const { return groups_; }
+    std::vector<SceneGroup>& groups() { return groups_; }
+    SceneGroup* find_group(uint64_t gid);
+    const SceneGroup* find_group(uint64_t gid) const;
+    std::vector<uint64_t> group_member_ids(uint64_t gid) const;
+    uint64_t group_selected(const std::string& name = "", bool push_undo = true);
+    bool ungroup(uint64_t gid, bool push_undo = true);
+    bool ungroup_selected(bool push_undo = true);
+    bool assign_object_to_group(uint64_t obj_id, uint64_t target_group_id, bool push_undo = true);
+    bool rename_group(uint64_t gid, const std::string& new_name, bool push_undo = true);
+    bool set_group_visible(uint64_t gid, bool visible, bool push_undo = false);
+    void select_group(uint64_t gid, bool additive = false);
+    bool move_object_in_order(uint64_t obj_id, int delta, bool push_undo = true);
+    bool move_group_in_order(uint64_t gid, int delta, bool push_undo = true);
+    bool reorder_from_outliner(const std::vector<uint64_t>& ordered_object_ids,
+                               const std::vector<std::pair<uint64_t, uint64_t>>& object_group_assignments,
+                               const std::vector<uint64_t>& ordered_group_ids,
+                               bool push_undo = true);
+    void prune_empty_groups();
+
     // Single & Multi-Selection API
     uint64_t selected_id() const { return selected_id_; }
     uint64_t secondary_id() const { return secondary_id_; }
@@ -180,6 +209,7 @@ private:
     struct Snapshot {
         std::string label;
         std::vector<SceneObject> objects;
+        std::vector<SceneGroup> groups;
         uint64_t selected_id = 0;
         uint64_t secondary_id = 0;
         std::vector<uint64_t> selected_ids;
@@ -192,7 +222,9 @@ private:
     void sanitize_selection();
 
     std::vector<SceneObject> objects_;
+    std::vector<SceneGroup> groups_;
     uint64_t next_id_ = 1;
+    uint64_t next_group_id_ = 1;
     uint64_t next_pin_id_ = 1;
     uint64_t selected_id_ = 0;
     uint64_t secondary_id_ = 0;

@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QDropEvent>
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -23,6 +24,7 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QInputDialog>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMetaObject>
@@ -36,11 +38,15 @@
 #include <QVBoxLayout>
 
 #include <atomic>
+#include <functional>
 #include <thread>
 
 namespace sandyr6 {
 
 namespace {
+constexpr int kOutlinerRoleId = Qt::UserRole;
+constexpr int kOutlinerRoleIsGroup = Qt::UserRole + 1;
+
 QDoubleSpinBox* make_spin(double min_v, double max_v, double step, int decimals, const QString& suffix = "") {
     auto* sp = new QDoubleSpinBox();
     sp->setRange(min_v, max_v);
@@ -51,6 +57,24 @@ QDoubleSpinBox* make_spin(double min_v, double max_v, double step, int decimals,
     return sp;
 }
 } // namespace
+
+OutlinerTreeWidget::OutlinerTreeWidget(QWidget* parent) : QTreeWidget(parent) {
+    setHeaderHidden(true);
+    setSelectionMode(QAbstractItemView::ExtendedSelection);
+    setDragEnabled(true);
+    setAcceptDrops(true);
+    setDropIndicatorShown(true);
+    setDragDropMode(QAbstractItemView::InternalMove);
+    setDefaultDropAction(Qt::MoveAction);
+    setIndentation(16);
+    setRootIsDecorated(true);
+    setContextMenuPolicy(Qt::CustomContextMenu);
+}
+
+void OutlinerTreeWidget::dropEvent(QDropEvent* event) {
+    QTreeWidget::dropEvent(event);
+    QTimer::singleShot(0, this, [this]() { emit items_reordered(); });
+}
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), cpu_info_(detect_cpu_info())
@@ -142,13 +166,13 @@ void MainWindow::setup_dark_theme() {
         QPushButton:pressed {
             background-color: #25486b;
         }
-        QDoubleSpinBox, QSpinBox, QComboBox, QListWidget {
+        QDoubleSpinBox, QSpinBox, QComboBox, QListWidget, QTreeWidget {
             background-color: #15181d;
             border: 1px solid #343c4a;
             border-radius: 3px;
             padding: 3px;
         }
-        QListWidget::item:selected {
+        QListWidget::item:selected, QTreeWidget::item:selected {
             background-color: #2b547e;
         }
         QTabWidget::pane {
@@ -218,6 +242,9 @@ void MainWindow::setup_menus_and_toolbar() {
     m_edit->addAction("Auto Copy / Fill Build Plate...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D), this, &MainWindow::on_auto_copy);
     m_edit->addAction("Delete Selected", QKeySequence::Delete, this, &MainWindow::on_delete);
     m_edit->addAction("Rename Selected...", QKeySequence(Qt::Key_F2), this, &MainWindow::on_rename_selected);
+    m_edit->addSeparator();
+    m_edit->addAction("Group Selected", QKeySequence(Qt::CTRL | Qt::Key_G), this, &MainWindow::on_group_selected);
+    m_edit->addAction("Ungroup Selected", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G), this, &MainWindow::on_ungroup_selected);
     m_edit->addSeparator();
     m_edit->addAction("Drop Selected to Build Plate (Z=0)", this, &MainWindow::on_drop_to_plate);
     m_edit->addAction("Apply / Bake Transform (AVX)", this, &MainWindow::on_apply_transform);
@@ -404,13 +431,17 @@ void MainWindow::setup_docks() {
     prim_v->addLayout(prim_grid);
     left_lay->addWidget(prim_box);
 
-    auto* out_box = new QGroupBox("Scene Outliner (Ctrl/Shift: Multi-Select)");
+    auto* out_box = new QGroupBox("Scene Outliner (Drag: Move / Group)");
     auto* out_lay = new QVBoxLayout(out_box);
-    outliner_list_ = new QListWidget();
-    outliner_list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    connect(outliner_list_, &QListWidget::itemSelectionChanged, this, &MainWindow::on_outliner_selection_changed);
-    connect(outliner_list_, &QListWidget::itemChanged, this, &MainWindow::on_outliner_item_changed);
-    out_lay->addWidget(outliner_list_);
+    outliner_tree_ = new OutlinerTreeWidget();
+    outliner_tree_->setToolTip("Drag items to reorder or drop onto a group.\nClick a group to select all members. Right-click for group actions.");
+    connect(outliner_tree_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::on_outliner_selection_changed);
+    connect(outliner_tree_, &QTreeWidget::itemChanged, this, &MainWindow::on_outliner_item_changed);
+    connect(outliner_tree_, &OutlinerTreeWidget::items_reordered, this, &MainWindow::on_outliner_reordered);
+    connect(outliner_tree_, &QWidget::customContextMenuRequested, this, &MainWindow::on_outliner_context_menu);
+    connect(outliner_tree_, &QTreeWidget::itemExpanded, this, &MainWindow::on_outliner_item_expanded);
+    connect(outliner_tree_, &QTreeWidget::itemCollapsed, this, &MainWindow::on_outliner_item_collapsed);
+    out_lay->addWidget(outliner_tree_);
 
     auto* out_btns = new QHBoxLayout();
     auto* b_cpy = new QPushButton("Copy");
@@ -429,6 +460,25 @@ void MainWindow::setup_docks() {
     out_btns->addWidget(b_ren);
     out_btns->addWidget(b_del);
     out_lay->addLayout(out_btns);
+
+    auto* out_grp_btns = new QHBoxLayout();
+    auto* b_grp = new QPushButton("Group");
+    auto* b_ung = new QPushButton("Ungroup");
+    auto* b_up  = new QPushButton("↑ Up");
+    auto* b_dn  = new QPushButton("↓ Down");
+    b_grp->setToolTip("Group selected objects together (Ctrl+G)");
+    b_ung->setToolTip("Ungroup selected group or objects (Ctrl+Shift+G)");
+    b_up->setToolTip("Move selected item or group up in the Scene Outliner");
+    b_dn->setToolTip("Move selected item or group down in the Scene Outliner");
+    connect(b_grp, &QPushButton::clicked, this, &MainWindow::on_group_selected);
+    connect(b_ung, &QPushButton::clicked, this, &MainWindow::on_ungroup_selected);
+    connect(b_up,  &QPushButton::clicked, this, &MainWindow::on_move_outliner_up);
+    connect(b_dn,  &QPushButton::clicked, this, &MainWindow::on_move_outliner_down);
+    out_grp_btns->addWidget(b_grp);
+    out_grp_btns->addWidget(b_ung);
+    out_grp_btns->addWidget(b_up);
+    out_grp_btns->addWidget(b_dn);
+    out_lay->addLayout(out_grp_btns);
 
     left_lay->addWidget(out_box, 1);
     left_dock->setWidget(left_w);
@@ -3255,6 +3305,25 @@ void MainWindow::on_delete() {
 }
 
 void MainWindow::on_rename_selected() {
+    // If a Group header is currently focused in the Outliner, rename the group
+    if (outliner_tree_) {
+        if (QTreeWidgetItem* cur = outliner_tree_->currentItem();
+            cur && cur->isSelected() && cur->data(0, kOutlinerRoleIsGroup).toBool()) {
+            uint64_t gid = static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong());
+            if (const SceneGroup* g = scene_.find_group(gid)) {
+                bool ok = false;
+                QString next = QInputDialog::getText(this, "Rename Group", "Group Name:", QLineEdit::Normal,
+                                                     QString::fromStdString(g->name), &ok);
+                if (ok && !next.trimmed().isEmpty()) {
+                    scene_.rename_group(gid, next.trimmed().toStdString(), true);
+                    refresh_all_ui();
+                    statusBar()->showMessage("Renamed group to '" + next.trimmed() + "'.", 3000);
+                }
+                return;
+            }
+        }
+    }
+
     auto* o = scene_.selected();
     if (!o) return;
     bool ok = false;
@@ -3264,6 +3333,108 @@ void MainWindow::on_rename_selected() {
         scene_.push_undo_state("Rename " + o->name);
         o->name = next.trimmed().toStdString();
         refresh_all_ui();
+    }
+}
+
+void MainWindow::on_group_selected() {
+    if (scene_.selection_count() == 0) {
+        statusBar()->showMessage("Select one or more objects first to create a group.", 3500);
+        return;
+    }
+    uint64_t gid = scene_.group_selected("", true);
+    if (gid == 0) return;
+    refresh_all_ui();
+    if (const SceneGroup* g = scene_.find_group(gid)) {
+        statusBar()->showMessage(
+            QString("Created group '%1' with %2 item(s).")
+                .arg(QString::fromStdString(g->name))
+                .arg(scene_.group_member_ids(gid).size()),
+            4000);
+    }
+}
+
+void MainWindow::on_ungroup_selected() {
+    // If a Group header is focused in the Outliner, ungroup it directly
+    if (outliner_tree_) {
+        if (QTreeWidgetItem* cur = outliner_tree_->currentItem();
+            cur && cur->isSelected() && cur->data(0, kOutlinerRoleIsGroup).toBool()) {
+            uint64_t gid = static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong());
+            if (scene_.ungroup(gid, true)) {
+                refresh_all_ui();
+                statusBar()->showMessage("Ungrouped items.", 3500);
+                return;
+            }
+        }
+    }
+    if (scene_.ungroup_selected(true)) {
+        refresh_all_ui();
+        statusBar()->showMessage("Ungrouped selected items.", 3500);
+    } else {
+        statusBar()->showMessage("Selected items are not in a group.", 3000);
+    }
+}
+
+void MainWindow::on_move_outliner_up() {
+    if (!outliner_tree_) return;
+    QTreeWidgetItem* cur = outliner_tree_->currentItem();
+    bool moved = false;
+    uint64_t focus_group_id = 0;
+    if (cur && cur->data(0, kOutlinerRoleIsGroup).toBool()) {
+        uint64_t gid = static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong());
+        moved = scene_.move_group_in_order(gid, -1, true);
+        focus_group_id = gid;
+    } else {
+        uint64_t oid = cur ? static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong())
+                           : scene_.selected_id();
+        if (oid != 0) moved = scene_.move_object_in_order(oid, -1, true);
+    }
+    if (moved) {
+        refresh_all_ui();
+        if (focus_group_id != 0) {
+            updating_ui_ = true;
+            for (int i = 0; i < outliner_tree_->topLevelItemCount(); ++i) {
+                QTreeWidgetItem* top = outliner_tree_->topLevelItem(i);
+                if (top->data(0, kOutlinerRoleIsGroup).toBool() &&
+                    static_cast<uint64_t>(top->data(0, kOutlinerRoleId).toULongLong()) == focus_group_id) {
+                    outliner_tree_->setCurrentItem(top, 0, QItemSelectionModel::NoUpdate);
+                    break;
+                }
+            }
+            updating_ui_ = false;
+        }
+        statusBar()->showMessage("Moved item up in Scene Outliner.", 2000);
+    }
+}
+
+void MainWindow::on_move_outliner_down() {
+    if (!outliner_tree_) return;
+    QTreeWidgetItem* cur = outliner_tree_->currentItem();
+    bool moved = false;
+    uint64_t focus_group_id = 0;
+    if (cur && cur->data(0, kOutlinerRoleIsGroup).toBool()) {
+        uint64_t gid = static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong());
+        moved = scene_.move_group_in_order(gid, +1, true);
+        focus_group_id = gid;
+    } else {
+        uint64_t oid = cur ? static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong())
+                           : scene_.selected_id();
+        if (oid != 0) moved = scene_.move_object_in_order(oid, +1, true);
+    }
+    if (moved) {
+        refresh_all_ui();
+        if (focus_group_id != 0) {
+            updating_ui_ = true;
+            for (int i = 0; i < outliner_tree_->topLevelItemCount(); ++i) {
+                QTreeWidgetItem* top = outliner_tree_->topLevelItem(i);
+                if (top->data(0, kOutlinerRoleIsGroup).toBool() &&
+                    static_cast<uint64_t>(top->data(0, kOutlinerRoleId).toULongLong()) == focus_group_id) {
+                    outliner_tree_->setCurrentItem(top, 0, QItemSelectionModel::NoUpdate);
+                    break;
+                }
+            }
+            updating_ui_ = false;
+        }
+        statusBar()->showMessage("Moved item down in Scene Outliner.", 2000);
     }
 }
 
@@ -3796,33 +3967,92 @@ void MainWindow::on_swap_csg_ab() {
 void MainWindow::refresh_all_ui() {
     updating_ui_ = true;
 
-    // Rebuild outliner (preserve multi-selection highlights)
-    outliner_list_->clear();
-    QListWidgetItem* primary_item = nullptr;
-    for (const auto& obj : scene_.objects()) {
+    // Rebuild outliner tree (Groups as expandable folders + ungrouped objects, preserving multi-selection)
+    uint64_t prev_focus_group = 0;
+    if (QTreeWidgetItem* cur = outliner_tree_->currentItem();
+        cur && cur->data(0, kOutlinerRoleIsGroup).toBool()) {
+        prev_focus_group = static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong());
+    }
+
+    outliner_tree_->clear();
+    QTreeWidgetItem* primary_item = nullptr;
+    QTreeWidgetItem* focus_group_item = nullptr;
+
+    auto make_obj_item = [&](const SceneObject& obj) -> QTreeWidgetItem* {
         QString tag;
         if (obj.id == scene_.selected_id()) tag = " [A]";
         else if (obj.id == scene_.secondary_id()) tag = " [B]";
         else if (scene_.is_selected(obj.id)) tag = " [*]";
 
-        auto* item = new QListWidgetItem(
-            QString("%1 (%2 tris)%3")
-                .arg(QString::fromStdString(obj.name))
-                .arg(obj.mesh.triangle_count())
-                .arg(tag));
-        item->setData(Qt::UserRole, static_cast<qulonglong>(obj.id));
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(obj.visible ? Qt::Checked : Qt::Unchecked);
-        outliner_list_->addItem(item);
-        if (scene_.is_selected(obj.id)) {
-            item->setSelected(true);
+        auto* item = new QTreeWidgetItem();
+        item->setText(0, QString("%1 (%2 tris)%3")
+                             .arg(QString::fromStdString(obj.name))
+                             .arg(obj.mesh.triangle_count())
+                             .arg(tag));
+        item->setData(0, kOutlinerRoleId, static_cast<qulonglong>(obj.id));
+        item->setData(0, kOutlinerRoleIsGroup, false);
+        // Objects can be dragged & reordered, or dropped onto a Group, but never act as containers themselves
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled);
+        item->setCheckState(0, obj.visible ? Qt::Checked : Qt::Unchecked);
+        return item;
+    };
+
+    // 1. Add Group folders in Scene::groups() order with their member objects in Scene::objects() order
+    for (const auto& grp : scene_.groups()) {
+        std::vector<const SceneObject*> members;
+        for (const auto& obj : scene_.objects()) {
+            if (obj.group_id == grp.id) members.push_back(&obj);
         }
-        if (obj.id == scene_.selected_id()) {
-            primary_item = item;
+        auto* gitem = new QTreeWidgetItem(outliner_tree_);
+        gitem->setText(0, QString("▣ %1 (%2)")
+                              .arg(QString::fromStdString(grp.name))
+                              .arg(members.size()));
+        QFont gf = gitem->font(0);
+        gf.setBold(true);
+        gitem->setFont(0, gf);
+        gitem->setForeground(0, QBrush(QColor("#8ec5fc")));
+        gitem->setData(0, kOutlinerRoleId, static_cast<qulonglong>(grp.id));
+        gitem->setData(0, kOutlinerRoleIsGroup, true);
+        gitem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable |
+                        Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
+        gitem->setCheckState(0, grp.visible ? Qt::Checked : Qt::Unchecked);
+
+        bool all_members_selected = !members.empty();
+        for (const SceneObject* m : members) {
+            QTreeWidgetItem* oitem = make_obj_item(*m);
+            gitem->addChild(oitem);
+            if (scene_.is_selected(m->id)) {
+                oitem->setSelected(true);
+            } else {
+                all_members_selected = false;
+            }
+            if (m->id == scene_.selected_id()) {
+                primary_item = oitem;
+            }
+        }
+        gitem->setExpanded(!grp.collapsed);
+        if (grp.id == prev_focus_group && all_members_selected) {
+            focus_group_item = gitem;
         }
     }
-    if (primary_item) {
-        outliner_list_->setCurrentItem(primary_item, QItemSelectionModel::NoUpdate);
+
+    // 2. Add ungrouped top-level objects in Scene::objects() order
+    for (const auto& obj : scene_.objects()) {
+        if (obj.group_id != 0 && scene_.find_group(obj.group_id) != nullptr) continue;
+        QTreeWidgetItem* oitem = make_obj_item(obj);
+        outliner_tree_->addTopLevelItem(oitem);
+        if (scene_.is_selected(obj.id)) {
+            oitem->setSelected(true);
+        }
+        if (obj.id == scene_.selected_id()) {
+            primary_item = oitem;
+        }
+    }
+
+    if (focus_group_item) {
+        outliner_tree_->setCurrentItem(focus_group_item, 0, QItemSelectionModel::NoUpdate);
+    } else if (primary_item) {
+        outliner_tree_->setCurrentItem(primary_item, 0, QItemSelectionModel::NoUpdate);
     }
 
     act_undo_->setEnabled(scene_.can_undo());
@@ -5244,33 +5474,64 @@ void MainWindow::on_size_mm_spin_edited() {
 }
 
 void MainWindow::on_outliner_selection_changed() {
-    if (updating_ui_) return;
-    auto items = outliner_list_->selectedItems();
+    if (updating_ui_ || !outliner_tree_) return;
+    auto items = outliner_tree_->selectedItems();
     std::vector<uint64_t> ids;
-    ids.reserve(static_cast<std::size_t>(items.size()));
-    for (QListWidgetItem* it : items) {
-        ids.push_back(static_cast<uint64_t>(it->data(Qt::UserRole).toULongLong()));
+    ids.reserve(static_cast<std::size_t>(items.size()) * 2);
+
+    auto append_unique = [&](uint64_t oid) {
+        if (oid != 0 && std::find(ids.begin(), ids.end(), oid) == ids.end()) {
+            ids.push_back(oid);
+        }
+    };
+
+    for (QTreeWidgetItem* it : items) {
+        uint64_t raw_id = static_cast<uint64_t>(it->data(0, kOutlinerRoleId).toULongLong());
+        if (it->data(0, kOutlinerRoleIsGroup).toBool()) {
+            for (uint64_t mid : scene_.group_member_ids(raw_id)) {
+                append_unique(mid);
+            }
+        } else {
+            append_unique(raw_id);
+        }
     }
+
     uint64_t primary_id = 0;
-    if (auto* cur = outliner_list_->currentItem(); cur && cur->isSelected()) {
-        primary_id = static_cast<uint64_t>(cur->data(Qt::UserRole).toULongLong());
+    if (QTreeWidgetItem* cur = outliner_tree_->currentItem(); cur && cur->isSelected()) {
+        uint64_t raw_id = static_cast<uint64_t>(cur->data(0, kOutlinerRoleId).toULongLong());
+        if (cur->data(0, kOutlinerRoleIsGroup).toBool()) {
+            auto mems = scene_.group_member_ids(raw_id);
+            if (!mems.empty()) primary_id = mems.front();
+        } else {
+            primary_id = raw_id;
+        }
     }
     scene_.set_selected_ids(ids, primary_id);
 
     // Update Outliner labels in-place (preserves Shift+Click anchor, scroll offset & focus)
     updating_ui_ = true;
-    for (int i = 0; i < outliner_list_->count(); ++i) {
-        QListWidgetItem* it = outliner_list_->item(i);
-        uint64_t oid = static_cast<uint64_t>(it->data(Qt::UserRole).toULongLong());
+    auto refresh_obj_label = [&](QTreeWidgetItem* it) {
+        if (!it || it->data(0, kOutlinerRoleIsGroup).toBool()) return;
+        uint64_t oid = static_cast<uint64_t>(it->data(0, kOutlinerRoleId).toULongLong());
         if (const SceneObject* obj = scene_.find(oid)) {
             QString tag;
             if (obj->id == scene_.selected_id()) tag = " [A]";
             else if (obj->id == scene_.secondary_id()) tag = " [B]";
             else if (scene_.is_selected(obj->id)) tag = " [*]";
-            it->setText(QString("%1 (%2 tris)%3")
-                            .arg(QString::fromStdString(obj->name))
-                            .arg(obj->mesh.triangle_count())
-                            .arg(tag));
+            it->setText(0, QString("%1 (%2 tris)%3")
+                               .arg(QString::fromStdString(obj->name))
+                               .arg(obj->mesh.triangle_count())
+                               .arg(tag));
+        }
+    };
+    for (int i = 0; i < outliner_tree_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* top = outliner_tree_->topLevelItem(i);
+        if (top->data(0, kOutlinerRoleIsGroup).toBool()) {
+            for (int c = 0; c < top->childCount(); ++c) {
+                refresh_obj_label(top->child(c));
+            }
+        } else {
+            refresh_obj_label(top);
         }
     }
     const SceneObject* a = scene_.selected();
@@ -5288,14 +5549,172 @@ void MainWindow::on_outliner_selection_changed() {
     viewport_->update();
 }
 
-void MainWindow::on_outliner_item_changed(QListWidgetItem* item) {
-    if (updating_ui_ || !item) return;
-    uint64_t id = static_cast<uint64_t>(item->data(Qt::UserRole).toULongLong());
+void MainWindow::on_outliner_item_changed(QTreeWidgetItem* item, int column) {
+    if (updating_ui_ || !item || column != 0) return;
+    uint64_t id = static_cast<uint64_t>(item->data(0, kOutlinerRoleId).toULongLong());
+    bool vis = (item->checkState(0) == Qt::Checked);
+
+    if (item->data(0, kOutlinerRoleIsGroup).toBool()) {
+        if (scene_.set_group_visible(id, vis, false)) {
+            updating_ui_ = true;
+            for (int c = 0; c < item->childCount(); ++c) {
+                item->child(c)->setCheckState(0, vis ? Qt::Checked : Qt::Unchecked);
+            }
+            updating_ui_ = false;
+            update_print_estimate();
+            viewport_->update();
+        }
+        return;
+    }
+
     if (auto* obj = scene_.find(id)) {
-        obj->visible = (item->checkState() == Qt::Checked);
+        obj->visible = vis;
+        if (QTreeWidgetItem* parent = item->parent();
+            parent && parent->data(0, kOutlinerRoleIsGroup).toBool()) {
+            uint64_t gid = static_cast<uint64_t>(parent->data(0, kOutlinerRoleId).toULongLong());
+            bool any_vis = false;
+            for (int c = 0; c < parent->childCount(); ++c) {
+                if (parent->child(c)->checkState(0) == Qt::Checked) { any_vis = true; break; }
+            }
+            if (SceneGroup* g = scene_.find_group(gid)) g->visible = any_vis;
+            updating_ui_ = true;
+            parent->setCheckState(0, any_vis ? Qt::Checked : Qt::Unchecked);
+            updating_ui_ = false;
+        }
         update_print_estimate();
         viewport_->update();
     }
+}
+
+void MainWindow::on_outliner_reordered() {
+    if (updating_ui_ || !outliner_tree_) return;
+
+    std::vector<uint64_t> ordered_group_ids;
+    std::vector<uint64_t> ordered_object_ids;
+    std::vector<std::pair<uint64_t, uint64_t>> assignments;
+
+    // Walk the tree after Qt's InternalMove drop, flattening any accidentally nested groups
+    std::function<void(QTreeWidgetItem*, uint64_t)> collect_item = [&](QTreeWidgetItem* item, uint64_t active_gid) {
+        if (!item) return;
+        uint64_t raw_id = static_cast<uint64_t>(item->data(0, kOutlinerRoleId).toULongLong());
+        if (item->data(0, kOutlinerRoleIsGroup).toBool()) {
+            ordered_group_ids.push_back(raw_id);
+            for (int c = 0; c < item->childCount(); ++c) {
+                collect_item(item->child(c), raw_id);
+            }
+        } else {
+            ordered_object_ids.push_back(raw_id);
+            assignments.emplace_back(raw_id, active_gid);
+            // In case an object somehow gained children, recover them at the same group level
+            for (int c = 0; c < item->childCount(); ++c) {
+                collect_item(item->child(c), active_gid);
+            }
+        }
+    };
+
+    for (int i = 0; i < outliner_tree_->topLevelItemCount(); ++i) {
+        collect_item(outliner_tree_->topLevelItem(i), 0);
+    }
+
+    if (scene_.reorder_from_outliner(ordered_object_ids, assignments, ordered_group_ids, true)) {
+        statusBar()->showMessage("Updated Scene Outliner order & grouping.", 2500);
+    }
+    refresh_all_ui();
+}
+
+void MainWindow::on_outliner_context_menu(const QPoint& pos) {
+    if (!outliner_tree_) return;
+    QTreeWidgetItem* item = outliner_tree_->itemAt(pos);
+    QMenu menu(this);
+
+    if (item && item->data(0, kOutlinerRoleIsGroup).toBool()) {
+        uint64_t gid = static_cast<uint64_t>(item->data(0, kOutlinerRoleId).toULongLong());
+        menu.addAction("Select All Group Members", this, [this, gid]() {
+            scene_.select_group(gid, false);
+            refresh_all_ui();
+        });
+        menu.addAction("Rename Group...", this, [this, gid]() {
+            const SceneGroup* g = scene_.find_group(gid);
+            if (!g) return;
+            bool ok = false;
+            QString next = QInputDialog::getText(this, "Rename Group", "Group Name:", QLineEdit::Normal,
+                                                 QString::fromStdString(g->name), &ok);
+            if (ok && !next.trimmed().isEmpty()) {
+                scene_.rename_group(gid, next.trimmed().toStdString(), true);
+                refresh_all_ui();
+            }
+        });
+        menu.addAction("Ungroup", this, [this, gid]() {
+            if (scene_.ungroup(gid, true)) {
+                refresh_all_ui();
+                statusBar()->showMessage("Ungrouped items.", 3000);
+            }
+        });
+        menu.addSeparator();
+        menu.addAction("Move Group Up", this, [this, gid]() {
+            if (scene_.move_group_in_order(gid, -1, true)) refresh_all_ui();
+        });
+        menu.addAction("Move Group Down", this, [this, gid]() {
+            if (scene_.move_group_in_order(gid, +1, true)) refresh_all_ui();
+        });
+    } else if (item) {
+        uint64_t oid = static_cast<uint64_t>(item->data(0, kOutlinerRoleId).toULongLong());
+        const SceneObject* obj = scene_.find(oid);
+        menu.addAction("Group Selected (Ctrl+G)", this, &MainWindow::on_group_selected);
+        if (obj && obj->group_id != 0) {
+            menu.addAction("Remove from Group", this, [this, oid]() {
+                if (scene_.assign_object_to_group(oid, 0, true)) {
+                    refresh_all_ui();
+                    statusBar()->showMessage("Removed item from group.", 3000);
+                }
+            });
+            uint64_t gid = obj->group_id;
+            menu.addAction("Select Whole Group", this, [this, gid]() {
+                scene_.select_group(gid, false);
+                refresh_all_ui();
+            });
+        }
+        if (!scene_.groups().empty()) {
+            QMenu* move_to = menu.addMenu("Move to Group");
+            for (const auto& grp : scene_.groups()) {
+                uint64_t target_gid = grp.id;
+                move_to->addAction(QString::fromStdString(grp.name), this, [this, oid, target_gid]() {
+                    if (scene_.assign_object_to_group(oid, target_gid, true)) {
+                        refresh_all_ui();
+                    }
+                });
+            }
+        }
+        menu.addSeparator();
+        menu.addAction("Move Up", this, [this, oid]() {
+            if (scene_.move_object_in_order(oid, -1, true)) refresh_all_ui();
+        });
+        menu.addAction("Move Down", this, [this, oid]() {
+            if (scene_.move_object_in_order(oid, +1, true)) refresh_all_ui();
+        });
+        menu.addSeparator();
+        menu.addAction("Rename...", this, &MainWindow::on_rename_selected);
+        menu.addAction("Duplicate", this, &MainWindow::on_duplicate);
+        menu.addAction("Delete", this, &MainWindow::on_delete);
+    } else {
+        menu.addAction("Group Selected (Ctrl+G)", this, &MainWindow::on_group_selected);
+        menu.addAction("Ungroup Selected (Ctrl+Shift+G)", this, &MainWindow::on_ungroup_selected);
+        menu.addAction("Select All", this, &MainWindow::on_select_all);
+    }
+
+    menu.exec(outliner_tree_->viewport()->mapToGlobal(pos));
+}
+
+void MainWindow::on_outliner_item_expanded(QTreeWidgetItem* item) {
+    if (updating_ui_ || !item || !item->data(0, kOutlinerRoleIsGroup).toBool()) return;
+    uint64_t gid = static_cast<uint64_t>(item->data(0, kOutlinerRoleId).toULongLong());
+    if (SceneGroup* g = scene_.find_group(gid)) g->collapsed = false;
+}
+
+void MainWindow::on_outliner_item_collapsed(QTreeWidgetItem* item) {
+    if (updating_ui_ || !item || !item->data(0, kOutlinerRoleIsGroup).toBool()) return;
+    uint64_t gid = static_cast<uint64_t>(item->data(0, kOutlinerRoleId).toULongLong());
+    if (SceneGroup* g = scene_.find_group(gid)) g->collapsed = true;
 }
 
 void MainWindow::update_hardware_monitor() {

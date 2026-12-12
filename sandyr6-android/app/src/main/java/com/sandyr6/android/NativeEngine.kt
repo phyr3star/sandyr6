@@ -30,6 +30,15 @@ object NativeEngine {
     @JvmStatic external fun nativeSelectAll()
     @JvmStatic external fun nativeClearSelection()
     @JvmStatic external fun nativeToggleVisible(id: Long): Boolean
+    @JvmStatic external fun nativeGroupSelected(name: String): Long
+    @JvmStatic external fun nativeUngroup(gid: Long): Boolean
+    @JvmStatic external fun nativeUngroupSelected(): Boolean
+    @JvmStatic external fun nativeSelectGroup(gid: Long, additive: Boolean)
+    @JvmStatic external fun nativeSetGroupVisible(gid: Long, visible: Boolean): Boolean
+    @JvmStatic external fun nativeRenameGroup(gid: Long, name: String): Boolean
+    @JvmStatic external fun nativeAssignObjectGroup(objId: Long, targetGroupId: Long): Boolean
+    @JvmStatic external fun nativeMoveObjectOrder(objId: Long, delta: Int): Boolean
+    @JvmStatic external fun nativeMoveGroupOrder(gid: Long, delta: Int): Boolean
     @JvmStatic external fun nativeAddPrimitive(kind: Int, xMm: Float, yMm: Float, zMm: Float): Long
     @JvmStatic external fun nativeSetSelectedTransform(
         px: Float, py: Float, pz: Float,

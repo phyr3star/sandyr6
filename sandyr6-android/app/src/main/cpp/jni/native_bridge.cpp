@@ -154,6 +154,7 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeGetSceneOb
            << "\"visible\":" << (o.visible ? "true" : "false") << ","
            << "\"locked\":" << (o.locked ? "true" : "false") << ","
            << "\"isSupport\":" << (o.is_support_mesh ? "true" : "false") << ","
+           << "\"groupId\":" << o.group_id << ","
            << "\"pinCount\":" << o.support_pins.size() << ","
            << "\"selected\":" << (eng().scene.is_selected(o.id) ? "true" : "false") << ","
            << "\"isPrimary\":" << (o.id == eng().scene.selected_id() ? "true" : "false") << ","
@@ -162,6 +163,19 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeGetSceneOb
            << "\"rotX\":" << o.rotation_deg.x << ",\"rotY\":" << o.rotation_deg.y << ",\"rotZ\":" << o.rotation_deg.z << ","
            << "\"scaleX\":" << o.scale.x << ",\"scaleY\":" << o.scale.y << ",\"scaleZ\":" << o.scale.z << ","
            << "\"sizeX\":" << sz.x << ",\"sizeY\":" << sz.y << ",\"sizeZ\":" << sz.z
+           << "}";
+    }
+    ss << "],\"groups\":[";
+    const auto& grps = eng().scene.groups();
+    for (std::size_t i = 0; i < grps.size(); ++i) {
+        const auto& g = grps[i];
+        if (i > 0) ss << ",";
+        ss << "{"
+           << "\"id\":" << g.id << ","
+           << "\"name\":\"" << json_esc(g.name) << "\","
+           << "\"visible\":" << (g.visible ? "true" : "false") << ","
+           << "\"collapsed\":" << (g.collapsed ? "true" : "false") << ","
+           << "\"count\":" << eng().scene.group_member_ids(g.id).size()
            << "}";
     }
     ss << "]}";
@@ -210,6 +224,70 @@ JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeToggleVis
     if (!o) return JNI_FALSE;
     o->visible = !o->visible;
     return o->visible ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL Java_com_sandyr6_android_NativeEngine_nativeGroupSelected(JNIEnv* env, jclass, jstring jname) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::string name;
+    if (jname) {
+        const char* c = env->GetStringUTFChars(jname, nullptr);
+        if (c) {
+            name = c;
+            env->ReleaseStringUTFChars(jname, c);
+        }
+    }
+    return static_cast<jlong>(eng().scene.group_selected(name, true));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeUngroup(JNIEnv*, jclass, jlong gid) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.ungroup(static_cast<uint64_t>(gid), true) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeUngroupSelected(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.ungroup_selected(true) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_sandyr6_android_NativeEngine_nativeSelectGroup(JNIEnv*, jclass, jlong gid, jboolean additive) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().scene.select_group(static_cast<uint64_t>(gid), additive != JNI_FALSE);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeSetGroupVisible(JNIEnv*, jclass, jlong gid, jboolean visible) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.set_group_visible(static_cast<uint64_t>(gid), visible != JNI_FALSE, false) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeRenameGroup(JNIEnv* env, jclass, jlong gid, jstring jname) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::string name;
+    if (jname) {
+        const char* c = env->GetStringUTFChars(jname, nullptr);
+        if (c) {
+            name = c;
+            env->ReleaseStringUTFChars(jname, c);
+        }
+    }
+    return eng().scene.rename_group(static_cast<uint64_t>(gid), name, true) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeAssignObjectGroup(JNIEnv*, jclass, jlong objId, jlong targetGroupId) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.assign_object_to_group(static_cast<uint64_t>(objId), static_cast<uint64_t>(targetGroupId), true)
+               ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeMoveObjectOrder(JNIEnv*, jclass, jlong objId, jint delta) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.move_object_in_order(static_cast<uint64_t>(objId), static_cast<int>(delta), true)
+               ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeMoveGroupOrder(JNIEnv*, jclass, jlong gid, jint delta) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return eng().scene.move_group_in_order(static_cast<uint64_t>(gid), static_cast<int>(delta), true)
+               ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL Java_com_sandyr6_android_NativeEngine_nativeAddPrimitive(
@@ -1005,6 +1083,19 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeEvaluateSt
            << ",\"n\":" << r.curve_safe_n[i]
            << ",\"kg\":" << r.curve_safe_kg[i] << "}";
     }
+    ss << "],\"groups\":[";
+    const auto& grps = eng().scene.groups();
+    for (std::size_t i = 0; i < grps.size(); ++i) {
+        const auto& g = grps[i];
+        if (i > 0) ss << ",";
+        ss << "{"
+           << "\"id\":" << g.id << ","
+           << "\"name\":\"" << json_esc(g.name) << "\","
+           << "\"visible\":" << (g.visible ? "true" : "false") << ","
+           << "\"collapsed\":" << (g.collapsed ? "true" : "false") << ","
+           << "\"count\":" << eng().scene.group_member_ids(g.id).size()
+           << "}";
+    }
     ss << "]}";
     return env->NewStringUTF(ss.str().c_str());
 }
@@ -1094,6 +1185,19 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeEvaluateSt
         ss << "{\"t\":" << r.curve_thickness_mm[i]
            << ",\"n\":" << r.curve_safe_n[i]
            << ",\"kg\":" << r.curve_safe_kg[i] << "}";
+    }
+    ss << "],\"groups\":[";
+    const auto& grps = eng().scene.groups();
+    for (std::size_t i = 0; i < grps.size(); ++i) {
+        const auto& g = grps[i];
+        if (i > 0) ss << ",";
+        ss << "{"
+           << "\"id\":" << g.id << ","
+           << "\"name\":\"" << json_esc(g.name) << "\","
+           << "\"visible\":" << (g.visible ? "true" : "false") << ","
+           << "\"collapsed\":" << (g.collapsed ? "true" : "false") << ","
+           << "\"count\":" << eng().scene.group_member_ids(g.id).size()
+           << "}";
     }
     ss << "]}";
     return env->NewStringUTF(ss.str().c_str());
@@ -1194,6 +1298,19 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeEstimatePo
         ss << "{\"w\":" << sandyr6::PostCureEstimate::kCurveThicknessMm[i]
            << ",\"min\":" << (r.curve_cure_s[i] / 60.0f)
            << ",\"j\":" << r.curve_dose_j_cm2[i] << "}";
+    }
+    ss << "],\"groups\":[";
+    const auto& grps = eng().scene.groups();
+    for (std::size_t i = 0; i < grps.size(); ++i) {
+        const auto& g = grps[i];
+        if (i > 0) ss << ",";
+        ss << "{"
+           << "\"id\":" << g.id << ","
+           << "\"name\":\"" << json_esc(g.name) << "\","
+           << "\"visible\":" << (g.visible ? "true" : "false") << ","
+           << "\"collapsed\":" << (g.collapsed ? "true" : "false") << ","
+           << "\"count\":" << eng().scene.group_member_ids(g.id).size()
+           << "}";
     }
     ss << "]}";
     return env->NewStringUTF(ss.str().c_str());
