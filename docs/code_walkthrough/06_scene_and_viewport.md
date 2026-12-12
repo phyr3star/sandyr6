@@ -341,3 +341,30 @@ The mesh fragment shader combines:
 - **Live Routed Support Preview & Core Profile Compliance**: Hovering in `AddSupport` runs real `build_support_pin()` routing and renders the actual color-coded `tip → neck → knee → base` path + landing circle (`glLineWidth(1.0f)` strictly for Intel HD 3000 OpenGL 3.3 Core). Delete clicks immediately clear stale `sup_del_pin_idx_` highlights and force `update()`.
 - **Multi-Select, Marquee Box & Group Gizmo**: `Ctrl+LMB` toggles multi-select, `Shift+LMB` adds `[B]`, dragging empty space draws a 2D marquee box (`DragKind::BoxSelect`), and Move/Rotate/Scale gizmos pivot around `selection_bounds().center()` — translating child `[Supports]` meshes live at 60 FPS during XY Move drags and baking via `translate_supports_xy()` on release.
 - **Real GPU Cache Invalidation (v0.4)**: `ViewportWidget::invalidate_gpu_caches()` resets every cached `buf.revision = 0` before scheduling repaint.
+
+
+---
+
+## v0.7 Upgrade — Non-Destructive Scene Grouping & Outliner Reordering (`src/core/scene.*`)
+
+In **SandyR6 v0.7**, `Scene` gained first-class non-destructive grouping and inspector ordering without altering any object's 3D world coordinates or mesh data:
+
+- **`struct SceneGroup`** (`src/core/scene.hpp`):
+  ```cpp
+  struct SceneGroup {
+      uint64_t id = 0;
+      std::string name;
+      bool visible = true;
+      bool collapsed = false;
+  };
+  ```
+- **`SceneObject::group_id`**: Each object holds a `uint64_t group_id` (`0` = ungrouped top-level item). Linked `[Supports]` meshes automatically inherit their parent object's `group_id` inside `sync_support_mesh_for()`.
+- **Full Undo/Redo-Safe API** (`src/core/scene.cpp`):
+  - `group_selected(name, push_undo)` — Creates a new `SceneGroup` and assigns every selected object (and any attached `[Supports]` mesh) to it.
+  - `ungroup(gid, push_undo)` / `ungroup_selected(push_undo)` — Clears `group_id` back to `0` and removes the group.
+  - `assign_object_to_group(obj_id, target_gid, push_undo)` — Moves a single object into another group or back to top-level (`0`), pruning empty groups automatically.
+  - `rename_group(gid, new_name, push_undo)` & `set_group_visible(gid, vis, push_undo)` — Renames or toggles visibility across the group and every member object simultaneously.
+  - `select_group(gid, additive)` — Selects every member object of `gid` in one call.
+  - `move_object_in_order(obj_id, delta, push_undo)` & `move_group_in_order(gid, delta, push_undo)` — Swaps items/groups up (`-1`) or down (`+1`) within `objects_` / `groups_`.
+  - `reorder_from_outliner(ordered_object_ids, assignments, ordered_group_ids, push_undo)` — Atomically applies a full drag-and-drop tree snapshot from Qt's `QTreeWidget` (updating group order, object order, and `group_id` memberships in one Undo step) and calls `prune_empty_groups()`.
+- **Undo/Redo Snapshot Parity**: `Scene::Snapshot` now stores `std::vector<SceneGroup> groups` alongside `objects`, so every group creation, rename, drag-and-drop move, or ungroup undoes/redoes cleanly.

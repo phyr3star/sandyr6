@@ -457,3 +457,53 @@ Every offset written by `write_cxdlpv4_file` (L744–870) and read by `inspect_c
    - `route_pin_on_world_soa()` rejects upward-facing top surfaces (`neck_dir.dot(tip_normal) < -0.10f`), checks neck clearance past `0.35 mm`, and tests two dog-leg escape radii in `touch_buildplate_only` mode.
 5. **Instant Support VBO Updates (v0.4)**:
    - Because `Mesh::revision` is now globally monotonic, every `sync_support_mesh_for()` rebuild in `scene.cpp` immediately invalidates the GPU VBO and renders added/deleted/rebuilt pillars on the very next frame.
+
+
+---
+
+## v0.7 Upgrade — Non-Zero Winding Solid-Union Slicer & Supports Engine v3
+
+In **SandyR6 v0.7**, both `src/core/slicer_cxdlpv4.cpp` and `src/core/supports.{hpp,cpp}` received a major reliability overhaul engineered specifically to cure partially printed thin-walled models (such as mechanical keyboard keycaps and miniatures).
+
+### 1. Why Even-Odd Rasterization Carved Hollow Voids (and How Non-Zero Winding Fixes It)
+
+Previously, `rasterize_layer_gray7()` used the classic **Even-Odd (XOR)** scanline fill rule (`for (k = 0; k + 1 < crossings.size(); k += 2)`). In C terms, even-odd flips a boolean `inside = !inside` on every edge crossing:
+- `1` solid = `true` (cured resin).
+- **`2` overlapping solids = `false` (BLACK uncured liquid resin hole!)**
+
+Whenever a support tip penetrated `contact_depth_mm` (`0.20 mm`) into a model, or a joint sphere overlapped a shaft frustum, or two X-braces crossed each other, Even-Odd literally carved a black uncured gap right at the weld zone!
+
+**How v0.7 Non-Zero Winding works (`src/core/slicer_cxdlpv4.cpp`):**
+1. When slicing triangle `t` at horizontal plane `Z = z_sample`, we obtain intersection endpoints `pts[0], pts[1]`.
+2. We orient segment `D = pts[1] - pts[0]` **counter-clockwise (CCW)** around the solid interior when viewed from `+Z`: its right-hand outward normal `(D.y, -D.x)` must have positive dot product with the triangle's outward normal `(N.x, N.y)`:
+   ```cpp
+   if (dy * t.normal.x - dx * t.normal.y < 0.0f) std::swap(pts[0], pts[1]);
+   ```
+3. In `rasterize_layer_gray7()`, each vertical edge carries a 1-byte signed direction `int8_t dir`:
+   - `dir = +1` for a downward-going contour edge (entering solid from `-X`).
+   - `dir = -1` for an upward-going contour edge (exiting solid to `+X`).
+4. Walking sorted crossings left-to-right, we accumulate `int winding += crossings[k].dir;` and cure every span where **`winding != 0`**.
+   - **Overlapping model + support tip**: `0 -> +1 -> +2 -> +1 -> 0` — stays solid (`!= 0`) across the entire weld!
+   - **Inner hollow cavity** (e.g., hollow tube or hollowed shell): inner walls have inward-pointing normals, producing opposite contour direction (`+1 -> 0 -> +1 -> 0`) — the hollow cavity stays properly empty!
+   - Adjacent touching spans clamp `x_start = std::max(prev_x_end, ...)` (and `sx0 = std::max(prev_sx1, ...)` in `2x2`/`4x4` SSAA) so pixels are never double-counted.
+
+### 2. Supports Engine v3 (`src/core/supports.hpp` & `src/core/supports.cpp`)
+
+- **Seamless Single-Skin Stitched Pillars (`append_continuous_tube`)**:
+  Instead of stacking 7 overlapping capped primitives (contact sphere, neck frustum, neck sphere, knee sphere, shaft, foot), each pillar is swept as **one continuous parallel-transport polyline tube** with gentle miter elbow compensation (`1 / clamp(dot, 0.72, 1.0)`), hemisphere contact dome at top, and flat `Z=0` skate foot cap at bottom — zero internal overlapping caps and fewer triangles.
+- **Assembly / Group-Aware `CollisionMesh`**:
+  `generate_auto_supports(..., sibling_obstacles)` transforms both `target_mesh` and all sibling meshes in the active selection / `SceneGroup` into one combined AVX world-space collision mesh so multi-component OBJs (like 4-part Blender keycaps) never shoot pillars through sister parts or generate false islands along shared seams.
+- **Connected Overhang-Patch Clustering**:
+  Replaces the old per-triangle sliver check (`tri_area < 0.12 && max_edge < 0.9`, which dropped up to `80.7%` of fine-mesh keycap overhangs). Adjacent overhang triangles are flood-filled into connected patches and skipped **only** if the entire connected patch is microscopic (`patch_area < 0.25 mm² && patch_diam < 0.90 mm`).
+- **Downward Mesh-Connected Geodesic Cantilever (Multi-Source Dijkstra)**:
+  Propagates self-support distance strictly along **non-downward** welded mesh edges (`wpos[v].z >= wpos[u].z - 0.04f`) from strictly lower wall anchors, eliminating cross-air-gap and upward-Z false positives.
+- **Sharp-Crease Leading-Edge Stabilizer Rails**:
+  Detects overhang vertices meeting steep walls at a sharp dihedral crease (`dot(n_overhang, n_wall) < 0.50f`, `> ~60°`), placing tight stabilizer pins along rising thin edges (tilted keycap skirts) without inflating smooth spheres or tori.
+- **Zero-Drop Island Guarantee + 5-Ray Shaft Clearance + Multi-Stage Routing (`route_pin_v3`)**:
+  Distinct disconnected islands only check physical tip clearance (`~0.75 mm`), never wide spacing. `shaft_drop_clear()` shoots a 5-ray cylinder bundle (center + 4 perimeter rays) with slight XY nudging to keep pillars off thin walls/stems; dog-leg escape searches 12 angles × 4 steep radii; `auto_internal_fallback` anchors deeply enclosed islands with slim breakaway mini-pins rather than silently dropping them.
+- **Fast 2D Slice-Verified Auto-Heal + Suction-Cup Detector (`run_coarse_slice_verification`)**:
+  Rasterizes the combined mesh onto a compact `~140×140` Non-Zero Winding grid across `~80–160` layers, stamps all placed pins, detects any surviving floating 2D slice islands and snaps new guaranteed anchor pins onto their underside, and flood-fills exterior air to detect enclosed suction-cup cavities (`>= 20 mm²` across `>= 4` consecutive layers).
+- **Y-Branch Tree Merging (`SupportPin::merged_into_trunk`)**:
+  Merges tight neighboring build-plate pins (`0.85–3.6 mm` XY) into clean steep Y-junctions on nearby trunks (`base_pos = merge_pt`), reducing lower-cavity clutter and skate-foot overlap.
+- **`SupportPreset::FineKeycap`**:
+  Dedicated high-precision preset (`0.35 mm` tip, `0.95 mm` shaft, `2.6 mm` base spacing at `65%` density = `~2.0 mm` effective spacing, `0.9 mm` cantilever reach, all v3 features active).

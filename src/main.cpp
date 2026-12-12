@@ -56,8 +56,8 @@ int main(int argc, char* argv[]) {
     // Keep C numeric locale dot-decimal ('.') so 3D file I/O and C numeric formatting stay consistent
     std::setlocale(LC_NUMERIC, "C");
     app.setApplicationName("sandyr6");
-    app.setApplicationVersion("0.6rc");
-    app.setApplicationDisplayName("SandyR6 v0.6rc — 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
+    app.setApplicationVersion("0.7");
+    app.setApplicationDisplayName("SandyR6 v0.7 — 3D STL/OBJ Modeler, Sculptor, Supports v3, Resin Lab & Halot R6 Slicer");
     app.setOrganizationName("sandyr6");
     QGuiApplication::setDesktopFileName("sandyr6");
 

@@ -14,8 +14,8 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     std::setlocale(LC_NUMERIC, "C");
     app.setApplicationName("sandyr6-companion");
-    app.setApplicationVersion("0.6rc");
-    app.setApplicationDisplayName("SandyR6 Companion v0.6rc");
+    app.setApplicationVersion("0.7");
+    app.setApplicationDisplayName("SandyR6 Companion v0.7");
     app.setOrganizationName("sandyr6");
     QGuiApplication::setDesktopFileName("sandyr6-companion");
 

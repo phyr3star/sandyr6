@@ -1,4 +1,4 @@
-# SandyR6 v0.6rc — Complete Technical Guide & Developer Textbook
+# SandyR6 v0.7 — Complete Technical Guide & Developer Textbook
 ### *(Assuming Only Basic C Knowledge — From Raw Bytes & Pointers to Full C++20, AVX 1.0, ARM64 NEON, OpenGL 3.3 / ES 3.2, Qt 6, and Offline Halot R6 WiFi Control)*
 
 Welcome! This guide was written so that **if you know basic C** (variables, `if`/`for`, `struct`, arrays, pointers `*`, addresses `&`, `malloc`/`free`, and functions), you can read **every single line of SandyR6**, truly understand *why* it is built the way it is, and confidently **modify, extend, and improve the software yourself**.
@@ -254,7 +254,7 @@ Qt 6 wraps that cleanly with **`signals:`**, **`slots:`**, and **`connect(...)`*
 
 ---
 
-# Part II — Whole-Program Architecture (SandyR6 v0.6rc)
+# Part II — Whole-Program Architecture (SandyR6 v0.7)
 
 ```mermaid
 flowchart TD
@@ -267,14 +267,14 @@ flowchart TD
     end
 
     subgraph Core["Shared Qt-Free C++20 Core (libsandyr6_core.a — Reused Verbatim on Android!)"]
-        SC["core/scene.*\n(SceneObject, Multi-Select, AVX Pick, Auto Copy, RAM-Capped Undo)"]
+        SC["core/scene.*\n(SceneObject, SceneGroup, Reorder, Multi-Select, AVX Pick, Auto Copy, Undo)"]
         MESH["core/mesh.*\n(32B-Aligned SoA Mesh, Atomic Revision, Watertight Check)"]
         PRIM["core/primitives.*\n(7 Watertight Primitives)"]
         OPS["core/mesh_ops.*\n(Deformers, Sculpting, Hollow, Cut, Repair)"]
         CSG["core/csg.*\n(BSP Boolean Union / Subtract / Intersect)"]
         IO["core/stl_io.* & core/obj_io.*\n(Locale-Safe Binary/ASCII STL & Blender OBJ)"]
-        SLICE["core/slicer_cxdlpv4.*\n(Halot R6 AET Slicer, CRC-32/IEEE0, Resin Presets & Exposure v2)"]
-        SUP["core/supports.*\n(Chitubox Auto/Manual Supports & Anti-Snap Engine v2)"]
+        SLICE["core/slicer_cxdlpv4.*\n(Non-Zero Winding Solid-Union AET Slicer, CRC-32/IEEE0, Exposure v2)"]
+        SUP["core/supports.*\n(Supports Engine v3: Single-Skin, Y-Branches, Slice-Verify, Anti-Snap v2)"]
         STR["core/structural_calc.*\n(Structural Strength v2: 8 Shapes, N/kg, Creep/HDT/Cure)"]
         CURE["core/cure_calc.*\n(Average Post-Cure Time Engine: 2V/A, Psi Shadowing, Water/Heat)"]
         UVSIM["core/uv_sim.*\n(3D UV 405nm Light Source Simulator, Raycast Shadows, Turntable)"]
@@ -302,7 +302,7 @@ flowchart TD
 - `CMakeLists.txt`, `sandyr6.desktop` — Desktop SandyR6 build & Wayland launcher.
 - `src/core/` — **100% Qt-free, OpenGL-free C++20 engine** (`avx_math`, `memory_budget`, `mesh`, `primitives`, `mesh_ops`, `csg`, `stl_io`, `obj_io`, `slicer_cxdlpv4`, `supports`, `structural_calc`, `cure_calc`, `uv_sim`, `scene`).
 - `src/ui/` — Desktop Qt 6 + OpenGL 3.3 Core UI (`viewport`, `main_window`).
-- `tests/test_core.cpp` — 23 headless unit tests & AVX benchmarks (`ctest`).
+- `tests/test_core.cpp` — 26 headless unit tests & AVX benchmarks (`ctest`).
 - `sandyr6-companion/` — Standalone 100% offline desktop Creality Halot R6 WiFi Companion + `.cxdlpv4` viewer/patcher + tests.
 - `sandyr6-android/` — Native Android port (Kotlin + JNI + OpenGL ES 3.2 + ARMv8.2-A NEON forwarding layer + host tests).
 - `sandyr6-companion-android/` — Native Android Offline Halot R6 Companion (Kotlin + JNI + ARMv8 hardware IEEE 802.3 CRC-32).
@@ -312,7 +312,7 @@ flowchart TD
 
 # Part III — Complete 13-Chapter Source Code Walkthrough
 
-Every single file in **SandyR6 v0.6rc** is documented in dependency order across 13 chapters:
+Every single file in **SandyR6 v0.7** is documented in dependency order across 13 chapters:
 
 | Chapter | Files Covered | Focus |
 |---|---|---|
@@ -321,10 +321,10 @@ Every single file in **SandyR6 v0.6rc** is documented in dependency order across
 | **[02 — SoA Mesh Representation & Primitives](code_walkthrough/02_mesh_and_primitives.md)** | `src/core/mesh.*`, `src/core/primitives.*` | Structure-of-Arrays mesh, atomic `Mesh::revision`, watertight manifold checks, 7 primitive generators |
 | **[03 — Mesh Modifiers, Sculpting & CSG Booleans](code_walkthrough/03_mesh_ops_and_csg.md)** | `src/core/mesh_ops.*`, `src/core/csg.*` | Taper, Twist, Bend, Smooth, Offset, Hollow, Spherize, Bulge, Shear, Wave/Noise, Radial Array, Planar Cut, Repair, BSP CSG |
 | **[04 — Locale-Safe STL & Blender OBJ I/O](code_walkthrough/04_stl_and_obj_io.md)** | `src/core/stl_io.*`, `src/core/obj_io.*` | Streaming Binary/ASCII STL, Blender multi-component `.obj`, ear-clipping n-gons, `<charconv>`, vertex welding |
-| **[05 — Halot R6 `.cxdlpv4` Slicer & Chitubox Supports](code_walkthrough/05_halot_r6_slicer_and_supports.md)** | `src/core/slicer_cxdlpv4.*`, `src/core/supports.*` | Threaded AET slicer, 7-bit & RGB565 RLE, CRC-32/IEEE0, plateau BFS islands, dog-leg routing, braces & raft |
-| **[06 — Scene Graph & OpenGL 3.3 Core Viewport](code_walkthrough/06_scene_and_viewport.md)** | `src/core/scene.*`, `src/ui/viewport.*` | `SceneObject`, multi-select, Auto Copy, RAM-capped Undo/Redo, GLSL 3.30 shaders, VBO caching, gizmos & overhang overlay |
-| **[07 — Qt 6 CAD Main Window & Background Workers](code_walkthrough/07_main_window.md)** | `src/ui/main_window.*` | Menus, toolbars, Inspector tabs, deadlock-free threaded slicer progress loop, slice layer scrubber |
-| **[08 — Automated Test & Benchmark Suite](code_walkthrough/08_tests.md)** | `tests/test_core.cpp`, Android & Companion tests | All 23 core unit tests, SIMD vs. scalar parity checks, Halot R6 CRC/slicer/protocol verification |
+| **[05 — Halot R6 `.cxdlpv4` Slicer & Supports Engine v3](code_walkthrough/05_halot_r6_slicer_and_supports.md)** | `src/core/slicer_cxdlpv4.*`, `src/core/supports.*` | Non-Zero Winding solid-union AET slicer, single-skin tubes, overhang patches, geodesic cantilever, rails, Y-branches, 2D slice verifier & suction-cup detector |
+| **[06 — Scene Graph, Grouping & OpenGL 3.3 Core Viewport](code_walkthrough/06_scene_and_viewport.md)** | `src/core/scene.*`, `src/ui/viewport.*` | `SceneObject`, `SceneGroup`, outliner reordering, multi-select, Auto Copy, RAM-capped Undo/Redo, GLSL 3.30 shaders, VBO caching, gizmos & overhang overlay |
+| **[07 — Qt 6 CAD Main Window & Background Workers](code_walkthrough/07_main_window.md)** | `src/ui/main_window.*` | `OutlinerTreeWidget` drag-drop/grouping, Supports v3 panel & assembly routing, menus, toolbars, threaded slicer & slice scrubber |
+| **[08 — Automated Test & Benchmark Suite](code_walkthrough/08_tests.md)** | `tests/test_core.cpp`, Android & Companion tests | All 26 core unit tests (including Scene Grouping & Supports v3 / Non-Zero Winding keycap suite), SIMD parity & Halot R6 protocol checks |
 | **[09 — Resin & Engineering Lab Engines (v2 + Post-Cure)](code_walkthrough/09_engineering_lab_engines.md)** | `slicer_cxdlpv4.*`, `supports.*`, `structural_calc.*`, `cure_calc.*`, `avx_math.*` | 11 Creality presets, `%` blend mixer (Grunberg–Nissan & Beer–Lambert), Anti-Snap v2, Exposure v2, Strength v2, Post-Cure Engine & AVX 1.0 curves |
 | **[10 — 3D UV Light Source Simulator & GL Overlays](code_walkthrough/10_uv_simulator_and_gl_overlays.md)** | `src/core/uv_sim.*`, `src/ui/viewport.*`, `src/ui/main_window.*` | Cosine-power 405nm radiometry, AVX self-shadow raycasting, 360° turntable averaging, GLSL UV heatmap shader, 3D lamp gizmo & cross-tab sync |
 | **[11 — Offline Halot R6 WiFi Companion (Desktop & Android)](code_walkthrough/11_halot_r6_wifi_companion.md)** | `sandyr6-companion/*`, `sandyr6-companion-android/*` | Raw RFC 6455 WebSockets, RFC-1918 guard, DES-CBC auth, `qCompress` upload, ref-rem elapsed timer, enlarged previews & IEEE 802.3 CRC-32 bug post-mortem |

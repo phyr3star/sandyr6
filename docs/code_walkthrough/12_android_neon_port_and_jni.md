@@ -501,3 +501,19 @@ And after building the Android APK (`./gradlew assembleRelease`), you can verify
 readelf -l app/build/intermediates/cmake/release/obj/arm64-v8a/libsandyr6_android.so | grep -A1 LOAD
 ```
 Every `LOAD` segment should show `Align 0x4000` (`16384` bytes)!
+
+
+---
+
+## v0.7 Android Port Updates (Scene Grouping, Reordering & Supports Engine v3)
+
+All v0.7 core improvements (`scene.*`, `slicer_cxdlpv4.cpp` Non-Zero Winding solid union, and `supports.*` Supports Engine v3) are mirrored verbatim under `sandyr6-android/app/src/main/cpp/core/` and compiled with ARMv8.2-A NEON (`-march=armv8.2-a+fp16+dotprod+crc -mtune=cortex-a78`):
+
+- **Scene Grouping & Reordering JNI (`jni/native_bridge.cpp` & `NativeEngine.kt`)**:
+  - `nativeGetSceneObjectsJson()` now includes `"groupId"` per object plus a top-level `"groups": [{id, name, visible, collapsed, count}]` array.
+  - Added 9 new JNI methods: `nativeGroupSelected`, `nativeUngroup`, `nativeUngroupSelected`, `nativeSelectGroup`, `nativeSetGroupVisible`, `nativeRenameGroup`, `nativeAssignObjectGroup`, `nativeMoveObjectOrder`, and `nativeMoveGroupOrder`.
+  - Updated the `Scene` tab in `MainActivity.kt` with **`Group Sel`** / **`Ungroup Sel`**, indented `▣ Group (N)` header cards (tap to select all members, `↑`/`↓`, `On/Off`, `Ungrp`), long-press multi-select toggle, and per-object `↑`/`↓` reorder buttons.
+- **Supports Engine v3 on Android (`native_bridge.cpp` & `CalculatorTabs.kt`)**:
+  - `nativeAutoSupports(3)` triggers `SupportPreset::FineKeycap` via the new **`+Fine/Keycap`** button in the `Supports` tab.
+  - `nativeAutoSupportsCustom` now supports multi-selected/grouped assemblies (passing sibling meshes as `sibling_obstacles`), lifts the whole assembly together, and returns the full v3 summary including Y-branch merges, slice-healed islands, remaining islands, and any suction-cup warning directly in the toast/status output.
+- **v0.7 Release APKs**: `versionName = "0.7-android"`, `sandyr6-android` (`versionCode = 10` -> `sandyr6-v0.7-arm64-v8a.apk`) and `sandyr6-companion-android` (`versionCode = 5` -> `sandyr6-companion-v0.7-arm64-v8a.apk`).

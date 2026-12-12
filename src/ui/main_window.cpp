@@ -2014,10 +2014,10 @@ void MainWindow::populate_starter_scene() {
 
 void MainWindow::update_window_title() {
     if (current_file_path_.isEmpty()) {
-        setWindowTitle("SandyR6 v0.6rc — AVX 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
+        setWindowTitle("SandyR6 v0.7 — AVX 3D STL/OBJ Modeler, Sculptor, Supports v3, Resin Lab & Halot R6 Slicer");
     } else {
         QString fname = QFileInfo(current_file_path_).fileName();
-        setWindowTitle(QString("%1%2 — SandyR6 v0.6rc")
+        setWindowTitle(QString("%1%2 — SandyR6 v0.7")
                            .arg(fname)
                            .arg(scene_dirty_ ? "*" : ""));
     }

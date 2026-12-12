@@ -199,7 +199,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "SandyR6 Companion v0.6rc"
+            text = "SandyR6 Companion v0.7"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#E6EDF7"))

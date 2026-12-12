@@ -1,4 +1,4 @@
-# SandyR6 v0.6rc — Sandy Bridge AVX 1.0 3D STL/OBJ Modeler, Resin & Engineering Lab, Creality Halot R6 Slicer & Offline WiFi Companion
+# SandyR6 v0.7 — Sandy Bridge AVX 1.0 3D STL/OBJ Modeler, Supports Engine v3, Resin & Engineering Lab, Creality Halot R6 Slicer & Offline WiFi Companion
 
 A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed specifically for:
 
@@ -28,15 +28,17 @@ A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed spe
   - **CSG Boolean Engine**: Union (`A + B`), Subtract (`A - B`), Intersect (`A & B`).
   - **Immediate 3D Viewport Synchronization** *(v0.4)*: Globally monotonic atomic `Mesh::revision` IDs guarantee instant GPU VBO re-uploads on every support add/delete/rebuild, Planar Cut, Radial Array, Repair, and Undo/Redo; live keyboard-tracked transform spinboxes with 800 ms Undo coalescing; and real-time XY support tracking when moving supported models.
   - **Documentation**: Read the **[Complete User Manual](docs/USER_MANUAL.md)**, the **[Morph Tools & Modeling Guide](docs/MODELING_GUIDE.md)**, and the line-by-line **[Technical Guide](docs/TECHNICAL_GUIDE.md)**.
-- **Chitubox-Style Resin Supports (Auto & Manual)** *(overhauled in v0.3r1)*:
-  - **Light / Medium / Heavy** support presets plus customizable Z-Lift, Overhang Angle, Base Spacing, **Support Density %** (`10%–100%`), Top/Mid/Bottom pillar diameters, contact depth, dog-leg build-plate routing, sparse degree-bounded **X-cross-bracing**, and beveled skate **raft**.
-  - **Automatic Support Generation (`+ All`)**: Spatial-welded equal-Z plateau BFS island detection (eliminates flat-bottom island spam), resin cantilever self-support filtering, and 8-wide AVX raycast clearance routing.
+- **Scene Outliner Grouping & Reordering** *(new in v0.7)*:
+  - Non-destructive **`SceneGroup`** folders (`Ctrl+G` Group, `Ctrl+Shift+G` Ungroup, `F2` Rename) with **drag-and-drop** reordering & group assignment in the `QTreeWidget` Scene Outliner, **`↑ Up` / `↓ Down`** reorder controls, right-click context menu, group visibility toggle, and click-to-select all members — mirrored to Android JNI & `Scene` tab.
+- **Supports Engine v3 (Auto, Manual & Assembly-Aware)** *(overhauled in v0.7)*:
+  - **`Fine/Keycap`**, **Light**, **Medium**, and **Heavy** presets plus customizable Z-Lift, Overhang Angle, Base Spacing, **Support Density %** (`10%–100%`), Top/Mid/Bottom diameters, contact depth, dog-leg build-plate routing, sparse degree-bounded **X-cross-bracing**, and beveled skate **raft**.
+  - **v3 Detection & Reliability**: Connected overhang-patch clustering (preserves 100% of high-poly keycap/miniature overhangs), strictly downward mesh-connected geodesic cantilever filtering, sharp-rim **Leading-Edge Stabilizer Rails**, **Zero-Drop Island Guarantee** with 5-ray shaft clearance and optional slim internal fallback, **Y-Branch Tree Merging** for cleaner cavities, **Assembly/Group-Aware** sibling obstacle routing, **Seamless Single-Skin** stitched support pillars, and a built-in **2D Slice-Verified Island Auto-Heal + Suction-Cup Cavity Detector**.
   - **Interactive Manual Support Mode (`P` / `-Support`)**: Analytical ray generation + watertight AVX triangle-edge raycasting, real-time routed support hover preview (green = build plate, cyan = model anchor, red = blocked/too low), live red overhang highlighting, and click-to-place / click-to-delete across all visible models — fully undoable and automatically sliced into `.cxdlpv4`!
   - **Standalone Support Mesh & Unified Repair**: Clone any `[Supports]` mesh as an independent unlocked editable 3D object (`Copy Supports as Object`) and unify/repair it with the supported model in one click (`Merge & Repair w/ Model`).
-  - **Anti-Snap Support Thickness Calculator (Resin Type & Room Temp, AVX 1.0)**: Models resin green-state strength, Arrhenius temperature-viscosity FEP peel suction, vat film (`FEP`, `Worn FEP`, `nFEP/PFA`, `ACF`), and selected model footprint/volume/height to prevent prints snapping and sticking to the vat — with 1-click **Apply Thickness** (immediately thickens & rebuilds existing pins) and **Apply Safe Lift**.
-- **Creality Halot R6 Resin Slicer (`.cxdlpv4`)** *(v0.1 / v0.1-r1)*:
+  - **Anti-Snap Support Thickness Calculator v2 (Resin Type, Blends & Room Temp, AVX 1.0)**: Models Creality resin presets + custom % blends, resin green-state strength, Arrhenius temperature-viscosity FEP peel suction, vat film (`FEP`, `Worn FEP`, `nFEP/PFA`, `ACF`), and selected model footprint/volume/height to prevent prints snapping and sticking to the vat — with 1-click **Apply Thickness** and **Apply Safe Lift**.
+- **Creality Halot R6 Resin Slicer (`.cxdlpv4`)** *(upgraded to Non-Zero Winding Solid Union in v0.7)*:
   - Native **HALOT-R6** profile (`1620 × 2560 px`, `82.62 × 130.56 × 160.0 mm`, `0.051 mm` XY pitch) with matching viewport build volume wireframe.
-  - Background-threaded OpenMP + AVX Active Edge Table (AET) resin slicer with optional **2×2 / 4×4 supersampled anti-aliasing** (7-bit grayscale RLE + 64-bit word-skipping encoder), keeping Wayland/Wayfire UI fully responsive and deadlock-free.
+  - Background-threaded OpenMP + AVX Active Edge Table (AET) resin slicer using **Non-Zero Winding Solid Union** (zero black XOR voids where support tips, joints, braces, rafts, or multi-part components overlap!) with optional **2×2 / 4×4 supersampled anti-aliasing** (7-bit grayscale RLE + 64-bit word-skipping encoder).
   - Software-rendered **300×300** & **120×120** RGB565 RLE touchscreen previews, full exposure/lift/retract parameters, and exact **CRC-32/IEEE0** footer verified against native Creality Halot R6 `.cxdlpv4` output.
   - Built-in interactive **Slice Layer Preview** scrubber and `.cxdlpv4` integrity inspector.
 - **Live Print Time, Resin & AVX Exposure Estimator (`Estimate` tab)**:

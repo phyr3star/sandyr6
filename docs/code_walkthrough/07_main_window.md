@@ -532,3 +532,20 @@ Every modifier slot follows a strict transactional pattern:
    - Added `sup_density_spin_` (`10%–100%`) and connected all support controls to `viewport_->set_preview_support_settings()`.
 5. **Immediate Transform Spinbox Feedback & 800 ms Undo Coalescing (v0.4)**:
    - Enabled `setKeyboardTracking(true)` on `pos_x_/y_/z_`, `rot_x_/y_/z_`, and `scl_x_/y_/z_` so typing digits immediately updates the 3D viewport and `Size (mm)` without clobbering the active spinbox cursor, coalescing consecutive keystrokes within `800 ms` into one Undo step and calling `scene_.translate_supports_xy()` on XY moves.
+
+
+---
+
+## v0.7 Upgrade — `OutlinerTreeWidget` Drag-and-Drop Grouping & Supports Engine v3 UI (`src/ui/main_window.*`)
+
+1. **Hierarchical Drag-and-Drop Scene Outliner (`OutlinerTreeWidget`)**:
+   - Subclasses `QTreeWidget` with `InternalMove` drag-and-drop, `ExtendedSelection`, and `Qt::CustomContextMenu`.
+   - `dropEvent()` delegates to `QTreeWidget::dropEvent(event)` and defers `emit items_reordered()` via `QTimer::singleShot(0, ...)` so Qt finishes cleaning up its internal drag state before `on_outliner_reordered()` rebuilds the tree.
+   - Each `QTreeWidgetItem` stores `kOutlinerRoleId = Qt::UserRole` (`group.id` or `obj.id`) and `kOutlinerRoleIsGroup = Qt::UserRole + 1` (`bool`).
+   - **Drop Constraints**: Group items carry `Qt::ItemIsDropEnabled` (so objects can be dropped inside them), whereas Object items omit `Qt::ItemIsDropEnabled` (preventing objects from nesting inside other objects). Any accidentally nested group is flattened safely during tree walk in `on_outliner_reordered()`, then committed via `scene_.reorder_from_outliner(...)`.
+   - **UI Controls**: Added Row 2 buttons (`Group`, `Ungroup`, `↑ Up`, `↓ Down`), Edit menu actions (`Ctrl+G` / `Ctrl+Shift+G`), `F2` group rename support inside `on_rename_selected()`, expand/collapse persistence (`itemExpanded` / `itemCollapsed`), and a right-click context menu (`on_outliner_context_menu`).
+
+2. **Supports Engine v3 Controls & Assembly-Aware Routing**:
+   - Added the **`Fine/Keycap`** 4th preset button (`SupportPreset::FineKeycap`) and 4 v3 engine checkboxes (`sup_slice_verify_cb_`, `sup_y_branch_cb_`, `sup_rails_cb_`, `sup_internal_fb_cb_`) synced through `read_support_settings()` and `apply_support_settings_to_ui()`.
+   - Added the color-coded **`sup_v3_diag_label_`** banner reporting total pins, Y-branches merged, braces, slice-healed islands, remaining floating islands, and any amber **`⚠ SUCTION CUP`** or internal fallback alerts.
+   - Updated `on_support_auto_generate()` to collect all sibling non-support meshes in the active selection or matching `SceneGroup` (`other.group_id == target->group_id`) and pass them as `sibling_obstacles` into `generate_auto_supports()`.

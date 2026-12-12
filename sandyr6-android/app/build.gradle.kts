@@ -12,8 +12,8 @@ android {
         applicationId = "com.sandyr6.android"
         minSdk = 26
         targetSdk = 35 // Android 15 (vivo V60 Lite 5G / Funtouch OS 15)
-        versionCode = 9
-        versionName = "0.6rc-android"
+        versionCode = 10
+        versionName = "0.7-android"
 
         ndk {
             // Strictly arm64-v8a for MediaTek Dimensity 7360-Turbo (4x Cortex-A78 + 4x Cortex-A55)

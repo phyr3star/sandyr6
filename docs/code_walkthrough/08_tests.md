@@ -213,3 +213,19 @@ Since v0.3, `tests/test_core.cpp` expanded to **23 sequential test suites** (all
    cmake --build build --target sandyr6_tests -j4
    ctest --test-dir build --output-on-failure -V
    ```
+
+
+---
+
+## v0.7 Test Suites Added (`tests/test_core.cpp` & `test_android_core.cpp`)
+
+SandyR6 v0.7 expands `tests/test_core.cpp` to **26 automated test suites** (plus mirrored Android host tests):
+
+- **Suite 25 — `test_scene_grouping_and_reordering()`**:
+  Verifies `group_selected`, `rename_group`, `set_group_visible`, `select_group`, `move_group_in_order`, `move_object_in_order`, `reorder_from_outliner` (including automatic pruning of empty groups), `assign_object_to_group`, `ungroup_selected`, and full Undo/Redo snapshot roundtrips.
+- **Suite 26 — `test_supports_v3_and_nonzero_winding_keycap()`**:
+  - **Non-Zero Winding Solid Union**: Slices two overlapping boxes (`-3 mm` & `+3 mm`) and asserts **zero black XOR void pixels** while verifying a hollow tube (`make_tube`) preserves its open center hole (`center_px == 0`).
+  - **Real Blender Keycap (`cherry_r1_outemu_components.obj`, 24,576 tris)**:
+    - Flat lifted Z+5mm (`FineKeycap`): confirms `suction_cup_warning == true` (`~203 mm²` enclosed cavity) and `remaining_slice_islands == 0`.
+    - Tilted `45° X + 30° Y` (`FineKeycap`): confirms `suction_cup_warning == false`, `y_branches_merged >= 3` (`18` merged), `remaining_slice_islands == 0`, watertight single-skin support mesh (`open_boundary_edges == 0`), and **zero overlap voids (`0` pixels lost)** across the full Model + Supports `.cxdlpv4` slice.
+    - Multi-component assembly test: supports `02_top_dish_cap` with sibling skirt/gusset/stem meshes passed as obstacles.

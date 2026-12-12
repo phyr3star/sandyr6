@@ -1,8 +1,8 @@
-# SandyR6 v0.6rc — Complete Beginner's Guide to 3D Modeling & User Manual
+# SandyR6 v0.7 — Complete Beginner's Guide to 3D Modeling & User Manual
 
-Welcome to **SandyR6 v0.6rc** (formerly STL-CLO)! Whether you have **zero prior 3D modeling experience** or you already engineer load-bearing parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, deformer, sculpt tool, Boolean operation, Resin & Engineering Lab physics engine, Chitubox-style support workflow, Creality Halot R6 `.cxdlpv4` slicer feature, and Offline Companion WiFi controller** in the suite.
+Welcome to **SandyR6 v0.7** (formerly STL-CLO)! Whether you have **zero prior 3D modeling experience** or you already engineer load-bearing parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, Scene Outliner grouping/reordering workflow, deformer, sculpt tool, Boolean operation, Supports Engine v3 feature, Resin & Engineering Lab physics engine, Creality Halot R6 Non-Zero Winding `.cxdlpv4` slicer feature, and Offline Companion WiFi controller** in the suite.
 
-SandyR6 is a native C++20 3D CAD modeler, mesh sculptor, 5-engine resin physics lab, Chitubox-style support generator, **Creality Halot R6 (`.cxdlpv4`)** slicer, and **100% offline local-WiFi printer companion** (`sandyr6-companion`). It is engineered for fast, deterministic performance on Linux (**Manjaro / Wayfire Wayland**, Intel Core i5-2520M AVX 1.0, 10 GB DDR3 RAM) alongside detached native **Android ARM64 NEON** apps (`sandyr6-v0.6rc-arm64-v8a.apk` & `sandyr6-companion-v0.6rc-arm64-v8a.apk`) tuned for the **vivo V60 Lite 5G**.
+SandyR6 is a native C++20 3D CAD modeler, mesh sculptor, 5-engine resin physics lab, **Supports Engine v3** generator, **Creality Halot R6 (`.cxdlpv4`)** Non-Zero Winding solid-union slicer, and **100% offline local-WiFi printer companion** (`sandyr6-companion`). It is engineered for fast, deterministic performance on Linux (**Manjaro / Wayfire Wayland**, Intel Core i5-2520M AVX 1.0, 10 GB DDR3 RAM) alongside detached native **Android ARM64 NEON** apps (`sandyr6-v0.7-arm64-v8a.apk` & `sandyr6-companion-v0.7-arm64-v8a.apk`) tuned for the **vivo V60 Lite 5G**.
 
 ---
 
@@ -101,7 +101,7 @@ Almost every 3D part you will ever design follows this end-to-end pipeline:
 
 ### Target Hardware
 - **Desktop Suite (`sandyr6` & `sandyr6-companion`)**: Linux (Manjaro / Wayfire Wayland, automatic X11 fallback), x86-64 CPU with **Intel AVX 1.0 + SSE4.2 + POPCNT** (tuned for **Intel Core i5-2520M Sandy Bridge**, strictly zero AVX2/FMA), **OpenGL 3.3 Core** GPU (Intel HD Graphics 3000+), **10 GB DDR3** RAM budget, Qt 6 + OpenMP.
-- **Android Suite (`sandyr6-v0.6rc-arm64-v8a.apk` & `sandyr6-companion-v0.6rc-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
+- **Android Suite (`sandyr6-v0.7-arm64-v8a.apk` & `sandyr6-companion-v0.7-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
 
 ### Build & Launch (Desktop)
 ```bash
@@ -127,24 +127,29 @@ ctest --test-dir build --output-on-failure
 
 ## 3. Workspace Tour: Knowing Every Panel
 
-The SandyR6 v0.6rc desktop window is organized into **five clean, dedicated zones** so modeling controls stay uncluttered while deep resin physics engines have room to breathe:
+The SandyR6 v0.7 desktop window is organized into **five clean, dedicated zones** so modeling controls stay uncluttered while deep resin physics engines have room to breathe:
 
 1. **Top Menu Bar & Main Toolbar**:
    - **Menus**: `File`, `Edit`, `Add`, `Mesh`, `View`.
    - **Quick Buttons**: `New Scene`, `Open / Import STL / OBJ...`, `Save`, `Export Selected STL...`, `Slice for Halot R6 (.cxdlpv4)...`, `Undo`, `Redo`, Tool modes (`Select (Q)`, `Move (G)`, `Rotate (R)`, `Scale (S)`, `+Support (P)`, `-Support`), `Snap 1mm`, Shading dropdown, `Frame All`, and the **`Engineering Lab (F6)`** checkable toggle button.
 2. **Left Dock (`Scene & Primitives`)**:
    - **Add Primitives (mm)**: Enter `X`, `Y`, `Z` sizes in millimeters, then click `Box`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Tube`, `Plate`, or `Custom...` (`Shift+A`).
-   - **Scene Outliner**: Lists every object in your scene with its triangle count, visibility checkbox, and selection tags:
+   - **Scene Outliner (Hierarchical Tree with Grouping & Drag-Reordering)** *(new in v0.7)*: Lists every object and non-destructive **`▣ Group`** folder in your scene with triangle counts, visibility checkboxes, and selection tags:
      - **`[A]`** = Primary selected object (gold bounding box)
      - **`[B]`** = Secondary selected object (cyan bounding box — used as the cutter/second operand in Boolean CSG)
      - **`[*]`** = Additional multi-selected objects (orange bounding box)
-   - Quick buttons under the Outliner: `Copy`, `Paste`, `Dup`, `Ren` (Rename), `Del` (Delete).
+     - **Drag & Drop**: Drag objects up or down to reorder them, drop an object onto a **`▣ Group`** folder to add it to that group, drag an object out to top-level to remove it from a group, or drag group folders to reorder groups!
+     - **Group Selection & Visibility**: Click a **`▣ Group`** header to select all of its members together (for Move, Rotate, Scale, Duplicate, Delete, or Assembly-Aware Auto Supports); check/uncheck a group checkbox to hide/show every member at once; press **`F2`** on a focused group to rename it.
+     - **Right-Click Context Menu**: *Select All Group Members*, *Move to Group*, *Remove from Group*, *Move Up / Move Down*, *Rename*, *Ungroup*, *Duplicate*, *Delete*.
+   - Quick buttons under the Outliner:
+     - Row 1: `Copy`, `Paste`, `Dup`, `Ren` (Rename), `Del` (Delete).
+     - Row 2: `Group` (`Ctrl+G`), `Ungroup` (`Ctrl+Shift+G`), `↑ Up`, `↓ Down`.
 3. **Center 3D Viewport**:
    - Interactive OpenGL 3.3 Core 3D canvas displaying your models, the **Creality Halot R6 (`82.62 × 130.56 × 160 mm`)** build envelope (or `220 × 220 mm` generic grid under `View`), colored world axes, 3D transform gizmos, red overhang preview, **live 3D UV Irradiance Heatmap & colorbar legend** (when using the UV Simulator), and HUD status bar.
 4. **Right Dock (`Inspector & Modeling`) — 6 Focused Tabs**:
    - **`Transform`**: Move/Rotate/Scale/Size (mm), Lock, Color, Drop to Plate, Apply Transform, Fit to Halot R6, Repair, Merge, Auto Copy.
    - **`Modifiers`**: Mirror, Subdivide, AVX Deformers, Shape Sculpting, Radial Array, Planar Cut, Boolean CSG.
-   - **`Supports`**: Chitubox Presets (`Light`/`Medium`/`Heavy`), quick-jump button to **Anti-Snap Engine**, Z-Lift & Overhang Detection, Pillar Geometry, Structure & Raft toggles, `+ All (Auto Supports)`, Manual Add/Delete, Copy Supports as Object, Merge & Repair w/ Model.
+   - **`Supports`**: **Supports Engine v3** Presets (`Fine/Keycap` / `Light` / `Medium` / `Heavy`), quick-jump button to **Anti-Snap Engine**, Z-Lift & Overhang Detection, Pillar Geometry, Structure/Raft & v3 toggles (Slice-Verified Auto-Heal + Suction Check, Y-Branch Tree Merging, Leading-Edge Rails, Zero-Drop Internal Fallback), `+ All (Auto Supports)`, live v3 verification banner, Manual Add/Delete, Copy Supports as Object, Merge & Repair w/ Model.
    - **`Halot R6`**: Creality Halot R6 `.cxdlpv4` slicer parameters, Slice & Preview Layers, Quick Slice & Save, `.cxdlpv4` Verifier.
    - **`Print Est.`**: Live Halot R6 Fit Check, Print Time Breakdown, Resin Volume/Weight/Cost, Bottle Gauge, Wash/Coat Loss %, quick-jump button to **Exposure Time Core**, and Exact Sliced Comparison.
    - **`Diag / HW`**: Watertightness / mesh diagnostics + live CPU AVX 1.0 / GPU / Wayland / 10 GB DDR3 RAM monitor.
@@ -528,24 +533,35 @@ Open via **`Edit -> Auto Copy / Fill Build Plate...`**, **`Ctrl+Shift+D`**, or *
 
 ---
 
-## 13. Chitubox-Style Resin Supports (`Supports` Tab)
+## 13. Supports Engine v3 — Resin Supports (`Supports` Tab)
 
-Switch to the **`Supports`** tab in the right dock to generate, inspect, and manually edit MSLA supports:
-- **Chitubox Presets**: Quick **`Light`** / **`Medium`** / **`Heavy`** starting profiles.
+Switch to the **`Supports`** tab in the right dock to generate, verify, and manually edit MSLA supports. **Supports Engine v3** (introduced in **v0.7**) was rebuilt from the ground up to eliminate partially built keycaps, miniatures, and thin-walled resin prints:
+
+- **Supports Engine v3 Presets**:
+  - **`Fine/Keycap`** *(new in v0.7)*: Purpose-built for keycaps, miniatures, and thin shells (`0.35 mm` clean-breakaway tips, `0.95 mm` slim shafts, `2.0 mm` effective spacing, Y-branch tree merging, leading-edge rails, and 2D slice verification enabled).
+  - **`Light`** / **`Medium`** / **`Heavy`**: Classic Chitubox-compatible profiles for light detail, general parts, and heavy mechanical prints.
 - **Quick Engineering Jump**: Click **`Open Anti-Snap Engine (Engineering Lab)...`** to jump straight to Tab 1 of the bottom Engineering Lab dock to size supports scientifically for your resin & room temperature.
 - **Overhang Detection & Z-Lift**:
   - `Z-Lift Height` (`0–40 mm`, default `5.0 mm`) + **`Lift Model`** button.
   - `Overhang Angle` (`10–80°`, default `45°`), `Base Spacing` (`1.5–25 mm`), `Support Density` (`10–100%`), and **`Highlight Overhangs (Red)`** live shader preview.
-- **Pillar Geometry**: Fine-tune `Top Tip Diam`, `Top Neck Len`, `Contact Depth`, `Mid Shaft Diam`, `Bottom Foot Diam`, and `Bottom Foot H`.
-- **Structure & Build Plate**:
-  - **`Touch Build Plate Only`**: Dog-leg routing around the model so pillars avoid anchoring onto finished cosmetic surfaces.
-  - **`Auto X-Cross-Bracing`**: Connects tall adjacent shafts with diagonal X-braces to stop lateral wobble during vat peel.
+- **Pillar Geometry**: Fine-tune `Top Tip Diam`, `Top Neck Len`, `Contact Depth`, `Mid Shaft Diam`, `Bottom Foot Diam`, and `Bottom Foot H`. All pillars are generated as **seamless single-skin stitched watertight tubes** (zero internal overlapping sphere caps or detached knee shards).
+- **Structure, Build Plate & v3 Engine Toggles**:
+  - **`Touch Build Plate Only`**: Multi-stage 12-direction steep dog-leg routing with **5-ray physical shaft clearance** so shafts never graze or fuse into thin walls or keycap cross-stems.
+  - **`Auto X-Cross-Bracing`**: Connects tall adjacent full trunks with diagonal X-braces to stop lateral wobble during vat peel.
   - **`Add Beveled Skate Raft`**: Adds a chamfered `Z = 0` raft for rock-solid plate adhesion and easy spatula removal.
-- **Auto Supports (`+ All`)**: Spatial-welded equal-Z plateau BFS island detection + resin cantilever self-support filtering + AVX 1.0 raycast clearance routing (preserves existing manual pins!).
+  - **`v3 Slice-Verified Auto-Heal + Suction Check`**: After placing pins, runs a fast coarse 2D Non-Zero Winding slice scan over your model + supports, **automatically injects anchor pins at any surviving floating islands**, reports **`Remaining Floating Islands: 0`** in the green verification banner, and raises an amber **`⚠ SUCTION CUP`** alert if an enclosed air cavity (such as a flat-oriented keycap underside) will trap resin vacuum on the FEP!
+  - **`v3 Y-Branch Tree Merging`**: Automatically merges tight neighboring pins (`0.85–3.6 mm` apart) into shared trunks so tight cavities aren't overcrowded with redundant pillars and skate feet.
+  - **`v3 Leading-Edge / Thin-Rim Stabilizer Rails`**: Detects sharp dihedral overhang rims (`> 60°` crease, like tilted keycap skirts) and places tight stabilizer pins along rising edges so starter corners never curl or delaminate.
+  - **`v3 Zero-Drop Internal Mini-Support Fallback`**: If a true enclosed floating island has zero clear exit path to the build plate, places a slim breakaway internal pin instead of silently dropping the island to fail in the vat.
+- **Assembly / Group-Aware Auto Supports (`+ All`)**:
+  - Connected **Overhang-Patch Clustering** preserves 100% of fine high-poly mesh overhangs (such as 24,576-triangle Blender keycaps), paired with strictly downward mesh-connected geodesic cantilever filtering.
+  - Whenever multiple objects are selected or belong to the same **`▣ Group`** in the Scene Outliner (e.g. a 4-component Blender keycap OBJ), sibling meshes are automatically included as collision & anchor geometry so top-dish pillars never shoot through the stem or skirt!
 - **Manual Add (`P`) & Manual Delete (`-Support`)**: Live routed hover preview (**Green** = clear to build plate, **Cyan** = model-to-model anchor, **Red** = blocked/too low/upward-facing). Left-click to place; **`Ctrl+LMB`** inside Manual Add deletes the nearest pin.
 - **Standalone & Unify Tools**:
   - **`Copy Supports as Object`**: Clones the locked `[Supports]` mesh into an independent unlocked editable 3D object (`<Model> Supports (Standalone)`).
   - **`Merge & Repair w/ Model`**: Unifies a model + its supports (or multi-selected standalone supports + model) and runs `Repair & Weld` into one watertight solid in a single Undo step.
+
+> **Best Practice for Keycaps & Hollow Cups**: Tilt your keycap **`35°–45°`** (so the hollow cavity opens downward and the v3 suction-cup warning disappears), select **`Fine/Keycap`**, click **`+ All (Auto Supports)`**, confirm **`Remaining Floating Islands: 0`** in the green banner, then slice to `.cxdlpv4`!
 
 ---
 
@@ -752,13 +768,13 @@ Switch to **`Halot R6`** in the right dock (or press **`Ctrl+L`**):
 - Native **HALOT-R6** profile (`1620 × 2560 px`, `82.62 × 130.56 × 160.0 mm`, `0.051 mm` XY pixel pitch).
 - **Exposure & Layer Parameters**: Layer Height (`0.01–0.20 mm`), Bottom Layers (`0–50`), Bottom Exposure (`s`), Normal Exposure (`s`), Light-Off Delay (`s`), and **Anti-Aliasing** (`Off (1x crisp)`, `2x2 SSAA (smooth)`, `4x4 SSAA (ultra)` 7-bit grayscale RLE).
 - **Motion & Placement**: Bottom Lift Height, Lift Height, Bottom Lift Speed, Lift Speed, Retract Speed, `Auto-Center XY on Halot R6 Plate`, and `Auto-Drop Min Z to 0.0 mm`.
-- **Background-Threaded Slicer**: OpenMP + AVX Active Edge Table rasterizer keeps Wayland/Wayfire silky smooth with instant cancel, embedded `300×300` & `120×120` RGB565 touchscreen thumbnails, interactive **Slice Layer Preview** scrubber, and **`Inspect / Verify Existing .cxdlpv4...`** CRC-32/IEEE0 integrity checker.
+- **Background-Threaded Non-Zero Winding Solid-Union Slicer** *(upgraded in v0.7)*: OpenMP + AVX Active Edge Table rasterizer using **Non-Zero Winding** (oriented CCW 2D contours from 3D face normals), guaranteeing that overlapping support tips (`contact_depth_mm`), Y-branches, cross-braces, rafts, and multi-component assemblies **always fuse solidly with zero black XOR voids** while preserving inner cavities (hollow tubes/shells). Keeps Wayland/Wayfire silky smooth with instant cancel, embedded `300×300` & `120×120` RGB565 touchscreen thumbnails, interactive **Slice Layer Preview** scrubber, and **`Inspect / Verify Existing .cxdlpv4...`** CRC-32/IEEE0 integrity checker.
 
 ---
 
 ## 17. SandyR6 Companion (Desktop & Android) — 100% Offline Halot R6 WiFi Control
 
-**SandyR6 Companion** (`./build/sandyr6-companion` on Linux Desktop, and `sandyr6-companion-v0.6rc-arm64-v8a.apk` on Android) is a dedicated, **100% offline local WiFi** control center and `.cxdlpv4` inspector for the **Creality Halot R6** — with **zero Creality Cloud account, zero internet traffic, and zero telemetry tracking**.
+**SandyR6 Companion** (`./build/sandyr6-companion` on Linux Desktop, and `sandyr6-companion-v0.7-arm64-v8a.apk` on Android) is a dedicated, **100% offline local WiFi** control center and `.cxdlpv4` inspector for the **Creality Halot R6** — with **zero Creality Cloud account, zero internet traffic, and zero telemetry tracking**.
 
 ### 17.1 Connecting Over Local WiFi (`:18188`)
 1. Connect your Linux PC or Android phone to the **same local WiFi router** as your Creality Halot R6.
@@ -823,23 +839,23 @@ Open **`Diag / HW`** in the right dock:
 ## 19. Android Apps (vivo V60 Lite 5G — Modeler & Companion)
 
 Two pre-built signed `arm64-v8a` APKs (optimized for **MediaTek Dimensity 7360-Turbo ARMv8.2-A NEON**, **Mali-G615 MC2 OpenGL ES 3.2**, and Android 15 16 KB page alignment):
-- **SandyR6 3D Modeler, Engineering Lab & Slicer**: [`sandyr6-android/sandyr6-v0.6rc-arm64-v8a.apk`](../sandyr6-android/sandyr6-v0.6rc-arm64-v8a.apk)
-- **SandyR6 Companion (Offline Halot R6 WiFi Controller)**: [`sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk`](../sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk)
+- **SandyR6 3D Modeler, Engineering Lab & Slicer**: [`sandyr6-android/sandyr6-v0.7-arm64-v8a.apk`](../sandyr6-android/sandyr6-v0.7-arm64-v8a.apk)
+- **SandyR6 Companion (Offline Halot R6 WiFi Controller)**: [`sandyr6-companion-android/sandyr6-companion-v0.7-arm64-v8a.apk`](../sandyr6-companion-android/sandyr6-companion-v0.7-arm64-v8a.apk)
 
 ```bash
-adb install -r sandyr6-android/sandyr6-v0.6rc-arm64-v8a.apk
-adb install -r sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk
+adb install -r sandyr6-android/sandyr6-v0.7-arm64-v8a.apk
+adb install -r sandyr6-companion-android/sandyr6-companion-v0.7-arm64-v8a.apk
 ```
 
-### 19.1 SandyR6 Android Modeler (`sandyr6-v0.6rc-arm64-v8a.apk`)
+### 19.1 SandyR6 Android Modeler (`sandyr6-v0.7-arm64-v8a.apk`)
 - **Touch Controls**: 1-Finger Drag = Orbit · 2-Finger Drag = Pan · 2-Finger Pinch = Zoom · Tap = Select / Multi-Select / Manual Support (`+Pin` / `-Pin`).
 - **Top Quick-Action Bar**: Always-reachable `Undo`, `Redo`, `Delete`, `Frame`, Touch Tool cycle (`Orbit` / `Multi` / `+Pin` / `-Pin`), and Shading cycle (`Flat` / `Smooth` / `X-Ray` / `Norm`).
 - **Full-Screen Viewport + 8-Tab Toggleable Bottom Drawer**: Starts collapsed for maximum 3D canvas area; tap any tab to open the drawer and tap the active tab again (or **`3D ▾`**) to collapse it back:
-  1. **`Scene`**: Import STL/OBJ, Save STL/OBJ, Copy/Cut/Paste/Dup, Select All/Deselect/Delete/Clear All, Auto Copy (`Fill Halot Plate`, `Fixed Count`, `Custom Grid`), Camera Presets (`Iso`, `Front`, `Right`, `Top`), and interactive Scene Outliner (`[A]`, `[B]`, Eye, Del).
+  1. **`Scene`**: Import STL/OBJ, Save STL/OBJ, Copy/Cut/Paste/Dup, Select All/Deselect/Delete/Clear All, Auto Copy (`Fill Halot Plate`, `Fixed Count`, `Custom Grid`), Camera Presets (`Iso`, `Front`, `Right`, `Top`), and interactive **Grouped Scene Outliner** (`Group Sel` / `Ungroup Sel`, `▣ Group` headers with tap-to-select-all & visibility toggle, long-press multi-select, `↑`/`↓` item & group reordering, `[A]`, `[B]`, Eye, Del).
   2. **`Create`**: Exact millimeter primitives (`+Box`, `+Cylinder`, `+Cone`, `+Sphere`, `+Torus`, `+Tube`, `+Plate`) and **CSG Booleans** (`Union A+B`, `Subtract A-B`, `Intersect A&B`).
   3. **`Transform`**: Exact Position/Rotation/Scale, `Drop Z=0`, `Fit Halot R6`, `Scale to Exact mm` (Uniform toggle), `Bake Transform`, `Mirror X/Y`, `Flip Norm`, and `Repair`.
   4. **`Morphs`**: ARM NEON `Subdivide 1->4`, `Taper`, `Twist`, `Bend`, `Bulge/Pinch`, `Spherize`, `Shear/Skew`, `Smooth x2`, `Hollow Shell`, `Normal Offset`, `Fluted Wave`, `3D Noise`, `Radial Array`, and `Planar Cut`.
-  5. **`Supports`**: `+Light`/`+Medium`/`+Heavy` presets, `Clear Sup`, `Manual +Pin`/`-Pin`, `Sup -> Obj`, `Merge+Fix`, `Red Overhangs` overlay, and custom Auto Support geometry (`Z-Lift`, `Overhang`, `Density`, `Tip/Shaft/Foot`, `Skate Raft`, `X-Bracing`).
+  5. **`Supports`**: **Supports Engine v3** (`+Fine/Keycap`, `+Light`, `+Medium`, `+Heavy` presets with Y-branch merging, slice verification, suction-cup alerts & assembly-aware routing), `Clear Sup`, `Manual +Pin`/`-Pin`, `Sup -> Obj`, `Merge+Fix`, `Red Overhangs` overlay, and custom Auto Support geometry (`Z-Lift`, `Overhang`, `Density`, `Tip/Shaft/Foot`, `Skate Raft`, `X-Bracing`).
   6. **`Print Est.`**: Live Halot R6 fit, print time, resin volume/cost, and bottle gauge.
   7. **`Resin Lab`** *(5 synced sub-tabs matching Desktop!)*:
      - **`Anti-Snap`** (Creality presets, custom `%` blend mixer, 13 physical factors, Apply Thickness & Sync Lift)
@@ -847,9 +863,9 @@ adb install -r sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk
      - **`Strength`** (8 figures, N/kg loads, post-cure, creep/fatigue/impact, HDT)
      - **`Cure`** (Average Post-Cure Time Engine, auto 3D model metrics, safe window & water-washable check)
      - **`UV Sim`** (3D 405 nm UV Light Source Simulator with NEON raycast & 1-tap Sync to Post-Cure DIY / Push to Exposure)
-  8. **`Slice`**: Native ARM NEON + OpenMP Creality Halot R6 `.cxdlpv4` slicer (`1620 × 2560`, synced with `Resin Lab`!), ready to open directly in **SandyR6 Companion Android** and beam over WiFi!
+  8. **`Slice`**: Native ARM NEON + OpenMP **Non-Zero Winding Solid-Union** Creality Halot R6 `.cxdlpv4` slicer (`1620 × 2560`, synced with `Resin Lab`!), ready to open directly in **SandyR6 Companion Android** and beam over WiFi!
 
-### 19.2 SandyR6 Companion Android (`sandyr6-companion-v0.6rc-arm64-v8a.apk`)
+### 19.2 SandyR6 Companion Android (`sandyr6-companion-v0.7-arm64-v8a.apk`)
 4 clean mobile tabs with full feature parity with Desktop Companion:
 1. **`Printer`**: `Strict LAN-Only`, `Scan WiFi`, IP/Port/PIN connect, `Virtual Sim` (`127.0.0.1`), `TOKEN_ERROR` alert banner, **Hero Print HUD** (`REMAINING TIME`, `CURRENT LAYER`, pause-synced `ELAPSED`), **Live 3D Model Miniature & Current Layer Slice** (`Open Matching .cxdlpv4`), live sparkline graph, Live Parameter Sync (`Read`/`Push`), Job Controls, Z-Jog, and Vat Clean / UV Test.
 2. **`.cxdlpv4`**: Open any sliced file, verify `CRC-32`, scrub & play `1620×2560` UV layers, **`Find Peak Peel Layer`**, offline **Exposure Patcher** (`Save Patched .cxdlpv4`), and **`Send to Halot R6`** / **`Send & Start Print`**.
@@ -872,7 +888,8 @@ adb install -r sandyr6-companion-android/sandyr6-companion-v0.6rc-arm64-v8a.apk
 | `Ctrl+A` / `Ctrl+Shift+A` / `Ctrl+Shift+I` | Select All / Deselect All / Invert Selection |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+Shift+V` | Copy / Cut / Paste / Paste In Place |
 | `Shift+D` / `Ctrl+Shift+D` | Duplicate / **Auto Copy (Fill Build Plate)...** |
-| `Delete` / `F2` / `Shift+A` | Delete Selected / Rename / Custom Parametric Primitive Dialog |
+| `Ctrl+G` / `Ctrl+Shift+G` | **Group Selected** / **Ungroup Selected** in Scene Outliner |
+| `Delete` / `F2` / `Shift+A` | Delete Selected / Rename Object or Group / Custom Parametric Primitive Dialog |
 | `Q` / `G` / `R` / `S` | Select / Move / Rotate / Scale Tool |
 | `P` | Manual Add Support Mode (`Ctrl+LMB` inside deletes nearest pin) |
 | `F` / `A` | Frame Selected / Frame All |

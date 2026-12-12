@@ -161,7 +161,7 @@ void TelemetryGraphWidget::paintEvent(QPaintEvent*) {
 CompanionWindow::CompanionWindow(QWidget* parent)
     : QMainWindow(parent)
 {
-    setWindowTitle("SandyR6 Companion v0.6rc (.cxdlpv4 Viewer & Local Control)");
+    setWindowTitle("SandyR6 Companion v0.7 (.cxdlpv4 Viewer & Local Control)");
     resize(1340, 840);
     setAcceptDrops(true);
     setup_dark_theme();
