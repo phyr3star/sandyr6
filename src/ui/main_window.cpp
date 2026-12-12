@@ -1763,6 +1763,140 @@ void MainWindow::setup_docks() {
     eng_lab_tabs_->addTab(lab_str_scroll,  "Strength");
     eng_lab_tabs_->addTab(lab_cure_scroll, "Post-Cure");
 
+    // --- ENGINEERING LAB TAB 5: 3D UV Light Source Simulator (AVX 1.0 Raycast + Viewport Overlay) ---
+    auto* lab_uv_scroll = new QScrollArea();
+    lab_uv_scroll->setWidgetResizable(true);
+    auto* lab_uv_w = new QWidget();
+    auto* lab_uv_row = new QHBoxLayout(lab_uv_w);
+    lab_uv_row->setSpacing(10);
+
+    auto* uv_in_box = new QGroupBox("3D UV 405nm Light Source (X, Y, Z) & Chamber Specs");
+    auto* uv_form = new QFormLayout(uv_in_box);
+
+    uv_overlay_cb_ = new QCheckBox("Show 3D UV Light Source & Heatmap on Model");
+    uv_overlay_cb_->setChecked(false);
+    uv_overlay_cb_->setStyleSheet("font-weight: bold; color: #c4a6ff;");
+
+    uv_pos_x_spin_ = make_spin(-300.0, 300.0, 5.0, 1, " mm"); uv_pos_x_spin_->setValue(0.0);
+    uv_pos_y_spin_ = make_spin(-300.0, 300.0, 5.0, 1, " mm"); uv_pos_y_spin_->setValue(-65.0);
+    uv_pos_z_spin_ = make_spin(5.0, 350.0, 5.0, 1, " mm");    uv_pos_z_spin_->setValue(95.0);
+    auto* uv_xyz_row = new QHBoxLayout();
+    uv_xyz_row->setSpacing(4);
+    uv_xyz_row->addWidget(uv_pos_x_spin_, 1);
+    uv_xyz_row->addWidget(uv_pos_y_spin_, 1);
+    uv_xyz_row->addWidget(uv_pos_z_spin_, 1);
+
+    auto* uv_preset_row = new QHBoxLayout();
+    uv_preset_row->setSpacing(3);
+    auto add_uv_pos_btn = [&](const char* lbl, double x, double y, double z) {
+        auto* b = new QPushButton(lbl);
+        b->setStyleSheet("padding: 2px 5px; font-size: 10px;");
+        connect(b, &QPushButton::clicked, this, [this, x, y, z]() {
+            uv_pos_x_spin_->blockSignals(true); uv_pos_x_spin_->setValue(x); uv_pos_x_spin_->blockSignals(false);
+            uv_pos_y_spin_->blockSignals(true); uv_pos_y_spin_->setValue(y); uv_pos_y_spin_->blockSignals(false);
+            uv_pos_z_spin_->blockSignals(true); uv_pos_z_spin_->setValue(z); uv_pos_z_spin_->blockSignals(false);
+            if (uv_overlay_cb_ && !uv_overlay_cb_->isChecked()) uv_overlay_cb_->setChecked(true);
+            else update_uv_light_simulation();
+        });
+        uv_preset_row->addWidget(b);
+    };
+    add_uv_pos_btn("Top (0,0,120)", 0.0, 0.0, 120.0);
+    add_uv_pos_btn("Front 45°", 0.0, -75.0, 85.0);
+    add_uv_pos_btn("Side Close", 55.0, 0.0, 45.0);
+    add_uv_pos_btn("Box Corner", 65.0, -65.0, 95.0);
+
+    uv_watts_spin_ = make_spin(0.5, 60.0, 0.5, 1, " W"); uv_watts_spin_->setValue(6.0);
+    uv_watts_spin_->setToolTip("405nm UV optical output power (typical 20W DIY LED lamp ≈ 5–8W optical)");
+    uv_beam_deg_spin_ = make_spin(15.0, 120.0, 5.0, 0, " deg"); uv_beam_deg_spin_->setValue(55.0);
+    uv_foil_pct_spin_ = new QSpinBox();
+    uv_foil_pct_spin_->setRange(0, 60);
+    uv_foil_pct_spin_->setSingleStep(5);
+    uv_foil_pct_spin_->setSuffix(" %");
+    uv_foil_pct_spin_->setValue(15);
+    uv_foil_pct_spin_->setToolTip("Reflective aluminum foil / mirror chamber ambient bounce");
+    auto* uv_lamp_row = new QHBoxLayout();
+    uv_lamp_row->setSpacing(4);
+    uv_lamp_row->addWidget(uv_watts_spin_, 1);
+    uv_lamp_row->addWidget(uv_beam_deg_spin_, 1);
+    uv_lamp_row->addWidget(uv_foil_pct_spin_, 1);
+
+    uv_turntable_cb_ = new QCheckBox("360° Turntable Rotation Avg");
+    uv_turntable_cb_->setChecked(false);
+    uv_shadows_cb_ = new QCheckBox("AVX Self-Shadow Raycast");
+    uv_shadows_cb_->setChecked(true);
+    auto* uv_opt_row = new QHBoxLayout();
+    uv_opt_row->addWidget(uv_turntable_cb_);
+    uv_opt_row->addWidget(uv_shadows_cb_);
+
+    uv_live_diy_sync_cb_ = new QCheckBox("Auto-Link with Post-Cure 'DIY 405nm LED Lamp' Mode");
+    uv_live_diy_sync_cb_->setChecked(true);
+
+    connect(uv_overlay_cb_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) update_uv_light_simulation();
+        else if (viewport_) viewport_->set_uv_sim_visible(false);
+    });
+    for (auto* sp : {uv_pos_x_spin_, uv_pos_y_spin_, uv_pos_z_spin_, uv_watts_spin_, uv_beam_deg_spin_}) {
+        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, &MainWindow::update_uv_light_simulation);
+    }
+    connect(uv_foil_pct_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_uv_light_simulation);
+    connect(uv_turntable_cb_, &QCheckBox::toggled, this, &MainWindow::update_uv_light_simulation);
+    connect(uv_shadows_cb_,   &QCheckBox::toggled, this, &MainWindow::update_uv_light_simulation);
+    connect(uv_live_diy_sync_cb_, &QCheckBox::toggled, this, &MainWindow::update_uv_light_simulation);
+
+    uv_form->addRow(uv_overlay_cb_);
+    uv_form->addRow("UV Pos (X/Y/Z):", uv_xyz_row);
+    uv_form->addRow("Quick Pos:", uv_preset_row);
+    uv_form->addRow("Power / Beam / Foil:", uv_lamp_row);
+    uv_form->addRow(uv_opt_row);
+    uv_form->addRow(uv_live_diy_sync_cb_);
+
+    auto* uv_res_box = new QGroupBox("3D UV Irradiance & Shadow Simulation (AVX 1.0)");
+    auto* uv_res_v = new QVBoxLayout(uv_res_box);
+    uv_status_badge_ = new QLabel("UV SIMULATOR READY");
+    uv_status_badge_->setAlignment(Qt::AlignCenter);
+    uv_status_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #2c2452; color: #dcd0ff; font-weight: bold;");
+    uv_headline_label_ = new QLabel("Effective DIY UV: -- mW/cm²  |  Shadowed Area: --%");
+    uv_headline_label_->setAlignment(Qt::AlignCenter);
+    uv_headline_label_->setWordWrap(true);
+    uv_headline_label_->setStyleSheet("background: #232b38; color: #8ec5fc; padding: 7px; border-radius: 4px; font-size: 13px; font-weight: bold;");
+    uv_detail_label_ = new QLabel();
+    uv_detail_label_->setWordWrap(true);
+    uv_detail_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 8px; border-radius: 4px;");
+
+    auto* uv_act_row = new QHBoxLayout();
+    auto* b_uv_diy = new QPushButton("Sync to Post-Cure (DIY UV Lamp)");
+    b_uv_diy->setStyleSheet("background-color: #5b3ca6; font-weight: bold; padding: 6px;");
+    auto* b_uv_exp = new QPushButton("Push UV mW/cm² to Exposure Time");
+    b_uv_exp->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 6px;");
+    connect(b_uv_diy, &QPushButton::clicked, this, &MainWindow::on_uv_sync_to_post_cure_diy);
+    connect(b_uv_exp, &QPushButton::clicked, this, &MainWindow::on_uv_push_to_exposure);
+    uv_act_row->addWidget(b_uv_diy, 1);
+    uv_act_row->addWidget(b_uv_exp, 1);
+
+    uv_res_v->addWidget(uv_status_badge_);
+    uv_res_v->addWidget(uv_headline_label_);
+    uv_res_v->addWidget(uv_detail_label_, 1);
+    uv_res_v->addLayout(uv_act_row);
+
+    lab_uv_row->addWidget(uv_in_box, 1);
+    lab_uv_row->addWidget(uv_res_box, 1);
+    lab_uv_scroll->setWidget(lab_uv_w);
+
+    eng_lab_tabs_->addTab(lab_uv_scroll, "UV Simulator");
+
+    // Automatically show 3D UV overlay when the user switches onto the UV Simulator tab!
+    connect(eng_lab_tabs_, &QTabWidget::currentChanged, this, [this](int idx) {
+        if (idx == 4 && uv_overlay_cb_) {
+            if (!uv_overlay_cb_->isChecked()) {
+                uv_overlay_cb_->setChecked(true);
+            } else {
+                update_uv_light_simulation();
+            }
+        }
+    });
+
     eng_lab_dock_->setWidget(eng_lab_tabs_);
     eng_lab_dock_->setMinimumHeight(230);
     connect(eng_lab_dock_, &QDockWidget::visibilityChanged, this, [this](bool vis) {
@@ -3850,6 +3984,9 @@ void MainWindow::update_print_estimate() {
     update_support_thickness_estimate();
     update_structural_estimate();
     update_post_cure_estimate();
+    if (uv_overlay_cb_ && uv_overlay_cb_->isChecked()) {
+        update_uv_light_simulation();
+    }
 }
 
 void MainWindow::on_resin_type_changed(int idx) {
@@ -3968,8 +4105,13 @@ void MainWindow::on_cure_resin_type_changed(int idx) {
 void MainWindow::on_cure_station_changed(int idx) {
     auto st = static_cast<UvCureStationPreset>(std::clamp(idx, 0, 5));
     if (cure_uv_mw_spin_ && st != UvCureStationPreset::CustomIrradiance) {
+        float target_uv = get_uv_station_default_irradiance_mw_cm2(st);
+        if (st == UvCureStationPreset::DiyUvLampStrip &&
+            uv_live_diy_sync_cb_ && uv_live_diy_sync_cb_->isChecked() && last_uv_sim_.valid) {
+            target_uv = last_uv_sim_.effective_diy_uv_mw_cm2;
+        }
         cure_uv_mw_spin_->blockSignals(true);
-        cure_uv_mw_spin_->setValue(get_uv_station_default_irradiance_mw_cm2(st));
+        cure_uv_mw_spin_->setValue(target_uv);
         cure_uv_mw_spin_->blockSignals(false);
     }
     update_post_cure_estimate();
@@ -3987,6 +4129,168 @@ void MainWindow::on_cure_read_from_selected() {
         cure_geom_combo_->blockSignals(false);
     }
     update_post_cure_estimate();
+}
+
+void MainWindow::update_uv_light_simulation() {
+    if (!uv_detail_label_ || !uv_pos_x_spin_) return;
+
+    const SceneObject* target = scene_.resolve_support_target(scene_.selected_id());
+    if (!target || target->mesh.empty()) {
+        last_uv_sim_ = UvLightSimResult{};
+        if (viewport_) viewport_->set_uv_sim_visible(false);
+        if (uv_status_badge_) uv_status_badge_->setText("NO 3D MODEL SELECTED");
+        if (uv_headline_label_) uv_headline_label_->setText("Add or select a 3D model to simulate UV 405nm coverage.");
+        uv_detail_label_->setText("Select any visible 3D mesh in the scene to trace 405 nm UV irradiance and self-shadows from (X, Y, Z).");
+        return;
+    }
+
+    UvLightSimInput in;
+    in.lamp_pos_mm = {
+        static_cast<float>(uv_pos_x_spin_->value()),
+        static_cast<float>(uv_pos_y_spin_->value()),
+        static_cast<float>(uv_pos_z_spin_->value())
+    };
+    in.auto_aim_model      = true;
+    in.lamp_optical_watts  = static_cast<float>(uv_watts_spin_->value());
+    in.beam_half_angle_deg = static_cast<float>(uv_beam_deg_spin_->value());
+    in.foil_bounce_pct     = static_cast<float>(uv_foil_pct_spin_->value());
+    in.turntable_360       = uv_turntable_cb_ ? uv_turntable_cb_->isChecked() : false;
+    in.enable_self_shadows = uv_shadows_cb_   ? uv_shadows_cb_->isChecked()   : true;
+
+    last_uv_sim_ = simulate_uv_light_source(target->mesh, target->world_matrix(), in, target->id);
+    const auto& r = last_uv_sim_;
+
+    const bool show_overlay = uv_overlay_cb_ && uv_overlay_cb_->isChecked();
+    if (viewport_) {
+        viewport_->set_uv_sim_overlay(show_overlay, r);
+    }
+
+    // If Auto-Link is enabled and Post-Cure is in DIY 405nm LED Lamp mode (index 3), live-sync UV irradiance!
+    if (uv_live_diy_sync_cb_ && uv_live_diy_sync_cb_->isChecked() &&
+        cure_station_combo_ && cure_station_combo_->currentIndex() == static_cast<int>(UvCureStationPreset::DiyUvLampStrip) &&
+        cure_uv_mw_spin_) {
+        cure_uv_mw_spin_->blockSignals(true);
+        cure_uv_mw_spin_->setValue(r.effective_diy_uv_mw_cm2);
+        cure_uv_mw_spin_->blockSignals(false);
+        update_post_cure_estimate();
+    }
+
+    // Quick DIY cure-time preview using active resin/blend + simulated effective_diy_uv_mw_cm2
+    PostCureInput pc_in;
+    if (cure_resin_combo_) pc_in.resin_type = static_cast<ResinType>(std::clamp(cure_resin_combo_->currentIndex(), 0, 8));
+    if (cure_creality_preset_combo_) {
+        pc_in.creality_preset = static_cast<CrealityResinPreset>(
+            std::clamp(cure_creality_preset_combo_->currentIndex(), 0, kCrealityResinPresetCount - 1));
+    }
+    pc_in.resin_blend = active_resin_blend();
+    if (cure_pigment_combo_) pc_in.pigment = static_cast<ResinPigment>(std::clamp(cure_pigment_combo_->currentIndex(), 0, 3));
+    pc_in.uv_station = UvCureStationPreset::DiyUvLampStrip;
+    pc_in.custom_uv_mw_cm2 = r.effective_diy_uv_mw_cm2;
+    pc_in.cure_method = in.turntable_360 ? CureMethod::DryAirTurntable : CureMethod::ManualFlipNoTurntable;
+    AABB wb = target->world_aabb();
+    double det3 = std::fabs(static_cast<double>(target->world_matrix().determinant_3x3()));
+    double vol_ml = (std::fabs(target->mesh.last_metrics.signed_volume_mm3) * det3) / 1000.0;
+    double area_mm2 = target->mesh.last_metrics.surface_area_mm2 * std::cbrt(det3 * det3);
+    if (vol_ml > 1e-4 && area_mm2 > 1.0) {
+        pc_in.has_model_metrics = true;
+        pc_in.model_volume_ml = static_cast<float>(vol_ml);
+        pc_in.model_surface_area_mm2 = static_cast<float>(area_mm2);
+        pc_in.model_size_mm = wb.size();
+    }
+    auto diy_cure = estimate_post_cure_time(pc_in);
+
+    if (uv_status_badge_) {
+        const bool warn_hot = (r.max_irradiance_mw_cm2 > 38.0f);
+        const bool warn_shd = (r.shadowed_area_pct >= 35.0f);
+        if (warn_hot) {
+            uv_status_badge_->setText(QString("HOTSPOT RISK — PEAK %1 mW/cm²").arg(r.max_irradiance_mw_cm2, 0, 'f', 1));
+            uv_status_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #7a1f1f; color: #ffcdd2; font-weight: bold;");
+        } else if (warn_shd) {
+            uv_status_badge_->setText(QString("HEAVY SHADOWING (%1% DARK — FLIP / TURNTABLE)").arg(r.shadowed_area_pct, 0, 'f', 0));
+            uv_status_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #6b4b18; color: #ffe082; font-weight: bold;");
+        } else {
+            uv_status_badge_->setText(QString("GOOD 405nm COVERAGE — %1% UNIFORMITY").arg(r.uniformity_pct, 0, 'f', 0));
+            uv_status_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
+        }
+    }
+
+    if (uv_headline_label_) {
+        uv_headline_label_->setText(QString(
+            "Effective DIY UV: %1 mW/cm²  |  Est. DIY Cure: %2\n"
+            "Mean: %3  |  Peak: %4 mW/cm²  |  Shadowed (<1 mW): %5%")
+            .arg(r.effective_diy_uv_mw_cm2, 0, 'f', 1)
+            .arg(QString::fromStdString(format_cure_duration(diy_cure.recommended_cure_s)))
+            .arg(r.avg_irradiance_mw_cm2, 0, 'f', 1)
+            .arg(r.max_irradiance_mw_cm2, 0, 'f', 1)
+            .arg(r.shadowed_area_pct, 0, 'f', 0));
+    }
+
+    uv_detail_label_->setText(QString(
+        "Model: %1 (%2 tris, %3 cm²)\n"
+        "UV Lamp Pos: (%4, %5, %6) mm  ->  Aim Center: (%7, %8, %9) mm  (Dist: %10 mm)\n"
+        "Lamp: %11 W optical @ 405nm | Beam ±%12° | Foil Bounce: %13% | Mode: %14\n"
+        "Irradiance: Lit Avg %15 | Full Avg %16 | Min %17 | Peak %18 mW/cm²\n"
+        "DIY Post-Cure Preview (%19): %20 (Safe: %21 – %22)\n"
+        "\nNote: %23")
+        .arg(QString::fromStdString(target->name))
+        .arg(target->mesh.triangle_count())
+        .arg(r.total_surface_area_cm2, 0, 'f', 1)
+        .arg(r.lamp_pos_mm.x, 0, 'f', 1).arg(r.lamp_pos_mm.y, 0, 'f', 1).arg(r.lamp_pos_mm.z, 0, 'f', 1)
+        .arg(r.aim_target_mm.x, 0, 'f', 1).arg(r.aim_target_mm.y, 0, 'f', 1).arg(r.aim_target_mm.z, 0, 'f', 1)
+        .arg(r.distance_to_center_mm, 0, 'f', 1)
+        .arg(in.lamp_optical_watts, 0, 'f', 1)
+        .arg(in.beam_half_angle_deg, 0, 'f', 0)
+        .arg(in.foil_bounce_pct, 0, 'f', 0)
+        .arg(in.turntable_360 ? "360° Turntable" : "Static Lamp")
+        .arg(r.lit_avg_irradiance_mw_cm2, 0, 'f', 1)
+        .arg(r.avg_irradiance_mw_cm2, 0, 'f', 1)
+        .arg(r.min_irradiance_mw_cm2, 0, 'f', 1)
+        .arg(r.max_irradiance_mw_cm2, 0, 'f', 1)
+        .arg(QString::fromStdString(diy_cure.effective_blend_summary))
+        .arg(QString::fromStdString(format_cure_duration(diy_cure.recommended_cure_s)))
+        .arg(QString::fromStdString(format_cure_duration(diy_cure.safe_min_s)))
+        .arg(QString::fromStdString(format_cure_duration(diy_cure.safe_max_s)))
+        .arg(QString::fromStdString(r.advice)));
+}
+
+void MainWindow::on_uv_sync_to_post_cure_diy() {
+    if (!last_uv_sim_.valid) update_uv_light_simulation();
+    if (!last_uv_sim_.valid || !cure_station_combo_ || !cure_uv_mw_spin_) return;
+
+    cure_station_combo_->blockSignals(true);
+    cure_station_combo_->setCurrentIndex(static_cast<int>(UvCureStationPreset::DiyUvLampStrip));
+    cure_station_combo_->blockSignals(false);
+
+    cure_uv_mw_spin_->blockSignals(true);
+    cure_uv_mw_spin_->setValue(last_uv_sim_.effective_diy_uv_mw_cm2);
+    cure_uv_mw_spin_->blockSignals(false);
+
+    if (cure_method_combo_) {
+        cure_method_combo_->blockSignals(true);
+        cure_method_combo_->setCurrentIndex(
+            last_uv_sim_.turntable_360
+                ? static_cast<int>(CureMethod::DryAirTurntable)
+                : static_cast<int>(CureMethod::ManualFlipNoTurntable));
+        cure_method_combo_->blockSignals(false);
+    }
+
+    update_post_cure_estimate();
+    if (eng_lab_tabs_) eng_lab_tabs_->setCurrentIndex(3); // Jump to Post-Cure tab so user sees synced DIY result!
+    statusBar()->showMessage(
+        QString("Synced simulated DIY 405nm UV (%1 mW/cm²) to Post-Cure tab.")
+            .arg(last_uv_sim_.effective_diy_uv_mw_cm2, 0, 'f', 1), 5000);
+}
+
+void MainWindow::on_uv_push_to_exposure() {
+    if (!last_uv_sim_.valid) update_uv_light_simulation();
+    if (!last_uv_sim_.valid || !est_uv_mw_spin_) return;
+
+    const float clamped_uv = std::clamp(last_uv_sim_.effective_diy_uv_mw_cm2, 1.0f, 20.0f);
+    est_uv_mw_spin_->setValue(clamped_uv);
+    update_exposure_estimate();
+    if (eng_lab_tabs_) eng_lab_tabs_->setCurrentIndex(1); // Exposure Time tab
+    statusBar()->showMessage(
+        QString("Pushed simulated UV irradiance (%1 mW/cm²) to Exposure Time tab.").arg(clamped_uv, 0, 'f', 1), 5000);
 }
 
 void MainWindow::on_str_load_kg_changed(double kg) {

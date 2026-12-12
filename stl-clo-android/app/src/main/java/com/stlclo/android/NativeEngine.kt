@@ -145,5 +145,11 @@ object NativeEngine {
         wallMm: Float, chamberTempC: Float, expMarginPct: Float,
         readSelectedModel: Boolean
     ): String
+    @JvmStatic external fun nativeRunUvLightSimJson(
+        lampX: Float, lampY: Float, lampZ: Float,
+        watts: Float, beamDeg: Float, foilPct: Float,
+        turntable360: Boolean, shadows: Boolean, showOverlay: Boolean
+    ): String
+    @JvmStatic external fun nativeSetUvOverlayVisible(visible: Boolean)
     @JvmStatic external fun nativeGetStatusSummary(): String
 }

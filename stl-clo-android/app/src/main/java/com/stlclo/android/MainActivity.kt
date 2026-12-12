@@ -202,12 +202,26 @@ class MainActivity : AppCompatActivity() {
         }
         strengthCtrl = StrengthTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
         val cureCtrl = CureTimeTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
-        val resinLabCtrl = ResinLabTabController(
+        lateinit var resinLabCtrl: ResinLabTabController
+        val uvSimCtrl = UvSimTabController(
+            this,
+            ::runNativeMsg,
+            onSyncToPostCureDiy = { uvMw, tt ->
+                cureCtrl.applyDiyUvFromSimulator(uvMw, tt)
+                resinLabCtrl.selectSub(3) // Post-Cure tab
+            },
+            onPushToExposure = { uvMw ->
+                estimateCtrl.applyUvFromSimulator(uvMw)
+                resinLabCtrl.selectSub(1) // Exposure tab
+            }
+        )
+        resinLabCtrl = ResinLabTabController(
             this,
             supportsCtrl.buildAntiSnapView(),
             estimateCtrl.buildExposureView(),
             strengthCtrl.buildView(),
-            cureCtrl.buildView()
+            cureCtrl.buildView(),
+            uvSimCtrl.buildView()
         )
 
         tabViews.addAll(listOf(

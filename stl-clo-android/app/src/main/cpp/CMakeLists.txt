@@ -47,6 +47,8 @@ add_library(stlclo_android_core STATIC
     core/structural_calc.cpp
     core/cure_calc.hpp
     core/cure_calc.cpp
+    core/uv_sim.hpp
+    core/uv_sim.cpp
     core/scene.hpp
     core/scene.cpp
 )

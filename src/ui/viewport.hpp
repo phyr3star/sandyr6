@@ -2,6 +2,7 @@
 
 #include "core/avx_math.hpp"
 #include "core/scene.hpp"
+#include "core/uv_sim.hpp"
 
 #include <QOpenGLFunctions_3_3_Core>
 #include <QOpenGLShaderProgram>
@@ -69,6 +70,10 @@ public:
     void set_overhang_highlight(bool enabled, float overhang_angle_deg = 45.0f);
     bool overhang_highlight() const { return overhang_highlight_; }
 
+    void set_uv_sim_overlay(bool enabled, const UvLightSimResult& result);
+    void set_uv_sim_visible(bool enabled);
+    bool uv_sim_visible() const { return uv_overlay_enabled_; }
+
     void set_preview_support_settings(const SupportSettings& settings) {
         preview_sup_settings_ = settings;
     }
@@ -126,6 +131,8 @@ private:
     void draw_grid_and_axes(const Mat4& vp);
     void draw_gizmo(const Mat4& vp);
     void draw_support_overlay(const Mat4& vp);
+    void draw_uv_light_gizmo(const Mat4& vp);
+    void ensure_uv_heatmap_uploaded(const SceneObject& obj);
     void draw_bbox_highlight(const Mat4& vp, const AABB& box, const Vec3& color);
 
     Vec3 camera_eye() const;
@@ -188,9 +195,14 @@ private:
 
     // OpenGL 3.3 Core resources
     std::unique_ptr<QOpenGLShaderProgram> mesh_shader_;
+    std::unique_ptr<QOpenGLShaderProgram> uv_mesh_shader_;
     std::unique_ptr<QOpenGLShaderProgram> line_shader_;
     LineGpuBuffer grid_buf_;
     LineGpuBuffer dyn_line_buf_;
+    LineGpuBuffer uv_heat_buf_;
+    bool uv_overlay_enabled_ = false;
+    bool uv_heat_dirty_ = false;
+    UvLightSimResult uv_sim_{};
     std::unordered_map<uint64_t, MeshGpuBuffer> gpu_meshes_;
     bool gl_ready_ = false;
     QString gl_renderer_info_;

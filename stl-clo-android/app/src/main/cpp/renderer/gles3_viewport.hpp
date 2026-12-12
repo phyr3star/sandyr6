@@ -5,6 +5,7 @@
 
 #include "core/neon_math.hpp"
 #include "core/scene.hpp"
+#include "core/uv_sim.hpp"
 
 #include <cstdint>
 #include <string>
@@ -54,6 +55,15 @@ public:
         overhang_angle_deg_ = angle_deg;
     }
 
+    void set_uv_sim_overlay(bool enabled, const UvLightSimResult& result) {
+        uv_overlay_enabled_ = enabled;
+        uv_sim_ = result;
+        uv_heat_dirty_ = true;
+    }
+    void set_uv_sim_visible(bool enabled) {
+        uv_overlay_enabled_ = enabled;
+    }
+
     std::string gpu_info() const { return gpu_info_; }
 
 private:
@@ -68,6 +78,8 @@ private:
     void setup_shaders();
     void setup_grid();
     void ensure_mesh_uploaded(const SceneObject& obj, bool flat);
+    void ensure_uv_heatmap_uploaded(const SceneObject& obj);
+    void draw_uv_light_gizmo(const Mat4& vp);
     void prune_unused_buffers();
 
     Vec3 camera_eye() const;
@@ -89,10 +101,19 @@ private:
     float overhang_angle_deg_ = 45.0f;
 
     uint32_t mesh_prog_ = 0;
+    uint32_t uv_mesh_prog_ = 0;
     uint32_t line_prog_ = 0;
     uint32_t grid_vao_ = 0;
     uint32_t grid_vbo_ = 0;
     int32_t grid_vert_count_ = 0;
+    uint32_t uv_heat_vao_ = 0;
+    uint32_t uv_heat_vbo_ = 0;
+    int32_t uv_heat_vert_count_ = 0;
+    uint32_t uv_line_vao_ = 0;
+    uint32_t uv_line_vbo_ = 0;
+    bool uv_overlay_enabled_ = false;
+    bool uv_heat_dirty_ = false;
+    UvLightSimResult uv_sim_{};
     std::unordered_map<uint64_t, MeshGpuBuffer> gpu_meshes_;
     std::string gpu_info_ = "ARM Mali-G615 MC2 (OpenGL ES 3.2)";
 };

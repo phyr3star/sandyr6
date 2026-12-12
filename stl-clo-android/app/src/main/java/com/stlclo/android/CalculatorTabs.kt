@@ -361,6 +361,11 @@ class EstimateTabController(
         loffEd.setText(String.format(Locale.US, "%.1f", lightOff))
     }
 
+    fun applyUvFromSimulator(uvMw: Float) {
+        uvEd.setText(String.format(Locale.US, "%.1f", uvMw.coerceIn(1.0f, 20.0f)))
+        runExposure(false)
+    }
+
     fun refreshEstimate() {
         val lh = layerHEd.text.toString().toFloatOrNull() ?: 0.05f
         val exp = expEd.text.toString().toFloatOrNull() ?: 2.0f
@@ -772,6 +777,162 @@ class CureTimeTabController(
             "Post-Cure: $recStr ($risk risk)"
         }
     }
+
+    fun applyDiyUvFromSimulator(uvMw: Float, turntable360: Boolean) {
+        stationSp.setSelection(3) // DIY 405nm LED Lamp
+        uvMwEd.post {
+            uvMwEd.setText(String.format(Locale.US, "%.1f", uvMw.coerceIn(0.5f, 150.0f)))
+            methodSp.setSelection(if (turntable360) 0 else 3)
+            evaluate(false)
+        }
+    }
+}
+
+class UvSimTabController(
+    private val ctx: Context,
+    private val onRunAsync: (() -> String) -> Unit,
+    private val onSyncToPostCureDiy: (Float, Boolean) -> Unit,
+    private val onPushToExposure: (Float) -> Unit
+) {
+    private val overlayCb = UiKit.makeCheck(ctx, "Show 3D UV Light & Heatmap on Model", true)
+    private val xEd = UiKit.makeNumEdit(ctx, "0.0")
+    private val yEd = UiKit.makeNumEdit(ctx, "-65.0")
+    private val zEd = UiKit.makeNumEdit(ctx, "95.0")
+    private val wattsEd = UiKit.makeNumEdit(ctx, "6.0")
+    private val beamEd = UiKit.makeNumEdit(ctx, "55", decimal = false)
+    private val foilEd = UiKit.makeNumEdit(ctx, "15", decimal = false)
+    private val turntableCb = UiKit.makeCheck(ctx, "360° Turntable Rotation Avg", false)
+    private val shadowsCb = UiKit.makeCheck(ctx, "NEON Self-Shadow Raycast", true)
+    private val statusBanner = TextView(ctx).apply {
+        text = "Tap Run 3D UV Simulation"
+        textSize = 12.5f
+        setTypeface(null, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setPadding(UiKit.dp(ctx, 8), UiKit.dp(ctx, 6), UiKit.dp(ctx, 8), UiKit.dp(ctx, 6))
+        background = UiKit.roundBg(ctx, "#2C2452")
+        setTextColor(Color.parseColor("#DCD0FF"))
+    }
+    private val resultBox = UiKit.makeResultBox(
+        ctx,
+        "Simulates a 3D 405 nm UV light source at (X, Y, Z) overlapping your 3D model with NEON self-shadow raycasting and live OpenGL ES heatmap."
+    )
+    private var lastEffUvMw: Float = 4.5f
+    private var lastTurntable: Boolean = false
+
+    fun buildView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        overlayCb.setOnCheckedChangeListener { _, checked ->
+            onRunAsync {
+                NativeEngine.nativeSetUvOverlayVisible(checked)
+                if (checked) "3D UV Light overlay enabled." else "3D UV Light overlay hidden."
+            }
+        }
+
+        val card = UiKit.makeCard(ctx, "3D UV 405nm Light Source Simulator (NEON Raycast)")
+        card.addView(overlayCb)
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Lamp X (mm)", xEd),
+            UiKit.makeLabeled(ctx, "Lamp Y (mm)", yEd),
+            UiKit.makeLabeled(ctx, "Lamp Z (mm)", zEd)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeBtn(ctx, "Top", "#293240") { setPosAndRun(0f, 0f, 120f) },
+            UiKit.makeBtn(ctx, "Front 45°", "#293240") { setPosAndRun(0f, -75f, 85f) },
+            UiKit.makeBtn(ctx, "Side", "#293240") { setPosAndRun(55f, 0f, 45f) },
+            UiKit.makeBtn(ctx, "Corner", "#293240") { setPosAndRun(65f, -65f, 95f) }
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "UV Power (W)", wattsEd),
+            UiKit.makeLabeled(ctx, "Beam ±deg", beamEd),
+            UiKit.makeLabeled(ctx, "Foil Bounce %", foilEd)
+        ))
+        card.addView(UiKit.makeRow(ctx, 2, turntableCb, shadowsCb))
+        card.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeBtn(ctx, "Simulate 3D UV Source", "#5B3CA6") { runSim() }
+        ))
+        card.addView(UiKit.makeRow(ctx, 5,
+            UiKit.makeBtn(ctx, "Sync -> Post-Cure (DIY Lamp)", "#2B7A4B") {
+                onSyncToPostCureDiy(lastEffUvMw, lastTurntable)
+            },
+            UiKit.makeBtn(ctx, "Push UV -> Exposure", "#2F5D8C") {
+                onPushToExposure(lastEffUvMw)
+            }
+        ))
+        card.addView(statusBanner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        card.addView(resultBox, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        col.addView(card)
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun setPosAndRun(x: Float, y: Float, z: Float) {
+        xEd.setText(String.format(Locale.US, "%.1f", x))
+        yEd.setText(String.format(Locale.US, "%.1f", y))
+        zEd.setText(String.format(Locale.US, "%.1f", z))
+        if (!overlayCb.isChecked) overlayCb.isChecked = true
+        runSim()
+    }
+
+    private fun runSim() {
+        val lx = xEd.text.toString().toFloatOrNull() ?: 0f
+        val ly = yEd.text.toString().toFloatOrNull() ?: -65f
+        val lz = zEd.text.toString().toFloatOrNull() ?: 95f
+        val watts = wattsEd.text.toString().toFloatOrNull() ?: 6f
+        val beam = beamEd.text.toString().toFloatOrNull() ?: 55f
+        val foil = foilEd.text.toString().toFloatOrNull() ?: 15f
+        val tt = turntableCb.isChecked
+        val sh = shadowsCb.isChecked
+        val ov = overlayCb.isChecked
+
+        onRunAsync {
+            val j = JSONObject(NativeEngine.nativeRunUvLightSimJson(lx, ly, lz, watts, beam, foil, tt, sh, ov))
+            if (!j.optBoolean("ok", false)) {
+                val err = j.optString("error", "No model")
+                statusBanner.post {
+                    statusBanner.text = err
+                    resultBox.text = err
+                }
+                return@onRunAsync err
+            }
+            val eff = j.optDouble("effUvMw", 4.5).toFloat()
+            val maxMw = j.optDouble("maxMw", 0.0)
+            val shPct = j.optDouble("shadowPct", 0.0)
+            val unif = j.optDouble("uniformityPct", 0.0)
+            lastEffUvMw = eff
+            lastTurntable = tt
+
+            val txt = String.format(
+                Locale.US,
+                "Model: %s (%d tris, %.1f cm²)\n" +
+                "Lamp: (%.1f, %.1f, %.1f) mm | Dist: %.1f mm\n" +
+                "Effective DIY UV: %.1f mW/cm² (Avg %.1f | Lit %.1f | Peak %.1f)\n" +
+                "Uniformity: %.0f%% | Shadowed (<1 mW): %.0f%%\n%s",
+                j.optString("modelName"), j.optInt("tris"), j.optDouble("areaCm2"),
+                j.optDouble("lampX"), j.optDouble("lampY"), j.optDouble("lampZ"), j.optDouble("distMm"),
+                eff, j.optDouble("avgMw"), j.optDouble("litAvgMw"), maxMw,
+                unif, shPct, j.optString("advice")
+            )
+            statusBanner.post {
+                val (bg, fg, lbl) = when {
+                    maxMw > 38.0 -> Triple("#7A1F1F", "#FFCDD2", String.format(Locale.US, "HOTSPOT %.1f mW/cm² — EFF %.1f mW", maxMw, eff))
+                    shPct >= 35.0 -> Triple("#6B4B18", "#FFE082", String.format(Locale.US, "SHADOWED %.0f%% — EFF %.1f mW/cm²", shPct, eff))
+                    else -> Triple("#1E5631", "#B9F6CA", String.format(Locale.US, "EFF DIY UV: %.1f mW/cm² (%.0f%% UNIF)", eff, unif))
+                }
+                statusBanner.background = UiKit.roundBg(ctx, bg)
+                statusBanner.setTextColor(Color.parseColor(fg))
+                statusBanner.text = lbl
+                resultBox.text = txt
+            }
+            String.format(Locale.US, "UV Sim: %.1f mW/cm² effective (%.0f%% shadowed).", eff, shPct)
+        }
+    }
 }
 
 class ResinLabTabController(
@@ -779,10 +940,11 @@ class ResinLabTabController(
     private val antiSnapView: View,
     private val exposureView: View,
     private val strengthView: View,
-    private val postCureView: View
+    private val postCureView: View,
+    private val uvSimView: View
 ) {
     private val subBtns = ArrayList<Button>()
-    private val subViews = listOf(antiSnapView, exposureView, strengthView, postCureView)
+    private val subViews = listOf(antiSnapView, exposureView, strengthView, postCureView, uvSimView)
 
     fun buildView(): View {
         val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -790,12 +952,13 @@ class ResinLabTabController(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, UiKit.dp(ctx, 2), 0, UiKit.dp(ctx, 4))
         }
-        val labels = listOf("Anti-Snap", "Exposure", "Strength", "Post-Cure")
+        val labels = listOf("Anti-Snap", "Exp", "Strength", "Cure", "UV Sim")
         labels.forEachIndexed { idx, lbl ->
             val b = UiKit.makeBtn(ctx, lbl, "#232A35") { selectSub(idx) }
+            b.textSize = 10.5f
             subBtns.add(b)
             bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (idx > 0) leftMargin = UiKit.dp(ctx, 4)
+                if (idx > 0) leftMargin = UiKit.dp(ctx, 3)
             })
         }
         root.addView(bar)
@@ -811,7 +974,7 @@ class ResinLabTabController(
         return root
     }
 
-    private fun selectSub(idx: Int) {
+    fun selectSub(idx: Int) {
         subViews.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
         subBtns.forEachIndexed { i, b ->
             val sel = (i == idx)

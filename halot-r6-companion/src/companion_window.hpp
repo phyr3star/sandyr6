@@ -157,6 +157,9 @@ private:
     QTimer* elapsed_tick_timer_ = nullptr;
     QElapsedTimer elapsed_seg_clock_;
     qint64 elapsed_accum_ms_ = 0;
+    uint32_t elapsed_total_ref_s_ = 0;
+    uint32_t last_printing_remain_s_ = 0;
+    bool has_printing_remain_ref_ = false;
     bool elapsed_running_ = false;
     QString elapsed_state_tag_ = "IDLE";
     QString elapsed_job_key_;

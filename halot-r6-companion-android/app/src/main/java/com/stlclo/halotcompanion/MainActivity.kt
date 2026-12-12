@@ -78,10 +78,14 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private lateinit var sparklineView: TelemetrySparklineView
     private lateinit var telemetryText: TextView
     private var elapsedAccumMs: Long = 0L
+    private var elapsedTotalRefSec: Int = 0
+    private var lastPrintingRemainSec: Int = 0
+    private var hasPrintingRemainRef: Boolean = false
     private var elapsedSegStartMs: Long = -1L
     private var elapsedRunning: Boolean = false
     private var elapsedStateTag: String = "IDLE"
     private var elapsedJobKey: String = ""
+    private var docPrintTimeSec: Int = 0
     private var lastPrinterStatus: HalotPrinterStatus = HalotPrinterStatus()
     private var docThumbBmp: Bitmap? = null
     private var lastLivePreviewFile: String = ""
@@ -473,20 +477,21 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
             }
             pane.addView(TextView(this).apply {
                 text = label
-                textSize = 10f
+                textSize = 11f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#8FA4BD"))
-                setPadding(0, 0, 0, dp(3))
+                setTextColor(Color.parseColor("#9EC4F0"))
+                setPadding(0, 0, 0, dp(4))
             })
             val iv = ImageView(this).apply {
                 setBackgroundColor(Color.parseColor("#080B10"))
                 scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(2), dp(2), dp(2), dp(2))
             }
-            pane.addView(iv, LinearLayout.LayoutParams(dp(116), dp(116)))
+            pane.addView(iv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(176)))
             return pane to iv
         }
-        val (thumbPane, thumbIv) = makePrevPane("Model Miniature")
-        val (slicePane, sliceIv) = makePrevPane("Active Layer Slice")
+        val (thumbPane, thumbIv) = makePrevPane("3D Model Miniature")
+        val (slicePane, sliceIv) = makePrevPane("Current Layer Slice")
         liveThumbView = thumbIv
         liveSliceView = sliceIv
         prevImgsRow.addView(thumbPane, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -865,6 +870,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
                     docLoaded = true
                     docFileName = obj.optString("fileName", name)
                     docLayerCount = obj.optInt("layerCount", 0)
+                    docPrintTimeSec = obj.optInt("printTimeS", 0)
                     docTitleText.text = docFileName
                     val crcOk = obj.optBoolean("checksumValid", false)
                     val crcHex = String.format(Locale.US, "0x%08x", obj.optLong("crc32", 0L))
@@ -1369,7 +1375,8 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private fun currentElapsedSeconds(): Int {
         var total = elapsedAccumMs
         if (elapsedRunning && elapsedSegStartMs >= 0L) {
-            total += (SystemClock.elapsedRealtime() - elapsedSegStartMs).coerceAtLeast(0L)
+            val segMs = (SystemClock.elapsedRealtime() - elapsedSegStartMs).coerceAtLeast(0L)
+            total += if (hasPrintingRemainRef) segMs.coerceAtMost(65000L) else segMs
         }
         return (total / 1000L).coerceAtLeast(0L).toInt()
     }
@@ -1377,8 +1384,8 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private fun updateElapsedTimerFromStatus(st: HalotPrinterStatus) {
         val now = SystemClock.elapsedRealtime()
         if (!st.connected) {
-            if (elapsedRunning && elapsedSegStartMs >= 0L) {
-                elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+            if (elapsedRunning) {
+                elapsedAccumMs = currentElapsedSeconds().toLong() * 1000L
                 elapsedRunning = false
                 elapsedSegStartMs = -1L
             }
@@ -1387,26 +1394,92 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
             return
         }
 
-        val jobKey = "${baseFileName(st.activeFile).lowercase(Locale.US)}#${st.totalLayers}"
+        val printerBase = baseFileName(st.activeFile)
+        val jobKey = "${printerBase.lowercase(Locale.US)}#${st.totalLayers}"
+        val matchedDoc = docLoaded && printerBase.isNotEmpty() && printerBase.equals(docFileName, ignoreCase = true)
+        val docTotalSec = if (matchedDoc) docPrintTimeSec else 0
+
         when (st.state) {
             "Printing" -> {
                 val isNewJob = (elapsedStateTag == "IDLE" || elapsedStateTag == "DONE" || elapsedStateTag == "STOPPED") ||
                     (st.activeFile.isNotEmpty() && elapsedJobKey.isNotEmpty() && jobKey != elapsedJobKey)
+                val wasPausedOrOffline = (!elapsedRunning && !isNewJob)
+
                 if (isNewJob) {
-                    elapsedAccumMs = 0L
                     elapsedJobKey = jobKey
-                }
-                if (!elapsedRunning) {
+                    elapsedTotalRefSec = 0
+                    hasPrintingRemainRef = false
+                    lastPrintingRemainSec = st.remainingSec
+
+                    if (st.remainingSec > 0) {
+                        elapsedTotalRefSec = when {
+                            docTotalSec > st.remainingSec -> docTotalSec
+                            st.currentLayer > 1 && st.totalLayers > st.currentLayer -> {
+                                val frac = (st.currentLayer.toDouble() / st.totalLayers.toDouble()).coerceIn(0.0, 0.98)
+                                Math.round(st.remainingSec.toDouble() / (1.0 - frac).coerceAtLeast(0.02)).toInt()
+                            }
+                            else -> st.remainingSec
+                        }
+                        val refElapsedSec = (elapsedTotalRefSec - st.remainingSec).coerceAtLeast(0)
+                        elapsedAccumMs = refElapsedSec.toLong() * 1000L
+                        hasPrintingRemainRef = true
+                    } else {
+                        elapsedAccumMs = 0L
+                    }
                     elapsedSegStartMs = now
                     elapsedRunning = true
                     mainHandler.removeCallbacks(elapsedTickRunnable)
                     mainHandler.postDelayed(elapsedTickRunnable, 1000L)
+                } else {
+                    val curElSec = currentElapsedSeconds()
+                    if (st.remainingSec > 0) {
+                        if (wasPausedOrOffline) {
+                            lastPrintingRemainSec = st.remainingSec
+                            elapsedTotalRefSec = curElSec + st.remainingSec
+                            hasPrintingRemainRef = true
+                            elapsedSegStartMs = now
+                            elapsedRunning = true
+                            mainHandler.removeCallbacks(elapsedTickRunnable)
+                            mainHandler.postDelayed(elapsedTickRunnable, 1000L)
+                        } else if (!hasPrintingRemainRef) {
+                            elapsedTotalRefSec = if (docTotalSec > st.remainingSec) docTotalSec else (curElSec + st.remainingSec)
+                            lastPrintingRemainSec = st.remainingSec
+                            hasPrintingRemainRef = true
+                            if (elapsedTotalRefSec > st.remainingSec) {
+                                val refMs = (elapsedTotalRefSec - st.remainingSec).toLong() * 1000L
+                                if (refMs > elapsedAccumMs) {
+                                    elapsedAccumMs = refMs
+                                    elapsedSegStartMs = now
+                                }
+                            }
+                        } else if (st.remainingSec < lastPrintingRemainSec) {
+                            val deltaRem = lastPrintingRemainSec - st.remainingSec
+                            val byDeltaMs = elapsedAccumMs + deltaRem.toLong() * 1000L
+                            val byTotalMs = if (elapsedTotalRefSec > st.remainingSec) {
+                                (elapsedTotalRefSec - st.remainingSec).toLong() * 1000L
+                            } else 0L
+                            elapsedAccumMs = max(byDeltaMs, byTotalMs)
+                            lastPrintingRemainSec = st.remainingSec
+                            elapsedSegStartMs = now
+                        } else if (st.remainingSec > lastPrintingRemainSec) {
+                            elapsedAccumMs = curElSec.toLong() * 1000L
+                            elapsedTotalRefSec = curElSec + st.remainingSec
+                            lastPrintingRemainSec = st.remainingSec
+                            elapsedSegStartMs = now
+                        }
+                    }
+                    if (!elapsedRunning) {
+                        elapsedSegStartMs = now
+                        elapsedRunning = true
+                        mainHandler.removeCallbacks(elapsedTickRunnable)
+                        mainHandler.postDelayed(elapsedTickRunnable, 1000L)
+                    }
                 }
-                elapsedStateTag = "TICKING"
+                elapsedStateTag = if (hasPrintingRemainRef) "PRINTING (REF REM)" else "PRINTING"
             }
             "Paused" -> {
-                if (elapsedRunning && elapsedSegStartMs >= 0L) {
-                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                if (elapsedRunning) {
+                    elapsedAccumMs = currentElapsedSeconds().toLong() * 1000L
                     elapsedRunning = false
                     elapsedSegStartMs = -1L
                 }
@@ -1414,17 +1487,20 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
                 elapsedStateTag = "PAUSED"
             }
             "Finished", "Completed" -> {
-                if (elapsedRunning && elapsedSegStartMs >= 0L) {
-                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                if (elapsedRunning) {
+                    elapsedAccumMs = currentElapsedSeconds().toLong() * 1000L
                     elapsedRunning = false
                     elapsedSegStartMs = -1L
+                }
+                if (hasPrintingRemainRef && elapsedTotalRefSec > 0 && st.remainingSec == 0) {
+                    elapsedAccumMs = max(elapsedAccumMs, elapsedTotalRefSec.toLong() * 1000L)
                 }
                 mainHandler.removeCallbacks(elapsedTickRunnable)
                 elapsedStateTag = "DONE"
             }
             "Stopped", "Error" -> {
-                if (elapsedRunning && elapsedSegStartMs >= 0L) {
-                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                if (elapsedRunning) {
+                    elapsedAccumMs = currentElapsedSeconds().toLong() * 1000L
                     elapsedRunning = false
                     elapsedSegStartMs = -1L
                 }
@@ -1432,14 +1508,17 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
                 elapsedStateTag = st.state.uppercase(Locale.US)
             }
             else -> {
-                if (elapsedRunning && elapsedSegStartMs >= 0L) {
-                    elapsedAccumMs += (now - elapsedSegStartMs).coerceAtLeast(0L)
+                if (elapsedRunning) {
+                    elapsedAccumMs = currentElapsedSeconds().toLong() * 1000L
                     elapsedRunning = false
                     elapsedSegStartMs = -1L
                 }
                 mainHandler.removeCallbacks(elapsedTickRunnable)
                 if (st.activeFile.isEmpty()) {
                     elapsedAccumMs = 0L
+                    elapsedTotalRefSec = 0
+                    lastPrintingRemainSec = 0
+                    hasPrintingRemainRef = false
                     elapsedJobKey = ""
                 }
                 elapsedStateTag = "IDLE"
@@ -1450,9 +1529,9 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
     private fun refreshElapsedHud() {
         hudElapsedVal.text = formatClock(currentElapsedSeconds())
         hudElapsedSub.text = elapsedStateTag
-        val col = when (elapsedStateTag) {
-            "TICKING" -> "#8EF0B4"
-            "PAUSED" -> "#FFE082"
+        val col = when {
+            elapsedStateTag.startsWith("PRINTING") -> "#8EF0B4"
+            elapsedStateTag == "PAUSED" -> "#FFE082"
             else -> "#9BB0C9"
         }
         hudElapsedSub.setTextColor(Color.parseColor(col))
@@ -1503,7 +1582,7 @@ class MainActivity : AppCompatActivity(), HalotWifiListener {
         val fileSnapshot = docFileName
         val layerCountSnap = docLayerCount
         bgExec.execute {
-            val raw = HalotNative.renderLayerArgb(targetIdx, 240)
+            val raw = HalotNative.renderLayerArgb(targetIdx, 420)
             val metaJson = HalotNative.getLayerMetaJson(targetIdx)
             if (raw == null || raw.size <= 5) return@execute
             val w = raw[0]

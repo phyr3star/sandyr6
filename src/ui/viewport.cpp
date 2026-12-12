@@ -129,6 +129,49 @@ void main() {
 }
 )GLSL";
 
+const char* kUvHeatVertSrc = R"GLSL(
+#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+
+uniform mat4 uMVP;
+uniform mat4 uModel;
+uniform mat3 uNormalMat;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec3 vColor;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(uNormalMat * aNormal);
+    vColor = aColor;
+    gl_Position = uMVP * vec4(aPos, 1.0);
+}
+)GLSL";
+
+const char* kUvHeatFragSrc = R"GLSL(
+#version 330 core
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec3 vColor;
+
+uniform vec3 uCamPos;
+out vec4 FragColor;
+
+void main() {
+    vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 keyDir = normalize(vec3(0.45, -0.35, 0.82));
+    float diff = 0.72 + 0.28 * max(dot(N, keyDir), 0.0);
+    float rim  = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
+    FragColor = vec4(vColor * diff + vec3(0.45, 0.30, 0.85) * rim, 1.0);
+}
+)GLSL";
+
 void push_line(std::vector<float>& buf, const Vec3& a, const Vec3& b, const Vec3& col) {
     buf.push_back(a.x); buf.push_back(a.y); buf.push_back(a.z);
     buf.push_back(col.x); buf.push_back(col.y); buf.push_back(col.z);
@@ -167,7 +210,10 @@ ViewportWidget::~ViewportWidget() {
     if (grid_buf_.vao) glDeleteVertexArrays(1, &grid_buf_.vao);
     if (dyn_line_buf_.vbo) glDeleteBuffers(1, &dyn_line_buf_.vbo);
     if (dyn_line_buf_.vao) glDeleteVertexArrays(1, &dyn_line_buf_.vao);
+    if (uv_heat_buf_.vbo) glDeleteBuffers(1, &uv_heat_buf_.vbo);
+    if (uv_heat_buf_.vao) glDeleteVertexArrays(1, &uv_heat_buf_.vao);
     mesh_shader_.reset();
+    uv_mesh_shader_.reset();
     line_shader_.reset();
     doneCurrent();
 }
@@ -192,6 +238,18 @@ void ViewportWidget::set_tool_mode(ToolMode mode) {
 void ViewportWidget::set_overhang_highlight(bool enabled, float overhang_angle_deg) {
     overhang_highlight_ = enabled;
     overhang_angle_deg_ = overhang_angle_deg;
+    update();
+}
+
+void ViewportWidget::set_uv_sim_overlay(bool enabled, const UvLightSimResult& result) {
+    uv_overlay_enabled_ = enabled;
+    uv_sim_ = result;
+    uv_heat_dirty_ = true;
+    update();
+}
+
+void ViewportWidget::set_uv_sim_visible(bool enabled) {
+    uv_overlay_enabled_ = enabled;
     update();
 }
 
@@ -298,6 +356,11 @@ void ViewportWidget::setup_shaders() {
     mesh_shader_->addShaderFromSourceCode(QOpenGLShader::Vertex, kMeshVertSrc);
     mesh_shader_->addShaderFromSourceCode(QOpenGLShader::Fragment, kMeshFragSrc);
     mesh_shader_->link();
+
+    uv_mesh_shader_ = std::make_unique<QOpenGLShaderProgram>();
+    uv_mesh_shader_->addShaderFromSourceCode(QOpenGLShader::Vertex, kUvHeatVertSrc);
+    uv_mesh_shader_->addShaderFromSourceCode(QOpenGLShader::Fragment, kUvHeatFragSrc);
+    uv_mesh_shader_->link();
 
     line_shader_ = std::make_unique<QOpenGLShaderProgram>();
     line_shader_->addShaderFromSourceCode(QOpenGLShader::Vertex, kLineVertSrc);
@@ -608,6 +671,147 @@ void ViewportWidget::draw_gizmo(const Mat4& vp) {
     glEnable(GL_DEPTH_TEST);
 }
 
+void ViewportWidget::ensure_uv_heatmap_uploaded(const SceneObject& obj) {
+    if (!uv_heat_dirty_ && uv_heat_buf_.vao != 0 && uv_heat_buf_.vertex_count == static_cast<GLsizei>(obj.mesh.triangle_count() * 3)) {
+        return;
+    }
+    const Mesh& m = obj.mesh;
+    const std::size_t nt = m.triangle_count();
+    if (nt == 0 || uv_sim_.tri_heatmap_rgb.size() != nt) {
+        uv_heat_buf_.vertex_count = 0;
+        uv_heat_dirty_ = false;
+        return;
+    }
+
+    std::vector<float> interleaved(nt * 27); // 3 verts * (pos3 + norm3 + col3)
+    const bool has_fn = (m.fnx.size() == nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        uint32_t idx[3] = {m.i0[t], m.i1[t], m.i2[t]};
+        float fnx = has_fn ? m.fnx[t] : 0.0f;
+        float fny = has_fn ? m.fny[t] : 0.0f;
+        float fnz = has_fn ? m.fnz[t] : 1.0f;
+        const Vec3& col = uv_sim_.tri_heatmap_rgb[t];
+        float* dst = interleaved.data() + t * 27;
+        for (int k = 0; k < 3; ++k) {
+            uint32_t v = idx[k];
+            dst[k * 9 + 0] = m.vx[v];
+            dst[k * 9 + 1] = m.vy[v];
+            dst[k * 9 + 2] = m.vz[v];
+            dst[k * 9 + 3] = fnx;
+            dst[k * 9 + 4] = fny;
+            dst[k * 9 + 5] = fnz;
+            dst[k * 9 + 6] = col.x;
+            dst[k * 9 + 7] = col.y;
+            dst[k * 9 + 8] = col.z;
+        }
+    }
+
+    if (uv_heat_buf_.vao == 0) {
+        glGenVertexArrays(1, &uv_heat_buf_.vao);
+        glGenBuffers(1, &uv_heat_buf_.vbo);
+    }
+    glBindVertexArray(uv_heat_buf_.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, uv_heat_buf_.vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
+                 interleaved.data(), GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void*>(6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glBindVertexArray(0);
+
+    uv_heat_buf_.vertex_count = static_cast<GLsizei>(nt * 3);
+    uv_heat_dirty_ = false;
+}
+
+void ViewportWidget::draw_uv_light_gizmo(const Mat4& vp) {
+    if (!uv_overlay_enabled_ || !uv_sim_.valid) return;
+
+    const Vec3 lamp = uv_sim_.lamp_pos_mm;
+    const Vec3 aim  = uv_sim_.aim_target_mm;
+    Vec3 dir = aim - lamp;
+    float dist = dir.length();
+    if (dist < 1e-3f) { dir = {0.0f, 0.0f, -1.0f}; dist = 50.0f; }
+    else dir = dir / dist;
+
+    Vec3 up_ref = (std::fabs(dir.z) < 0.92f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{1.0f, 0.0f, 0.0f};
+    Vec3 right = dir.cross(up_ref).normalized();
+    Vec3 up    = right.cross(dir).normalized();
+
+    const Vec3 uv_core{0.85f, 0.65f, 1.00f};
+    const Vec3 uv_ring{0.62f, 0.30f, 1.00f};
+    const Vec3 uv_cone{0.34f, 0.72f, 1.00f};
+    const Vec3 uv_drop{0.48f, 0.42f, 0.72f};
+
+    std::vector<float> lines;
+    // 1. Glowing 405nm UV emitter orb (3 orthogonal rings + core star)
+    const float r = std::clamp(distance_ * 0.032f, 3.5f, 9.0f);
+    constexpr int kSegs = 24;
+    for (int i = 0; i < kSegs; ++i) {
+        float a0 = 6.2831853f * static_cast<float>(i) / kSegs;
+        float a1 = 6.2831853f * static_cast<float>(i + 1) / kSegs;
+        float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+        push_line(lines, lamp + Vec3{r * c0, r * s0, 0}, lamp + Vec3{r * c1, r * s1, 0}, uv_ring);
+        push_line(lines, lamp + Vec3{r * c0, 0, r * s0}, lamp + Vec3{r * c1, 0, r * s1}, uv_ring);
+        push_line(lines, lamp + Vec3{0, r * c0, r * s0}, lamp + Vec3{0, r * c1, r * s1}, uv_ring);
+    }
+    push_line(lines, lamp - Vec3{r * 0.7f, 0, 0}, lamp + Vec3{r * 0.7f, 0, 0}, uv_core);
+    push_line(lines, lamp - Vec3{0, r * 0.7f, 0}, lamp + Vec3{0, r * 0.7f, 0}, uv_core);
+    push_line(lines, lamp - Vec3{0, 0, r * 0.7f}, lamp + Vec3{0, 0, r * 0.7f}, uv_core);
+
+    // 2. Center aim beam & spotlight cone
+    push_line(lines, lamp, aim, uv_core);
+    const float cone_len = std::clamp(dist * 0.78f, 12.0f, 160.0f);
+    const float cone_rad = std::min(cone_len * std::tan(std::clamp(uv_sim_.beam_half_angle_deg, 12.0f, 75.0f) * kDegToRad), 110.0f);
+    const Vec3 cone_center = lamp + dir * cone_len;
+    constexpr int kConeSegs = 24;
+    for (int i = 0; i < kConeSegs; ++i) {
+        float a0 = 6.2831853f * static_cast<float>(i) / kConeSegs;
+        float a1 = 6.2831853f * static_cast<float>(i + 1) / kConeSegs;
+        Vec3 p0 = cone_center + right * (cone_rad * std::cos(a0)) + up * (cone_rad * std::sin(a0));
+        Vec3 p1 = cone_center + right * (cone_rad * std::cos(a1)) + up * (cone_rad * std::sin(a1));
+        push_line(lines, p0, p1, uv_cone);
+        if (i % 3 == 0) {
+            push_line(lines, lamp, p0, uv_cone);
+        }
+    }
+
+    // 3. Coordinate drop-line to Z=0 build plate with floor crosshair
+    const Vec3 floor_pt{lamp.x, lamp.y, 0.0f};
+    push_line(lines, lamp, floor_pt, uv_drop);
+    push_line(lines, floor_pt - Vec3{5.0f, 0, 0}, floor_pt + Vec3{5.0f, 0, 0}, uv_drop);
+    push_line(lines, floor_pt - Vec3{0, 5.0f, 0}, floor_pt + Vec3{0, 5.0f, 0}, uv_drop);
+
+    // 4. Turntable 360 orbit ring if turntable mode is active
+    if (uv_sim_.turntable_360) {
+        float orb_r = std::hypot(lamp.x - aim.x, lamp.y - aim.y);
+        if (orb_r > 2.0f) {
+            constexpr int kOrbSegs = 36;
+            for (int i = 0; i < kOrbSegs; i += 2) {
+                float a0 = 6.2831853f * static_cast<float>(i) / kOrbSegs;
+                float a1 = 6.2831853f * static_cast<float>(i + 1) / kOrbSegs;
+                Vec3 q0{aim.x + orb_r * std::cos(a0), aim.y + orb_r * std::sin(a0), lamp.z};
+                Vec3 q1{aim.x + orb_r * std::cos(a1), aim.y + orb_r * std::sin(a1), lamp.z};
+                push_line(lines, q0, q1, {0.26f, 0.90f, 0.72f});
+            }
+        }
+    }
+
+    line_shader_->bind();
+    glUniformMatrix4fv(line_shader_->uniformLocation("uVP"), 1, GL_FALSE, vp.m);
+    glBindVertexArray(dyn_line_buf_.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, dyn_line_buf_.vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(lines.size() * sizeof(float)),
+                 lines.data(), GL_DYNAMIC_DRAW);
+    glLineWidth(1.5f);
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size() / 6));
+    glLineWidth(1.0f);
+    glBindVertexArray(0);
+    line_shader_->release();
+}
+
 void ViewportWidget::draw_support_overlay(const Mat4& vp) {
     if (!scene_) return;
     if (tool_mode_ != ToolMode::AddSupport && tool_mode_ != ToolMode::DeleteSupport) return;
@@ -728,6 +932,13 @@ void ViewportWidget::paintGL() {
         for (const auto& obj : scene_->objects()) {
             if (!obj.visible || obj.mesh.empty()) continue;
 
+            // If UV Irradiance Heatmap overlay is active for this object (and not wireframe-only), draw it in the UV heatmap pass below
+            const bool render_as_uv_heat = uv_overlay_enabled_ && uv_sim_.valid &&
+                                           obj.id == uv_sim_.object_id &&
+                                           uv_sim_.tri_heatmap_rgb.size() == obj.mesh.triangle_count() &&
+                                           shading_mode_ != ShadingMode::Wireframe;
+            if (render_as_uv_heat) continue;
+
             ensure_mesh_uploaded(obj, use_flat);
             const auto& buf = gpu_meshes_[obj.id];
             if (buf.vertex_count == 0) continue;
@@ -798,6 +1009,36 @@ void ViewportWidget::paintGL() {
         }
         mesh_shader_->release();
 
+        // Draw UV Light Source Irradiance Heatmap mesh (per-triangle 405nm mW/cm^2 & self-shadows)
+        if (uv_overlay_enabled_ && uv_sim_.valid && shading_mode_ != ShadingMode::Wireframe) {
+            if (const SceneObject* uv_obj = scene_->find(uv_sim_.object_id)) {
+                if (uv_obj->visible && !uv_obj->mesh.empty() &&
+                    uv_sim_.tri_heatmap_rgb.size() == uv_obj->mesh.triangle_count()) {
+                    ensure_uv_heatmap_uploaded(*uv_obj);
+                    if (uv_heat_buf_.vertex_count > 0 && uv_mesh_shader_) {
+                        Mat4 model = uv_obj->world_matrix();
+                        Mat4 mvp = vp * model;
+                        Mat4 norm4 = model.inverted().transposed();
+                        float nmat[9] = {
+                            norm4.m[0], norm4.m[1], norm4.m[2],
+                            norm4.m[4], norm4.m[5], norm4.m[6],
+                            norm4.m[8], norm4.m[9], norm4.m[10]
+                        };
+                        uv_mesh_shader_->bind();
+                        glUniformMatrix4fv(uv_mesh_shader_->uniformLocation("uMVP"), 1, GL_FALSE, mvp.m);
+                        glUniformMatrix4fv(uv_mesh_shader_->uniformLocation("uModel"), 1, GL_FALSE, model.m);
+                        glUniformMatrix3fv(uv_mesh_shader_->uniformLocation("uNormalMat"), 1, GL_FALSE, nmat);
+                        glUniform3f(uv_mesh_shader_->uniformLocation("uCamPos"), cam.x, cam.y, cam.z);
+                        glBindVertexArray(uv_heat_buf_.vao);
+                        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                        glDrawArrays(GL_TRIANGLES, 0, uv_heat_buf_.vertex_count);
+                        glBindVertexArray(0);
+                        uv_mesh_shader_->release();
+                    }
+                }
+            }
+        }
+
         // Draw selection bounding boxes for all selected objects (primary gold, secondary cyan, multi orange)
         for (const auto& obj : scene_->objects()) {
             if (!obj.visible) continue;
@@ -815,6 +1056,7 @@ void ViewportWidget::paintGL() {
 
         draw_gizmo(vp);
         draw_support_overlay(vp);
+        draw_uv_light_gizmo(vp);
     }
 
     // Crisp HUD overlay & marquee box selection using QPainter
@@ -856,6 +1098,37 @@ void ViewportWidget::paintGL() {
     p.fillRect(bg, QColor(18, 22, 28, 185));
     p.setPen(QColor(220, 230, 242));
     p.drawText(bg.adjusted(10, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, hud);
+
+    if (uv_overlay_enabled_ && uv_sim_.valid) {
+        const int leg_w = 248;
+        const int leg_h = 54;
+        QRect lbg(width() - leg_w - 12, 10, leg_w, leg_h);
+        p.fillRect(lbg, QColor(16, 18, 28, 205));
+        p.setPen(QColor(135, 110, 235));
+        p.drawRect(lbg);
+        p.setPen(QColor(215, 205, 255));
+        p.drawText(lbg.left() + 8, lbg.top() + 15,
+            QString("UV 405nm @ (%1, %2, %3) mm  |  Eff %4 mW/cm²")
+                .arg(uv_sim_.lamp_pos_mm.x, 0, 'f', 0)
+                .arg(uv_sim_.lamp_pos_mm.y, 0, 'f', 0)
+                .arg(uv_sim_.lamp_pos_mm.z, 0, 'f', 0)
+                .arg(uv_sim_.effective_diy_uv_mw_cm2, 0, 'f', 1));
+        // Gradient bar
+        QRect bar(lbg.left() + 8, lbg.top() + 22, leg_w - 16, 12);
+        QLinearGradient grad(bar.left(), bar.top(), bar.right(), bar.top());
+        grad.setColorAt(0.00, QColor(24, 18, 42));
+        grad.setColorAt(0.25, QColor(108, 30, 198));
+        grad.setColorAt(0.50, QColor(26, 144, 245));
+        grad.setColorAt(0.78, QColor(42, 235, 158));
+        grad.setColorAt(1.00, QColor(255, 240, 72));
+        p.fillRect(bar, grad);
+        p.setPen(QColor(180, 194, 215));
+        p.drawText(bar.left(), bar.bottom() + 14, "0 (Shadow)");
+        p.drawText(bar.left() + bar.width() / 2 - 22, bar.bottom() + 14,
+            QString("%1").arg(uv_sim_.heatmap_scale_max_mw * 0.5f, 0, 'f', 1));
+        p.drawText(bar.right() - 56, bar.bottom() + 14,
+            QString("%1 mW").arg(uv_sim_.heatmap_scale_max_mw, 0, 'f', 1));
+    }
 
     QString controls = (tool_mode_ == ToolMode::AddSupport)
         ? "LMB on Red Overhang: Place Support  |  Ctrl+LMB: Delete Nearest Pin  |  MMB/Alt+LMB: Orbit  |  RMB: Pan"

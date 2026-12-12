@@ -10,6 +10,7 @@
 #include "core/stl_io.hpp"
 #include "core/structural_calc.hpp"
 #include "core/supports.hpp"
+#include "core/uv_sim.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -157,6 +158,17 @@ int main() {
     pc_ww.cure_method = CureMethod::WaterSubmerged;
     auto pc_r3 = estimate_post_cure_time(pc_ww);
     CHECK(!pc_r3.water_cure_compatible && pc_r3.risk_level == CureRiskLevel::High);
+
+    // 3D UV Light Source Simulator (NEON self-shadows + turntable + inverse-square check)
+    Mesh uv_tor = make_torus(16.0f, 5.0f, 20, 12);
+    Mat4 uv_xf = Mat4::translation({0.0f, 0.0f, 10.0f});
+    UvLightSimInput u_stat, u_tt;
+    u_stat.lamp_pos_mm = {0.0f, -65.0f, 50.0f};
+    u_stat.foil_bounce_pct = 5.0f;
+    u_tt = u_stat; u_tt.turntable_360 = true;
+    auto ur1 = simulate_uv_light_source(uv_tor, uv_xf, u_stat, 1);
+    auto ur2 = simulate_uv_light_source(uv_tor, uv_xf, u_tt, 1);
+    CHECK(ur1.valid && ur2.valid && ur2.shadowed_area_pct < ur1.shadowed_area_pct);
 
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;

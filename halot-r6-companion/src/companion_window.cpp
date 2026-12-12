@@ -570,44 +570,47 @@ void CompanionWindow::setup_ui() {
     print_prog_bar_->setFormat("0.0%");
     tel_v->addWidget(print_prog_bar_);
 
-    // Live Print Preview Strip: Model Miniature + Currently Printing Layer Slice
+    // Live Print Preview Strip: Enlarged 3D Model Miniature + Currently Printing Layer Slice
     auto* prev_frame = new QFrame();
     prev_frame->setStyleSheet("QFrame { background: #10151d; border: 1px solid #2b3545; border-radius: 6px; }");
-    auto* prev_row = new QHBoxLayout(prev_frame);
-    prev_row->setContentsMargins(8, 6, 8, 6);
-    prev_row->setSpacing(8);
+    auto* prev_outer_v = new QVBoxLayout(prev_frame);
+    prev_outer_v->setContentsMargins(8, 8, 8, 8);
+    prev_outer_v->setSpacing(6);
+
+    auto* prev_imgs_row = new QHBoxLayout();
+    prev_imgs_row->setSpacing(10);
 
     auto make_preview_slot = [](const QString& title, QLabel*& out_img) -> QVBoxLayout* {
         auto* vl = new QVBoxLayout();
-        vl->setSpacing(2);
+        vl->setSpacing(3);
         auto* tl = new QLabel(title);
         tl->setAlignment(Qt::AlignCenter);
-        tl->setStyleSheet("border: none; color: #8fa4bd; font-size: 10px; font-weight: bold;");
+        tl->setStyleSheet("border: none; color: #9ec4f0; font-size: 11px; font-weight: bold;");
         out_img = new QLabel("No Preview");
-        out_img->setFixedSize(108, 108);
+        out_img->setFixedSize(196, 196);
         out_img->setAlignment(Qt::AlignCenter);
-        out_img->setStyleSheet("background: #080b10; border: 1px solid #2c3544; border-radius: 4px; color: #67778c; font-size: 10px;");
+        out_img->setStyleSheet("background: #080b10; border: 1px solid #303c4e; border-radius: 5px; color: #67778c; font-size: 11px;");
         vl->addWidget(tl);
-        vl->addWidget(out_img);
+        vl->addWidget(out_img, 0, Qt::AlignCenter);
         return vl;
     };
-    prev_row->addLayout(make_preview_slot("Model Miniature", live_thumb_label_));
-    prev_row->addLayout(make_preview_slot("Active Layer Slice", live_slice_label_));
+    prev_imgs_row->addLayout(make_preview_slot("3D Model Miniature", live_thumb_label_), 1);
+    prev_imgs_row->addLayout(make_preview_slot("Current Layer Slice", live_slice_label_), 1);
+    prev_outer_v->addLayout(prev_imgs_row);
 
-    auto* prev_info_v = new QVBoxLayout();
-    prev_info_v->setSpacing(4);
+    auto* prev_info_row = new QHBoxLayout();
+    prev_info_row->setSpacing(8);
     live_preview_caption_ = new QLabel(
-        "Live Miniature & Active Layer Slice\n"
-        "Open or upload the .cxdlpv4 file being printed to view the 3D miniature and real-time UV layer mask.\n"
+        "Live 3D Miniature & Current Layer Slice — Open or upload the .cxdlpv4 file being printed to view real-time UV slices.\n"
         "(Halot R6 WiFi protocol :18188 does not stream thumbnails back from printer flash.)");
     live_preview_caption_->setWordWrap(true);
     live_preview_caption_->setStyleSheet("border: none; color: #b5c6dc; font-size: 11px;");
     btn_load_matching_ = new QPushButton("Open Matching .cxdlpv4...");
-    btn_load_matching_->setStyleSheet("background-color: #2c6aa0; font-weight: bold;");
+    btn_load_matching_->setStyleSheet("background-color: #2c6aa0; font-weight: bold; padding: 6px 10px;");
     connect(btn_load_matching_, &QPushButton::clicked, this, &CompanionWindow::on_open_cxdlpv4);
-    prev_info_v->addWidget(live_preview_caption_, 1);
-    prev_info_v->addWidget(btn_load_matching_);
-    prev_row->addLayout(prev_info_v, 1);
+    prev_info_row->addWidget(live_preview_caption_, 1);
+    prev_info_row->addWidget(btn_load_matching_);
+    prev_outer_v->addLayout(prev_info_row);
     tel_v->addWidget(prev_frame);
 
     telemetry_graph_ = new TelemetryGraphWidget();
@@ -1406,7 +1409,8 @@ void CompanionWindow::on_protocol_log(const QString& dir, const QString& payload
 uint64_t CompanionWindow::current_elapsed_seconds() const {
     qint64 total_ms = elapsed_accum_ms_;
     if (elapsed_running_) {
-        total_ms += elapsed_seg_clock_.elapsed();
+        const qint64 seg_ms = elapsed_seg_clock_.elapsed();
+        total_ms += has_printing_remain_ref_ ? std::min<qint64>(seg_ms, 65000) : seg_ms;
     }
     return static_cast<uint64_t>(std::max<qint64>(0, total_ms / 1000));
 }
@@ -1414,7 +1418,7 @@ uint64_t CompanionWindow::current_elapsed_seconds() const {
 void CompanionWindow::update_elapsed_timer_from_status(const HalotPrinterStatus& st) {
     if (!st.connected) {
         if (elapsed_running_) {
-            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_accum_ms_ = static_cast<qint64>(current_elapsed_seconds()) * 1000;
             elapsed_running_ = false;
         }
         elapsed_tick_timer_->stop();
@@ -1422,41 +1426,112 @@ void CompanionWindow::update_elapsed_timer_from_status(const HalotPrinterStatus&
         return;
     }
 
-    const QString job_key = QFileInfo(st.active_file).fileName().toLower() + "#" + QString::number(st.total_layers);
+    const QString printer_base = QFileInfo(st.active_file).fileName();
+    const QString job_key = printer_base.toLower() + "#" + QString::number(st.total_layers);
+    const bool matched_doc = doc_.is_loaded() && !printer_base.isEmpty() &&
+                             (printer_base.compare(QString::fromStdString(doc_.file_name()), Qt::CaseInsensitive) == 0);
+    const uint32_t doc_total_s = matched_doc ? doc_.info().print_time_s : 0;
+
     if (st.state == "Printing") {
         const bool is_new_job = (elapsed_state_tag_ == "IDLE" || elapsed_state_tag_ == "DONE" ||
                                  elapsed_state_tag_ == "STOPPED") ||
                                 (!st.active_file.isEmpty() && !elapsed_job_key_.isEmpty() &&
                                  job_key != elapsed_job_key_);
+        const bool was_paused_or_offline = (!elapsed_running_ && !is_new_job);
+
         if (is_new_job) {
-            elapsed_accum_ms_ = (st.elapsed_s > 0) ? static_cast<qint64>(st.elapsed_s) * 1000 : 0;
             elapsed_job_key_ = job_key;
-        } else if (elapsed_accum_ms_ == 0 && !elapsed_running_ && st.elapsed_s > 0) {
-            elapsed_accum_ms_ = static_cast<qint64>(st.elapsed_s) * 1000;
-        }
-        if (!elapsed_running_) {
+            elapsed_total_ref_s_ = 0;
+            has_printing_remain_ref_ = false;
+            last_printing_remain_s_ = st.remaining_s;
+
+            if (st.remaining_s > 0) {
+                if (doc_total_s > st.remaining_s) {
+                    elapsed_total_ref_s_ = doc_total_s;
+                } else if (st.current_layer > 1 && st.total_layers > st.current_layer) {
+                    const double frac = std::clamp(
+                        static_cast<double>(st.current_layer) / static_cast<double>(st.total_layers),
+                        0.0, 0.98);
+                    elapsed_total_ref_s_ = static_cast<uint32_t>(
+                        std::llround(static_cast<double>(st.remaining_s) / std::max(0.02, 1.0 - frac)));
+                } else {
+                    elapsed_total_ref_s_ = st.remaining_s;
+                }
+                const uint32_t ref_elapsed_s = (elapsed_total_ref_s_ > st.remaining_s)
+                    ? (elapsed_total_ref_s_ - st.remaining_s) : 0;
+                elapsed_accum_ms_ = static_cast<qint64>(std::max(ref_elapsed_s, st.elapsed_s)) * 1000;
+                has_printing_remain_ref_ = true;
+            } else {
+                elapsed_accum_ms_ = (st.elapsed_s > 0) ? static_cast<qint64>(st.elapsed_s) * 1000 : 0;
+            }
             elapsed_seg_clock_.start();
             elapsed_running_ = true;
             elapsed_tick_timer_->start();
+        } else {
+            const uint64_t cur_el_s = current_elapsed_seconds();
+            if (st.remaining_s > 0) {
+                if (was_paused_or_offline) {
+                    last_printing_remain_s_ = st.remaining_s;
+                    elapsed_total_ref_s_ = static_cast<uint32_t>(cur_el_s) + st.remaining_s;
+                    has_printing_remain_ref_ = true;
+                    elapsed_seg_clock_.start();
+                    elapsed_running_ = true;
+                    elapsed_tick_timer_->start();
+                } else if (!has_printing_remain_ref_) {
+                    elapsed_total_ref_s_ = (doc_total_s > st.remaining_s)
+                        ? doc_total_s
+                        : (static_cast<uint32_t>(cur_el_s) + st.remaining_s);
+                    last_printing_remain_s_ = st.remaining_s;
+                    has_printing_remain_ref_ = true;
+                    if (elapsed_total_ref_s_ > st.remaining_s) {
+                        const qint64 ref_ms = static_cast<qint64>(elapsed_total_ref_s_ - st.remaining_s) * 1000;
+                        if (ref_ms > elapsed_accum_ms_) {
+                            elapsed_accum_ms_ = ref_ms;
+                            elapsed_seg_clock_.start();
+                        }
+                    }
+                } else if (st.remaining_s < last_printing_remain_s_) {
+                    const uint32_t delta_rem = last_printing_remain_s_ - st.remaining_s;
+                    const qint64 by_delta_ms = elapsed_accum_ms_ + static_cast<qint64>(delta_rem) * 1000;
+                    const qint64 by_total_ms = (elapsed_total_ref_s_ > st.remaining_s)
+                        ? static_cast<qint64>(elapsed_total_ref_s_ - st.remaining_s) * 1000 : 0;
+                    elapsed_accum_ms_ = std::max(by_delta_ms, by_total_ms);
+                    last_printing_remain_s_ = st.remaining_s;
+                    elapsed_seg_clock_.start();
+                } else if (st.remaining_s > last_printing_remain_s_) {
+                    elapsed_accum_ms_ = static_cast<qint64>(cur_el_s) * 1000;
+                    elapsed_total_ref_s_ = static_cast<uint32_t>(cur_el_s) + st.remaining_s;
+                    last_printing_remain_s_ = st.remaining_s;
+                    elapsed_seg_clock_.start();
+                }
+            }
+            if (!elapsed_running_) {
+                elapsed_seg_clock_.start();
+                elapsed_running_ = true;
+                elapsed_tick_timer_->start();
+            }
         }
-        elapsed_state_tag_ = "TICKING";
+        elapsed_state_tag_ = has_printing_remain_ref_ ? "PRINTING (REF REM)" : "PRINTING";
     } else if (st.state == "Paused") {
         if (elapsed_running_) {
-            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_accum_ms_ = static_cast<qint64>(current_elapsed_seconds()) * 1000;
             elapsed_running_ = false;
         }
         elapsed_tick_timer_->stop();
         elapsed_state_tag_ = "PAUSED";
     } else if (st.state == "Finished" || st.state == "Completed") {
         if (elapsed_running_) {
-            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_accum_ms_ = static_cast<qint64>(current_elapsed_seconds()) * 1000;
             elapsed_running_ = false;
+        }
+        if (has_printing_remain_ref_ && elapsed_total_ref_s_ > 0 && st.remaining_s == 0) {
+            elapsed_accum_ms_ = std::max(elapsed_accum_ms_, static_cast<qint64>(elapsed_total_ref_s_) * 1000);
         }
         elapsed_tick_timer_->stop();
         elapsed_state_tag_ = "DONE";
     } else if (st.state == "Stopped" || st.state == "Error") {
         if (elapsed_running_) {
-            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_accum_ms_ = static_cast<qint64>(current_elapsed_seconds()) * 1000;
             elapsed_running_ = false;
         }
         elapsed_tick_timer_->stop();
@@ -1464,12 +1539,15 @@ void CompanionWindow::update_elapsed_timer_from_status(const HalotPrinterStatus&
     } else {
         // Idle
         if (elapsed_running_) {
-            elapsed_accum_ms_ += elapsed_seg_clock_.elapsed();
+            elapsed_accum_ms_ = static_cast<qint64>(current_elapsed_seconds()) * 1000;
             elapsed_running_ = false;
         }
         elapsed_tick_timer_->stop();
         if (st.active_file.isEmpty()) {
             elapsed_accum_ms_ = 0;
+            elapsed_total_ref_s_ = 0;
+            last_printing_remain_s_ = 0;
+            has_printing_remain_ref_ = false;
             elapsed_job_key_.clear();
         }
         elapsed_state_tag_ = "IDLE";
@@ -1480,7 +1558,7 @@ void CompanionWindow::refresh_elapsed_hud() {
     if (!hud_elapsed_val_ || !hud_elapsed_sub_) return;
     hud_elapsed_val_->setText(fmt_duration(current_elapsed_seconds()));
     hud_elapsed_sub_->setText(elapsed_state_tag_);
-    const QString col = (elapsed_state_tag_ == "TICKING") ? "#8ef0b4"
+    const QString col = elapsed_state_tag_.startsWith("PRINTING") ? "#8ef0b4"
                       : (elapsed_state_tag_ == "PAUSED")  ? "#ffe082"
                       : "#9bb0c9";
     hud_elapsed_sub_->setStyleSheet(QString("border: none; color: %1; font-size: 10px; font-weight: bold;").arg(col));
@@ -1524,10 +1602,10 @@ void CompanionWindow::refresh_live_print_preview(const HalotPrinterStatus& st, b
         return;
     }
 
-    // Show miniature from loaded doc_
+    // Show enlarged 3D miniature from loaded doc_
     if (!doc_thumb_img_.isNull()) {
         live_thumb_label_->setPixmap(
-            QPixmap::fromImage(doc_thumb_img_).scaled(104, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            QPixmap::fromImage(doc_thumb_img_).scaled(190, 190, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     } else {
         live_thumb_label_->setText("No Thumb");
     }
@@ -1549,7 +1627,7 @@ void CompanionWindow::refresh_live_print_preview(const HalotPrinterStatus& st, b
             if (doc_.decode_layer(static_cast<uint32_t>(target_idx), gray7, &cured_px, &area_mm2)) {
                 const int w = doc_.info().res_x;
                 const int h = doc_.info().res_y;
-                const int step = std::max(1, std::max(w, h) / 140);
+                const int step = std::max(1, std::max(w, h) / 320);
                 const int dw = std::max(1, w / step);
                 const int dh = std::max(1, h / step);
                 QImage img(dw, dh, QImage::Format_RGB888);
@@ -1569,7 +1647,7 @@ void CompanionWindow::refresh_live_print_preview(const HalotPrinterStatus& st, b
                     }
                 }
                 live_slice_label_->setPixmap(
-                    QPixmap::fromImage(img).scaled(104, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    QPixmap::fromImage(img).scaled(190, 190, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
                 const auto& le = doc_.layers()[static_cast<std::size_t>(target_idx)];
                 if (matched) {

@@ -13,6 +13,7 @@
 #include "core/stl_io.hpp"
 #include "core/structural_calc.hpp"
 #include "core/supports.hpp"
+#include "core/uv_sim.hpp"
 #include "renderer/gles3_viewport.hpp"
 
 #include <jni.h>
@@ -1196,6 +1197,59 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimatePos
     }
     ss << "]}";
     return env->NewStringUTF(ss.str().c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeRunUvLightSimJson(
+    JNIEnv* env, jclass,
+    jfloat lampX, jfloat lampY, jfloat lampZ,
+    jfloat watts, jfloat beamDeg, jfloat foilPct,
+    jboolean turntable360, jboolean shadows, jboolean showOverlay)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    const auto* target = eng().scene.resolve_support_target(eng().scene.selected_id());
+    if (!target || target->mesh.empty()) {
+        eng().viewport.set_uv_sim_visible(false);
+        return env->NewStringUTF("{\"ok\":false,\"error\":\"Select or add a 3D model first.\"}");
+    }
+
+    stlclo::UvLightSimInput in;
+    in.lamp_pos_mm         = {lampX, lampY, lampZ};
+    in.auto_aim_model      = true;
+    in.lamp_optical_watts  = watts;
+    in.beam_half_angle_deg = beamDeg;
+    in.foil_bounce_pct     = foilPct;
+    in.turntable_360       = (turntable360 != JNI_FALSE);
+    in.enable_self_shadows = (shadows != JNI_FALSE);
+
+    auto r = stlclo::simulate_uv_light_source(target->mesh, target->world_matrix(), in, target->id);
+    eng().viewport.set_uv_sim_overlay(showOverlay != JNI_FALSE, r);
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"ok\":true,"
+       << "\"modelName\":\"" << json_esc(target->name) << "\","
+       << "\"tris\":" << target->mesh.triangle_count() << ","
+       << "\"areaCm2\":" << r.total_surface_area_cm2 << ","
+       << "\"lampX\":" << r.lamp_pos_mm.x << ",\"lampY\":" << r.lamp_pos_mm.y << ",\"lampZ\":" << r.lamp_pos_mm.z << ","
+       << "\"distMm\":" << r.distance_to_center_mm << ","
+       << "\"effUvMw\":" << r.effective_diy_uv_mw_cm2 << ","
+       << "\"avgMw\":" << r.avg_irradiance_mw_cm2 << ","
+       << "\"litAvgMw\":" << r.lit_avg_irradiance_mw_cm2 << ","
+       << "\"maxMw\":" << r.max_irradiance_mw_cm2 << ","
+       << "\"minMw\":" << r.min_irradiance_mw_cm2 << ","
+       << "\"uniformityPct\":" << r.uniformity_pct << ","
+       << "\"shadowPct\":" << r.shadowed_area_pct << ","
+       << "\"advice\":\"" << json_esc(r.advice) << "\""
+       << "}";
+    return env->NewStringUTF(ss.str().c_str());
+}
+
+JNIEXPORT void JNICALL Java_com_stlclo_android_NativeEngine_nativeSetUvOverlayVisible(
+    JNIEnv*, jclass, jboolean visible)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    eng().viewport.set_uv_sim_visible(visible != JNI_FALSE);
 }
 
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeGetStatusSummary(JNIEnv* env, jclass) {

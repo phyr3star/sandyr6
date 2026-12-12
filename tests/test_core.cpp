@@ -11,6 +11,7 @@
 #include "core/stl_io.hpp"
 #include "core/structural_calc.hpp"
 #include "core/supports.hpp"
+#include "core/uv_sim.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -1712,6 +1713,74 @@ void test_post_cure_time_engine() {
               << ", Thick30mm=" << format_cure_duration(rt_thick.recommended_cure_s) << " [" << rt_thick.recommended_cycles << " cycles])\n";
 }
 
+void test_uv_light_source_simulator() {
+    Mesh cube = make_box(20.0f, 20.0f, 20.0f, 2, 2, 2);
+    Mat4 xform = Mat4::translation({0.0f, 0.0f, 10.0f});
+
+    // 1. Inverse-square distance law: lamp @ Z=55 mm vs Z=145 mm
+    UvLightSimInput close_in, far_in;
+    close_in.lamp_pos_mm = {0.0f, 0.0f, 55.0f};
+    far_in.lamp_pos_mm   = {0.0f, 0.0f, 145.0f};
+    close_in.foil_bounce_pct = far_in.foil_bounce_pct = 0.0f;
+    auto r_close = simulate_uv_light_source(cube, xform, close_in, 1);
+    auto r_far   = simulate_uv_light_source(cube, xform, far_in, 1);
+    CHECK(r_close.valid && r_far.valid);
+    CHECK(r_close.tri_irradiance_mw.size() == cube.triangle_count());
+    CHECK(r_close.tri_heatmap_rgb.size() == cube.triangle_count());
+    CHECK(r_close.max_irradiance_mw_cm2 > r_far.max_irradiance_mw_cm2 * 3.5f);
+    CHECK(r_close.effective_diy_uv_mw_cm2 > r_far.effective_diy_uv_mw_cm2 * 3.0f);
+
+    // 2. Top-lit cube with 0% foil bounce has brightly lit top face and dark shadowed bottom/back faces
+    CHECK(r_close.shadowed_area_pct >= 60.0f);
+    CHECK(r_close.min_irradiance_mw_cm2 < 0.01f);
+
+    // 3. Reflective foil bounce (30% vs 0%) increases minimum & average irradiance
+    UvLightSimInput foil_in = far_in;
+    foil_in.foil_bounce_pct = 30.0f;
+    auto r_foil = simulate_uv_light_source(cube, xform, foil_in, 1);
+    CHECK(r_foil.avg_irradiance_mw_cm2 > r_far.avg_irradiance_mw_cm2);
+    CHECK(r_foil.min_irradiance_mw_cm2 > r_far.min_irradiance_mw_cm2);
+
+    // 4. 360-deg turntable rotation dramatically lowers shadowed area & boosts uniformity vs static side lamp
+    UvLightSimInput side_static, side_tt;
+    side_static.lamp_pos_mm = {0.0f, -70.0f, 45.0f};
+    side_static.foil_bounce_pct = 0.0f;
+    side_static.turntable_360 = false;
+    side_tt = side_static;
+    side_tt.turntable_360 = true;
+    auto r_stat = simulate_uv_light_source(cube, xform, side_static, 1);
+    auto r_tt   = simulate_uv_light_source(cube, xform, side_tt, 1);
+    CHECK(r_tt.shadowed_area_pct < r_stat.shadowed_area_pct - 15.0f);
+    CHECK(r_tt.uniformity_pct > r_stat.uniformity_pct);
+
+    // 5. Concave torus self-shadowing: AVX 1.0 raycast shadows reduce average irradiance vs shadows disabled
+    Mesh tor = make_torus(16.0f, 5.0f, 24, 14);
+    UvLightSimInput sh_on, sh_off;
+    sh_on.lamp_pos_mm = sh_off.lamp_pos_mm = {0.0f, -60.0f, 30.0f};
+    sh_on.foil_bounce_pct = sh_off.foil_bounce_pct = 0.0f;
+    sh_on.enable_self_shadows = true;
+    sh_off.enable_self_shadows = false;
+    auto r_sh_on  = simulate_uv_light_source(tor, xform, sh_on, 2);
+    auto r_sh_off = simulate_uv_light_source(tor, xform, sh_off, 2);
+    CHECK(r_sh_on.avg_irradiance_mw_cm2 < r_sh_off.avg_irradiance_mw_cm2);
+
+    // 6. Coupling with Post-Cure DIY 405nm LED Lamp mode: higher simulated power -> shorter DIY cure time
+    UvLightSimInput lo_w = side_tt, hi_w = side_tt;
+    lo_w.lamp_optical_watts = 3.0f;
+    hi_w.lamp_optical_watts = 12.0f;
+    auto r_lo_w = simulate_uv_light_source(cube, xform, lo_w, 1);
+    auto r_hi_w = simulate_uv_light_source(cube, xform, hi_w, 1);
+    PostCureInput pc_lo, pc_hi;
+    pc_lo.uv_station = pc_hi.uv_station = UvCureStationPreset::DiyUvLampStrip;
+    pc_lo.custom_uv_mw_cm2 = r_lo_w.effective_diy_uv_mw_cm2;
+    pc_hi.custom_uv_mw_cm2 = r_hi_w.effective_diy_uv_mw_cm2;
+    CHECK(estimate_post_cure_time(pc_hi).recommended_cure_s < estimate_post_cure_time(pc_lo).recommended_cure_s * 0.4f);
+
+    std::cout << "[PASS] 3D UV Light Source Simulator (AVX 1.0 self-shadows, Static=" << r_stat.shadowed_area_pct
+              << "% shadow -> Turntable360=" << r_tt.shadowed_area_pct << "% shadow, EffDIY="
+              << r_tt.effective_diy_uv_mw_cm2 << " mW/cm^2)\n";
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -1736,6 +1805,7 @@ int main() {
     test_anti_snap_support_thickness();
     test_structural_thickness_and_load_capacity();
     test_post_cure_time_engine();
+    test_uv_light_source_simulator();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }

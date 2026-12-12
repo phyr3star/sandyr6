@@ -7,6 +7,7 @@
 #include "core/slicer_cxdlpv4.hpp"
 #include "core/structural_calc.hpp"
 #include "core/supports.hpp"
+#include "core/uv_sim.hpp"
 #include "ui/viewport.hpp"
 
 #include <QCheckBox>
@@ -134,6 +135,9 @@ private slots:
     void on_cure_station_changed(int idx);
     void on_cure_resin_type_changed(int idx);
     void on_cure_read_from_selected();
+    void update_uv_light_simulation();
+    void on_uv_sync_to_post_cure_diy();
+    void on_uv_push_to_exposure();
     void on_transform_spin_edited();
     void on_size_mm_spin_edited();
     void on_outliner_selection_changed();
@@ -331,6 +335,22 @@ private:
     QLabel* cure_headline_label_ = nullptr;
     QLabel* cure_detail_label_ = nullptr;
     PostCureEstimate last_cure_est_{};
+
+    // 3D UV Light Source Simulator tab widgets (5th tab in Resin & Engineering Lab)
+    QCheckBox* uv_overlay_cb_ = nullptr;
+    QDoubleSpinBox* uv_pos_x_spin_ = nullptr;
+    QDoubleSpinBox* uv_pos_y_spin_ = nullptr;
+    QDoubleSpinBox* uv_pos_z_spin_ = nullptr;
+    QDoubleSpinBox* uv_watts_spin_ = nullptr;
+    QDoubleSpinBox* uv_beam_deg_spin_ = nullptr;
+    QSpinBox* uv_foil_pct_spin_ = nullptr;
+    QCheckBox* uv_turntable_cb_ = nullptr;
+    QCheckBox* uv_shadows_cb_ = nullptr;
+    QCheckBox* uv_live_diy_sync_cb_ = nullptr;
+    QLabel* uv_status_badge_ = nullptr;
+    QLabel* uv_headline_label_ = nullptr;
+    QLabel* uv_detail_label_ = nullptr;
+    UvLightSimResult last_uv_sim_{};
 
     // Diagnostics & hardware widgets
     QLabel* diag_summary_label_ = nullptr;

@@ -105,6 +105,44 @@ void main() {
 }
 )GLSL";
 
+const char* kUvHeatVertES3 = R"GLSL(#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+uniform mat4 uMVP;
+uniform mat4 uModel;
+uniform mat3 uNormalMat;
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec3 vColor;
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(uNormalMat * aNormal);
+    vColor = aColor;
+    gl_Position = uMVP * vec4(aPos, 1.0);
+}
+)GLSL";
+
+const char* kUvHeatFragES3 = R"GLSL(#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec3 vColor;
+uniform vec3 uCamPos;
+out vec4 FragColor;
+void main() {
+    vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 keyDir = normalize(vec3(0.45, -0.35, 0.82));
+    float diff = 0.72 + 0.28 * max(dot(N, keyDir), 0.0);
+    float rim  = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
+    FragColor = vec4(vColor * diff + vec3(0.45, 0.30, 0.85) * rim, 1.0);
+}
+)GLSL";
+
 GLuint compile_shader(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -150,12 +188,19 @@ void Gles3Viewport::release_gl_resources() {
     gpu_meshes_.clear();
     if (grid_vbo_) { glDeleteBuffers(1, &grid_vbo_); grid_vbo_ = 0; }
     if (grid_vao_) { glDeleteVertexArrays(1, &grid_vao_); grid_vao_ = 0; }
+    if (uv_heat_vbo_) { glDeleteBuffers(1, &uv_heat_vbo_); uv_heat_vbo_ = 0; }
+    if (uv_heat_vao_) { glDeleteVertexArrays(1, &uv_heat_vao_); uv_heat_vao_ = 0; }
+    if (uv_line_vbo_) { glDeleteBuffers(1, &uv_line_vbo_); uv_line_vbo_ = 0; }
+    if (uv_line_vao_) { glDeleteVertexArrays(1, &uv_line_vao_); uv_line_vao_ = 0; }
     if (mesh_prog_) { glDeleteProgram(mesh_prog_); mesh_prog_ = 0; }
+    if (uv_mesh_prog_) { glDeleteProgram(uv_mesh_prog_); uv_mesh_prog_ = 0; }
     if (line_prog_) { glDeleteProgram(line_prog_); line_prog_ = 0; }
 }
 
 void Gles3Viewport::on_surface_created() {
     gpu_meshes_.clear();
+    uv_heat_vao_ = 0; uv_heat_vbo_ = 0; uv_heat_vert_count_ = 0; uv_heat_dirty_ = true;
+    uv_line_vao_ = 0; uv_line_vbo_ = 0;
     const char* rend = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     const char* ver  = reinterpret_cast<const char*>(glGetString(GL_VERSION));
     gpu_info_ = std::string(rend ? rend : "Mali-G615") + " | " + (ver ? ver : "GLES 3.2");
@@ -170,8 +215,9 @@ void Gles3Viewport::on_surface_created() {
 }
 
 void Gles3Viewport::setup_shaders() {
-    mesh_prog_ = link_program(kMeshVertES3, kMeshFragES3);
-    line_prog_ = link_program(kLineVertES3, kLineFragES3);
+    mesh_prog_    = link_program(kMeshVertES3, kMeshFragES3);
+    uv_mesh_prog_ = link_program(kUvHeatVertES3, kUvHeatFragES3);
+    line_prog_    = link_program(kLineVertES3, kLineFragES3);
 }
 
 void Gles3Viewport::setup_grid() {
@@ -280,6 +326,143 @@ void Gles3Viewport::ensure_mesh_uploaded(const SceneObject& obj, bool flat) {
     buf.flat_normals = flat;
 }
 
+void Gles3Viewport::ensure_uv_heatmap_uploaded(const SceneObject& obj) {
+    if (!uv_heat_dirty_ && uv_heat_vao_ != 0 && uv_heat_vert_count_ == static_cast<int32_t>(obj.mesh.triangle_count() * 3)) {
+        return;
+    }
+    const Mesh& m = obj.mesh;
+    const std::size_t nt = m.triangle_count();
+    if (nt == 0 || uv_sim_.tri_heatmap_rgb.size() != nt) {
+        uv_heat_vert_count_ = 0;
+        uv_heat_dirty_ = false;
+        return;
+    }
+    std::vector<float> interleaved(nt * 27);
+    const bool has_fn = (m.fnx.size() == nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        uint32_t idx[3] = {m.i0[t], m.i1[t], m.i2[t]};
+        float fnx = has_fn ? m.fnx[t] : 0.0f;
+        float fny = has_fn ? m.fny[t] : 0.0f;
+        float fnz = has_fn ? m.fnz[t] : 1.0f;
+        const Vec3& col = uv_sim_.tri_heatmap_rgb[t];
+        float* dst = interleaved.data() + t * 27;
+        for (int k = 0; k < 3; ++k) {
+            uint32_t v = idx[k];
+            dst[k * 9 + 0] = m.vx[v];
+            dst[k * 9 + 1] = m.vy[v];
+            dst[k * 9 + 2] = m.vz[v];
+            dst[k * 9 + 3] = fnx;
+            dst[k * 9 + 4] = fny;
+            dst[k * 9 + 5] = fnz;
+            dst[k * 9 + 6] = col.x;
+            dst[k * 9 + 7] = col.y;
+            dst[k * 9 + 8] = col.z;
+        }
+    }
+    if (uv_heat_vao_ == 0) {
+        glGenVertexArrays(1, &uv_heat_vao_);
+        glGenBuffers(1, &uv_heat_vbo_);
+    }
+    glBindVertexArray(uv_heat_vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, uv_heat_vbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
+                 interleaved.data(), GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void*>(6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glBindVertexArray(0);
+    uv_heat_vert_count_ = static_cast<int32_t>(nt * 3);
+    uv_heat_dirty_ = false;
+}
+
+void Gles3Viewport::draw_uv_light_gizmo(const Mat4& vp) {
+    if (!uv_overlay_enabled_ || !uv_sim_.valid || !line_prog_) return;
+
+    const Vec3 lamp = uv_sim_.lamp_pos_mm;
+    const Vec3 aim  = uv_sim_.aim_target_mm;
+    Vec3 dir = aim - lamp;
+    float dist = dir.length();
+    if (dist < 1e-3f) { dir = {0.0f, 0.0f, -1.0f}; dist = 50.0f; }
+    else dir = dir / dist;
+
+    Vec3 up_ref = (std::fabs(dir.z) < 0.92f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{1.0f, 0.0f, 0.0f};
+    Vec3 right = dir.cross(up_ref).normalized();
+    Vec3 up    = right.cross(dir).normalized();
+
+    const Vec3 uv_core{0.85f, 0.65f, 1.00f};
+    const Vec3 uv_ring{0.62f, 0.30f, 1.00f};
+    const Vec3 uv_cone{0.34f, 0.72f, 1.00f};
+    const Vec3 uv_drop{0.48f, 0.42f, 0.72f};
+
+    std::vector<float> lines;
+    const float r = std::clamp(distance_ * 0.036f, 4.0f, 10.0f);
+    constexpr int kSegs = 24;
+    for (int i = 0; i < kSegs; ++i) {
+        float a0 = 6.2831853f * static_cast<float>(i) / kSegs;
+        float a1 = 6.2831853f * static_cast<float>(i + 1) / kSegs;
+        float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+        push_line(lines, lamp + Vec3{r * c0, r * s0, 0}, lamp + Vec3{r * c1, r * s1, 0}, uv_ring);
+        push_line(lines, lamp + Vec3{r * c0, 0, r * s0}, lamp + Vec3{r * c1, 0, r * s1}, uv_ring);
+        push_line(lines, lamp + Vec3{0, r * c0, r * s0}, lamp + Vec3{0, r * c1, r * s1}, uv_ring);
+    }
+    push_line(lines, lamp - Vec3{r * 0.7f, 0, 0}, lamp + Vec3{r * 0.7f, 0, 0}, uv_core);
+    push_line(lines, lamp - Vec3{0, r * 0.7f, 0}, lamp + Vec3{0, r * 0.7f, 0}, uv_core);
+    push_line(lines, lamp - Vec3{0, 0, r * 0.7f}, lamp + Vec3{0, 0, r * 0.7f}, uv_core);
+
+    push_line(lines, lamp, aim, uv_core);
+    const float cone_len = std::clamp(dist * 0.78f, 12.0f, 160.0f);
+    const float cone_rad = std::min(cone_len * std::tan(std::clamp(uv_sim_.beam_half_angle_deg, 12.0f, 75.0f) * kDegToRad), 110.0f);
+    const Vec3 cone_center = lamp + dir * cone_len;
+    for (int i = 0; i < kSegs; ++i) {
+        float a0 = 6.2831853f * static_cast<float>(i) / kSegs;
+        float a1 = 6.2831853f * static_cast<float>(i + 1) / kSegs;
+        Vec3 p0 = cone_center + right * (cone_rad * std::cos(a0)) + up * (cone_rad * std::sin(a0));
+        Vec3 p1 = cone_center + right * (cone_rad * std::cos(a1)) + up * (cone_rad * std::sin(a1));
+        push_line(lines, p0, p1, uv_cone);
+        if (i % 3 == 0) push_line(lines, lamp, p0, uv_cone);
+    }
+
+    const Vec3 floor_pt{lamp.x, lamp.y, 0.0f};
+    push_line(lines, lamp, floor_pt, uv_drop);
+    push_line(lines, floor_pt - Vec3{5.0f, 0, 0}, floor_pt + Vec3{5.0f, 0, 0}, uv_drop);
+    push_line(lines, floor_pt - Vec3{0, 5.0f, 0}, floor_pt + Vec3{0, 5.0f, 0}, uv_drop);
+
+    if (uv_sim_.turntable_360) {
+        float orb_r = std::hypot(lamp.x - aim.x, lamp.y - aim.y);
+        if (orb_r > 2.0f) {
+            constexpr int kOrb = 36;
+            for (int i = 0; i < kOrb; i += 2) {
+                float a0 = 6.2831853f * static_cast<float>(i) / kOrb;
+                float a1 = 6.2831853f * static_cast<float>(i + 1) / kOrb;
+                push_line(lines,
+                    {aim.x + orb_r * std::cos(a0), aim.y + orb_r * std::sin(a0), lamp.z},
+                    {aim.x + orb_r * std::cos(a1), aim.y + orb_r * std::sin(a1), lamp.z},
+                    {0.26f, 0.90f, 0.72f});
+            }
+        }
+    }
+
+    if (uv_line_vao_ == 0) {
+        glGenVertexArrays(1, &uv_line_vao_);
+        glGenBuffers(1, &uv_line_vbo_);
+    }
+    glUseProgram(line_prog_);
+    glUniformMatrix4fv(glGetUniformLocation(line_prog_, "uVP"), 1, GL_FALSE, vp.m);
+    glBindVertexArray(uv_line_vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, uv_line_vbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(lines.size() * sizeof(float)),
+                 lines.data(), GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size() / 6));
+    glBindVertexArray(0);
+}
+
 void Gles3Viewport::prune_unused_buffers() {
     if (!scene_) return;
     std::unordered_set<uint64_t> alive;
@@ -350,6 +533,10 @@ void Gles3Viewport::on_draw_frame() {
 
     for (const auto& obj : scene_->objects()) {
         if (!obj.visible || obj.mesh.empty()) continue;
+        const bool render_uv_heat = uv_overlay_enabled_ && uv_sim_.valid &&
+                                    obj.id == uv_sim_.object_id &&
+                                    uv_sim_.tri_heatmap_rgb.size() == obj.mesh.triangle_count();
+        if (render_uv_heat) continue;
         ensure_mesh_uploaded(obj, use_flat);
         const auto& buf = gpu_meshes_[obj.id];
         if (buf.vertex_count == 0) continue;
@@ -380,6 +567,35 @@ void Gles3Viewport::on_draw_frame() {
     }
 
     if (shading_mode_ == ShadingMode::XRay) glDepthMask(GL_TRUE);
+
+    // Draw UV Irradiance Heatmap mesh & 3D UV Light Source Gizmo
+    if (uv_overlay_enabled_ && uv_sim_.valid) {
+        if (const SceneObject* uv_obj = scene_->find(uv_sim_.object_id)) {
+            if (uv_obj->visible && !uv_obj->mesh.empty() &&
+                uv_sim_.tri_heatmap_rgb.size() == uv_obj->mesh.triangle_count() && uv_mesh_prog_) {
+                ensure_uv_heatmap_uploaded(*uv_obj);
+                if (uv_heat_vert_count_ > 0) {
+                    Mat4 model = uv_obj->world_matrix();
+                    Mat4 mvp = vp * model;
+                    Mat4 norm4 = model.inverted().transposed();
+                    float nmat[9] = {
+                        norm4.m[0], norm4.m[1], norm4.m[2],
+                        norm4.m[4], norm4.m[5], norm4.m[6],
+                        norm4.m[8], norm4.m[9], norm4.m[10]
+                    };
+                    glUseProgram(uv_mesh_prog_);
+                    glUniformMatrix4fv(glGetUniformLocation(uv_mesh_prog_, "uMVP"), 1, GL_FALSE, mvp.m);
+                    glUniformMatrix4fv(glGetUniformLocation(uv_mesh_prog_, "uModel"), 1, GL_FALSE, model.m);
+                    glUniformMatrix3fv(glGetUniformLocation(uv_mesh_prog_, "uNormalMat"), 1, GL_FALSE, nmat);
+                    glUniform3f(glGetUniformLocation(uv_mesh_prog_, "uCamPos"), cam.x, cam.y, cam.z);
+                    glBindVertexArray(uv_heat_vao_);
+                    glDrawArrays(GL_TRIANGLES, 0, uv_heat_vert_count_);
+                    glBindVertexArray(0);
+                }
+            }
+        }
+        draw_uv_light_gizmo(vp);
+    }
 }
 
 void Gles3Viewport::orbit(float dx_px, float dy_px) {
