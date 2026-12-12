@@ -1,9 +1,0 @@
-<resources>
-    <style name="Theme.StlClo" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#2F5D8C</item>
-        <item name="colorPrimaryVariant">#1C2026</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="android:statusBarColor">#16191E</item>
-        <item name="android:navigationBarColor">#16191E</item>
-    </style>
-</resources>

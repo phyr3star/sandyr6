@@ -1,6 +1,6 @@
-# STL-CLO v0.3 Code Walkthrough — Part 03: Mesh Operations & CSG Boolean Engine
+# SandyR6 v0.3 Code Walkthrough — Part 03: Mesh Operations & CSG Boolean Engine
 
-This guide walks through every single line of STL-CLO's mesh editing and Constructive Solid Geometry (CSG) modules:
+This guide walks through every single line of SandyR6's mesh editing and Constructive Solid Geometry (CSG) modules:
 
 1. [`src/core/mesh_ops.hpp`](../../src/core/mesh_ops.hpp) (lines 1–75) — Public API for 18 in-place and multi-mesh geometric modifiers, repair, and cutting operations.
 2. [`src/core/mesh_ops.cpp`](../../src/core/mesh_ops.cpp) (lines 1–724) — Complete implementations combining AVX 1.0 SIMD kernels, spatial quantization hashing, 3D value noise, planar clipping, and memory-budget checks.
@@ -13,7 +13,7 @@ This guide walks through every single line of STL-CLO's mesh editing and Constru
 
 Before diving line by line, keep these low-level building blocks in mind:
 
-- **Structure-of-Arrays (SoA) & 32-byte alignment**: Unlike an Array-of-Structs (`struct Vertex { float x, y, z; }`), `stlclo::Mesh` stores separate `AlignedVector<float>` arrays `vx`, `vy`, `vz` (and `vnx`, `vny`, `vnz`, `fnx`, `fny`, `fnz`) plus index arrays `i0`, `i1`, `i2`. Each array is allocated via `posix_memalign(..., 32, ...)` so an Intel Sandy Bridge CPU can load 8 contiguous `float`s (`8 × 4 = 32` bytes) into one 256-bit AVX register (`__m256`) with `_mm256_load_ps`. Passing `.data()` yields a raw C `float*` pointing to that 32-byte-aligned buffer.
+- **Structure-of-Arrays (SoA) & 32-byte alignment**: Unlike an Array-of-Structs (`struct Vertex { float x, y, z; }`), `sandyr6::Mesh` stores separate `AlignedVector<float>` arrays `vx`, `vy`, `vz` (and `vnx`, `vny`, `vnz`, `fnx`, `fny`, `fnz`) plus index arrays `i0`, `i1`, `i2`. Each array is allocated via `posix_memalign(..., 32, ...)` so an Intel Sandy Bridge CPU can load 8 contiguous `float`s (`8 × 4 = 32` bytes) into one 256-bit AVX register (`__m256`) with `_mm256_load_ps`. Passing `.data()` yields a raw C `float*` pointing to that 32-byte-aligned buffer.
 - **Triangle winding & signed determinant**: Every triangle `(i0[t], i1[t], i2[t])` follows the right-hand rule: its outward normal is `(v1 - v0) × (v2 - v0)`. If you mirror a mesh (negative scale on 1 or 3 axes), the 3×3 upper-left determinant of the transform matrix becomes negative (`mat.determinant_3x3() < 0.0f`), turning the mesh inside-out unless you swap two indices (`std::swap(mesh.i1, mesh.i2)`). In SoA layout, swapping `i1` and `i2` swaps two `std::vector` headers in **O(1)** time (just 3 pointer swaps in C++, zero data copying!).
 - **Column-major 4×4 matrices (`Mat4`)**: `Mat4::m[16]` follows OpenGL column-major memory order: `m[col * 4 + row]`. Column 0 is `m[0..3]` (X basis), column 1 is `m[4..7]` (Y basis), column 2 is `m[8..11]` (Z basis), and column 3 is `m[12..15]` (translation). Multiplying `M * (x, y, z, 1)^T` computes:
   - `x' = m[0]*x + m[4]*y + m[8]*z  + m[12]`
@@ -26,7 +26,7 @@ Before diving line by line, keep these low-level building blocks in mind:
 
 ## File 1: `src/core/mesh_ops.hpp` (Lines 1–75)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/mesh.hpp`](../../src/core/mesh.hpp) — provides `Mesh`, `Mat4`, `Vec3`, `AABB`, `AlignedVector`, and AVX kernel declarations (transitively via `core/avx_math.hpp`).
@@ -40,7 +40,7 @@ Before diving line by line, keep these low-level building blocks in mind:
 ### Line-by-Line Walkthrough
 
 - **Lines 1–6**: `#pragma once` prevents duplicate header inclusion within a single translation unit (faster, non-standard-but-universal equivalent of `#ifndef` include guards). Includes `"core/mesh.hpp"` for `Mesh`/`Mat4`, plus `<string>` and `<vector>` for `OpResult::message` and `merge_meshes` inputs.
-- **Lines 7–8**: Blank line and opens `namespace stlclo {` so all symbols avoid colliding with C/Qt/OpenGL globals.
+- **Lines 7–8**: Blank line and opens `namespace sandyr6 {` so all symbols avoid colliding with C/Qt/OpenGL globals.
 - **Lines 9–13**: Defines `struct OpResult { bool ok = true; std::string message; };`. Operations that can fail (e.g., exceeding the 10 GB DDR3 RAM budget, empty meshes, or a planar cut deleting every triangle) return `OpResult` so the Qt UI can show either a status-bar confirmation or an error dialog without using C++ exceptions.
 - **Lines 14–16**: Declares `apply_transform_to_mesh(Mesh& mesh, const Mat4& mat)`. Bakes a 4×4 affine matrix permanently into vertex positions via AVX 1.0, automatically flipping triangle winding if `det < 0`.
 - **Lines 17–19**: Declares `center_and_drop_to_plate(Mesh& mesh)`. Shifts a mesh so its XY bounding-box center sits at `(0, 0)` and its minimum Z rests on the build plate (`Z = 0`).
@@ -61,13 +61,13 @@ Before diving line by line, keep these low-level building blocks in mind:
 - **Lines 63–65**: Declares `planar_cut_mesh(Mesh& mesh, int axis, float plane_pos, bool keep_above = true, bool cap_cut = true)`. Slices a mesh with an axis-aligned plane, optionally sealing the cross-section with a triangle fan.
 - **Lines 66–68**: Declares `repair_mesh(Mesh& mesh, float weld_epsilon = 1e-4f)`. Welds coincident vertices within `weld_epsilon`, strips degenerate/unused vertices, and flips winding if closed with negative signed volume.
 - **Lines 69–73**: Declares `merge_meshes(const std::vector<const Mesh*>& meshes, const std::vector<Mat4>& transforms, Mesh& out_merged)`. Combines multiple meshes (each transformed by its matching `Mat4`) into one output `Mesh`. Passing `const Mesh*` pointers avoids copying large mesh buffers.
-- **Lines 74–75**: Blank line and closes `namespace stlclo`.
+- **Lines 74–75**: Blank line and closes `namespace sandyr6`.
 
 ---
 
 ## File 2: `src/core/mesh_ops.cpp` (Lines 1–724)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/mesh_ops.hpp`](../../src/core/mesh_ops.hpp) — its own header declarations.
@@ -82,7 +82,7 @@ Before diving line by line, keep these low-level building blocks in mind:
 #### Includes and Internal Spatial-Hashing Helpers (Lines 1–29)
 
 - **Lines 1–7**: Includes `"core/mesh_ops.hpp"`, `"core/memory_budget.hpp"`, `<algorithm>` (`std::clamp`, `std::max`, `std::swap`, `std::fill`), `<cmath>` (`std::sin`, `std::cos`, `std::fabs`, `std::floor`, `std::llround`, `std::atan2`, `std::round`), and `<unordered_map>`.
-- **Lines 8–10**: Enters `namespace stlclo` and an **anonymous namespace** (`namespace {`). In C++ an anonymous namespace gives internal linkage—identical in effect to C's `static` keyword on functions and file-scope constants, preventing symbol collisions across `.cpp` files while also allowing internal `struct` types.
+- **Lines 8–10**: Enters `namespace sandyr6` and an **anonymous namespace** (`namespace {`). In C++ an anonymous namespace gives internal linkage—identical in effect to C's `static` keyword on functions and file-scope constants, preventing symbol collisions across `.cpp` files while also allowing internal `struct` types.
 - **Line 11**: `constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;` — compile-time constant converting degrees to radians (`π / 180`).
 - **Lines 12–16**: Defines `struct QuantKey { int64_t x, y, z; bool operator==(const QuantKey& o) const { ... } };`. Stores a 3D point snapped to an integer grid (`int64_t` prevents 32-bit overflow when multiplying coordinates by `1e4` or `1e6`). `std::unordered_map` requires `operator==` to resolve hash collisions.
 - **Lines 17–27**: Defines functor `struct QuantKeyHash` implementing `std::size_t operator()(const QuantKey& k) const noexcept`:
@@ -333,13 +333,13 @@ Slices a mesh with an axis-aligned plane (`x = plane_pos`, `y = plane_pos`, or `
   - **Lines 704–709**: Allocates temporary 32-byte-aligned arrays `tx, ty, tz`, transforms `m`'s vertices out-of-place via `avx_transform_points_copy(..., transforms[idx])` (leaving source mesh `m` completely unmodified!), and appends them to `out_merged`.
   - **Lines 711–717**: Checks `flip = (transforms[idx].determinant_3x3() < 0.0f)`. Copies every triangle shifted by `base_v`, swapping `i1` and `i2` if `flip` is true so mirrored instances keep outward normals.
 - **Lines 720–722**: Recomputes normals/bounds on `out_merged` and returns `{true, "Merged into ... triangles."}`.
-- **Lines 723–724**: Blank line and closes `namespace stlclo`.
+- **Lines 723–724**: Blank line and closes `namespace sandyr6`.
 
 ---
 
 ## File 3: `src/core/csg.hpp` (Lines 1–20)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/mesh.hpp`](../../src/core/mesh.hpp) — `Mesh`, `Mat4`.
@@ -352,10 +352,10 @@ Slices a mesh with an axis-aligned plane (`x = plane_pos`, `y = plane_pos`, or `
 ### Line-by-Line Walkthrough
 
 - **Lines 1–5**: `#pragma once` header guard; includes `"core/mesh.hpp"` and `"core/mesh_ops.hpp"`.
-- **Lines 6–7**: Opens `namespace stlclo`.
-- **Lines 8–12**: Defines scoped enum `enum class CsgOp { Union, Subtract, Intersect };`. Using `enum class` (C++11) prevents implicit conversion to `int` and avoids polluting `namespace stlclo` with names like `Union`.
+- **Lines 6–7**: Opens `namespace sandyr6`.
+- **Lines 8–12**: Defines scoped enum `enum class CsgOp { Union, Subtract, Intersect };`. Using `enum class` (C++11) prevents implicit conversion to `int` and avoids polluting `namespace sandyr6` with names like `Union`.
 - **Lines 13–18**: Declares `OpResult csg_boolean(const Mesh& a, const Mat4& mat_a, const Mesh& b, const Mat4& mat_b, CsgOp op, Mesh& out_mesh);`. Takes two read-only meshes plus their world transform matrices, performs the solid Boolean operation in world space, and writes the result into `out_mesh` (with identity transform).
-- **Lines 19–20**: Blank line and closes `namespace stlclo`.
+- **Lines 19–20**: Blank line and closes `namespace sandyr6`.
 
 ---
 
@@ -363,14 +363,14 @@ Slices a mesh with an axis-aligned plane (`x = plane_pos`, `y = plane_pos`, or `
 
 ### Conceptual Overview: How BSP CSG Works
 
-STL-CLO implements classic **Thibault–Naylor / csg.js BSP-tree Constructive Solid Geometry** in **64-bit IEEE-754 `double` precision** (`Vec3d`). Why `double`? When polygons are repeatedly clipped against planes, 32-bit `float` precision (`~7` decimal digits) causes T-junction cracks and plane-classification flips; `double` (`~15–17` decimal digits) keeps splitting stable across dozens of tree levels before converting back to `float` for the final `Mesh`.
+SandyR6 implements classic **Thibault–Naylor / csg.js BSP-tree Constructive Solid Geometry** in **64-bit IEEE-754 `double` precision** (`Vec3d`). Why `double`? When polygons are repeatedly clipped against planes, 32-bit `float` precision (`~7` decimal digits) causes T-junction cracks and plane-classification flips; `double` (`~15–17` decimal digits) keeps splitting stable across dozens of tree levels before converting back to `float` for the final `Mesh`.
 
 Each `BspNode` stores a partitioning plane `P` (`normal · x = w`), all polygons coplanar with `P`, a `front` subtree (half-space `normal · x > w`, outside the solid), and a `back` subtree (half-space `normal · x < w`, inside the solid). Once a closed solid is encoded as a BSP tree:
 - `clip_to(other)` deletes every piece of a polygon that lands inside `other` (i.e., reaches a null `back` leaf of `other`).
 - `invert()` flips every polygon, every plane normal, and swaps `front` ↔ `back`, turning solid space into empty space (`A` → `~A`).
 - Combining `clip_to` and `invert` realizes all three set-theoretic Boolean operations (`A ∪ B`, `A \ B`, `A ∩ B`) using De Morgan's laws!
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/csg.hpp`](../../src/core/csg.hpp) — `CsgOp`, `csg_boolean`.
@@ -385,7 +385,7 @@ Each `BspNode` stores a partitioning plane `P` (`normal · x = w`), all polygons
 #### Headers, Constants, and Double-Precision Geometry Primitives (Lines 1–69)
 
 - **Lines 1–9**: Includes `"core/csg.hpp"`, `"core/memory_budget.hpp"`, `<algorithm>`, `<cmath>`, `<memory>` (`std::unique_ptr`, `std::make_unique`), `<unordered_map>`, and `<vector>`.
-- **Lines 10–13**: Enters `namespace stlclo` and internal anonymous namespace `namespace {`.
+- **Lines 10–13**: Enters `namespace sandyr6` and internal anonymous namespace `namespace {`.
 - **Lines 14–16**: Defines core CSG safety and tolerance constants:
   - `kEps = 1e-5`: half-thickness of the coplanar slab around each splitting plane.
   - `kMaxBspDepth = 128`: caps recursion depth to prevent stack overflow on pathological meshes (e.g., high-poly spheres producing unbalanced trees).
@@ -480,4 +480,4 @@ Each `BspNode` stores a partitioning plane `P` (`normal · x = w`), all polygons
   - **Lines 323–327**: Collects all surviving polygons into `result_polys`; returns error if empty (e.g., `Intersect` of two disjoint objects or `Subtract` where B completely swallows A).
   - **Lines 329–332**: Welds and triangulates into `out_mesh = polys_to_mesh(result_polys)`; verifies at least one valid triangle remains.
   - **Line 334**: Returns `{true, "CSG complete: <N> triangles."}`.
-- **Lines 336–337**: Blank line and closes `namespace stlclo`.
+- **Lines 336–337**: Blank line and closes `namespace sandyr6`.

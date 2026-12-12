@@ -1,11 +1,11 @@
-# STL-CLO v0.3 Code Walkthrough — Part 5: Creality Halot R6 Slicer (`.cxdlpv4`) & Resin Supports
+# SandyR6 v0.3 Code Walkthrough — Part 5: Creality Halot R6 Slicer (`.cxdlpv4`) & Resin Supports
 
-This walkthrough covers every single line of the resin slicing engine and Chitubox-style support generator in STL-CLO v0.3:
+This walkthrough covers every single line of the resin slicing engine and Chitubox-style support generator in SandyR6 v0.3:
 
-1. [slicer_cxdlpv4.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/slicer_cxdlpv4.hpp) (lines 1–181)
-2. [slicer_cxdlpv4.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/slicer_cxdlpv4.cpp) (lines 1–1117)
-3. [supports.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/supports.hpp) (lines 1–92)
-4. [supports.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/supports.cpp) (lines 1–645)
+1. [slicer_cxdlpv4.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/slicer_cxdlpv4.hpp) (lines 1–181)
+2. [slicer_cxdlpv4.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/slicer_cxdlpv4.cpp) (lines 1–1117)
+3. [supports.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/supports.hpp) (lines 1–92)
+4. [supports.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/supports.cpp) (lines 1–645)
 
 ---
 
@@ -51,18 +51,18 @@ Inside `#pragma omp parallel`, variables declared inside the parallel block exis
 
 ## File 1: `src/core/slicer_cxdlpv4.hpp` (Lines 1–181)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Includes**:
-  - [avx_math.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/avx_math.hpp) (`Vec3`, `Mat4`, `AABB`, `AlignedVector`, `avx_transform_points_copy`, `avx_compute_aabb`)
-  - [mesh.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/mesh.hpp) (`Mesh`, `MeshMetrics`)
-- **Implemented by**: [slicer_cxdlpv4.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/slicer_cxdlpv4.cpp)
+  - [avx_math.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/avx_math.hpp) (`Vec3`, `Mat4`, `AABB`, `AlignedVector`, `avx_transform_points_copy`, `avx_compute_aabb`)
+  - [mesh.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/mesh.hpp) (`Mesh`, `MeshMetrics`)
+- **Implemented by**: [slicer_cxdlpv4.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/slicer_cxdlpv4.cpp)
 - **Called / Included by**:
-  - [main_window.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.hpp) & [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp): invokes `slice_meshes_for_halot_r6` (L1396), `write_cxdlpv4_file` (L1474), `decode_cxdlp_layer_rle` (L1550 for interactive slice preview dialog), `inspect_cxdlpv4_file` (L1638), and `estimate_halot_r6_print` (L2401).
-  - [test_core.cpp](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp): unit & integration tests verifying native reference `.cxdlpv4` checksums, RLE round-trips, dense-mesh slicing, cancellation, and print estimates (L214–475).
+  - [main_window.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.hpp) & [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp): invokes `slice_meshes_for_halot_r6` (L1396), `write_cxdlpv4_file` (L1474), `decode_cxdlp_layer_rle` (L1550 for interactive slice preview dialog), `inspect_cxdlpv4_file` (L1638), and `estimate_halot_r6_print` (L2401).
+  - [test_core.cpp](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp): unit & integration tests verifying native reference `.cxdlpv4` checksums, RLE round-trips, dense-mesh slicing, cancellation, and print estimates (L214–475).
 
 ### Line-by-Line Walkthrough
 
-- **Lines 1–12**: `#pragma once` include guard; includes `core/avx_math.hpp` and `core/mesh.hpp`, plus standard headers `<cstddef>`, `<cstdint>`, `<functional>` (for `std::function` progress callback), `<string>`, `<vector>`. Opens `namespace stlclo`.
+- **Lines 1–12**: `#pragma once` include guard; includes `core/avx_math.hpp` and `core/mesh.hpp`, plus standard headers `<cstddef>`, `<cstdint>`, `<functional>` (for `std::function` progress callback), `<string>`, `<vector>`. Opens `namespace sandyr6`.
 - **Lines 14–25 (`struct HalotR6Profile`)**: Compile-time hardware constants for the Creality Halot R6 monochrome MSLA printer, verified against native Halot Box `.cxdlpv4` output:
   - L16–18: Magic string `"CXSW3DV2"`, binary format version `4`, machine identifier `"HALOT-R6"`.
   - L19–20: LCD pixel resolution `1620` (X) × `2560` (Y) = 4,147,200 pixels per layer.
@@ -99,16 +99,16 @@ Inside `#pragma omp parallel`, variables declared inside the parallel block exis
   - L156–161: Time breakdown in seconds (`bottom_exposure_total_s`, `normal_exposure_total_s`, `light_off_total_s`, `z_motion_total_s`, `total_print_time_s`).
   - L163–171: Resin breakdown (`model_volume_ml`, `support_volume_ml`, `wash_loss_ml`, `total_resin_ml`, `total_weight_g`, `estimated_cost`, `bottle_percent`).
   - L173–179: `estimate_halot_r6_print(...)` taking meshes, transforms, per-mesh `is_support_flags`, settings, `wash_loss_percent` (default 5%), and `bottle_size_ml` (default 1000 mL).
-  - L181: Closes `namespace stlclo`.
+  - L181: Closes `namespace sandyr6`.
 
 ---
 
 ## File 2: `src/core/slicer_cxdlpv4.cpp` (Lines 1–1117)
 
-### Relationships in STL-CLO
-- **Includes**: [slicer_cxdlpv4.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/slicer_cxdlpv4.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/memory_budget.hpp) (checks the 10 GB DDR3 RAM budget before allocating the serialized file buffer), and `<omp.h>` when `STLCLO_HAS_OPENMP` is enabled.
+### Relationships in SandyR6
+- **Includes**: [slicer_cxdlpv4.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/slicer_cxdlpv4.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/memory_budget.hpp) (checks the 10 GB DDR3 RAM budget before allocating the serialized file buffer), and `<omp.h>` when `SANDYR6_HAS_OPENMP` is enabled.
 - **Calls into**: `avx_transform_points_copy`, `avx_compute_aabb`, `Mat4::look_at`, `Mat4::ortho`, `Mat4::transform_point`, `Mat4::determinant_3x3`, `MemoryBudget::instance().can_allocate`, `MemoryBudget::format_bytes`.
-- **Called by**: [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp) (Slice, Export `.cxdlpv4`, Inspect `.cxdlpv4`, Slice Preview Dialog, live Print Estimator) and [test_core.cpp](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp).
+- **Called by**: [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp) (Slice, Export `.cxdlpv4`, Inspect `.cxdlpv4`, Slice Preview Dialog, live Print Estimator) and [test_core.cpp](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp).
 
 ### Exact `.cxdlpv4` Binary Layout Reference
 Every offset written by `write_cxdlpv4_file` (L744–870) and read by `inspect_cxdlpv4_file` (L903–998):
@@ -130,7 +130,7 @@ Every offset written by `write_cxdlpv4_file` (L744–870) and read by `inspect_c
 ### Line-by-Line Walkthrough
 
 #### Includes & Binary Serialization Helpers (Lines 1–85)
-- **Lines 1–18**: Includes `slicer_cxdlpv4.hpp`, `memory_budget.hpp`, standard headers (`<algorithm>`, `<array>`, `<atomic>`, `<cmath>`, `<cstring>`, `<fstream>`, `<limits>`), and conditionally `<omp.h>` if `STLCLO_HAS_OPENMP` is defined. Opens `namespace stlclo` and an anonymous `namespace` for internal file-scoped helpers.
+- **Lines 1–18**: Includes `slicer_cxdlpv4.hpp`, `memory_budget.hpp`, standard headers (`<algorithm>`, `<array>`, `<atomic>`, `<cmath>`, `<cstring>`, `<fstream>`, `<limits>`), and conditionally `<omp.h>` if `SANDYR6_HAS_OPENMP` is defined. Opens `namespace sandyr6` and an anonymous `namespace` for internal file-scoped helpers.
 - **Lines 20–40 (`put_u16_le`, `put_u16_be`, `put_u32_le`, `put_u32_be`)**: Portable endian-explicit serializers appending bytes to `std::vector<uint8_t>`:
   - `put_u16_le` (L21–24) pushes low byte `(v & 0xFF)` then high byte `((v >> 8) & 0xFF)`.
   - `put_u16_be` (L25–28) pushes high byte first, then low byte.
@@ -300,24 +300,24 @@ Every offset written by `write_cxdlpv4_file` (L744–870) and read by `inspect_c
 - **Lines 1102–1115 (Resin Volume, Wash Loss, Cost, & Bottle Usage)**:
   - L1103–1107: Converts $\text{mm}^3 \to \text{mL}$ (`/ 1000.0`), computes `wash_loss_ml` (clamped `0..50%` of raw resin lost during IPA washing), and `total_resin_ml`.
   - L1108–1112: Computes `total_weight_g`, `estimated_cost`, and `bottle_percent` of the configured resin bottle size.
-  - L1114–1117: Returns `est` and closes `namespace stlclo`.
+  - L1114–1117: Returns `est` and closes `namespace sandyr6`.
 
 ---
 
 ## File 3: `src/core/supports.hpp` (Lines 1–92)
 
-### Relationships in STL-CLO
-- **Includes**: [avx_math.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/avx_math.hpp) (`Vec3`, `Mat4`, `Ray`), [mesh.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/mesh.hpp) (`Mesh`).
-- **Implemented by**: [supports.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/supports.cpp).
+### Relationships in SandyR6
+- **Includes**: [avx_math.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/avx_math.hpp) (`Vec3`, `Mat4`, `Ray`), [mesh.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/mesh.hpp) (`Mesh`).
+- **Implemented by**: [supports.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/supports.cpp).
 - **Included / Used by**:
-  - [scene.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.hpp) & [scene.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.cpp): `SceneObject` stores `std::vector<SupportPin> support_pins`, and `Scene::sync_support_mesh_for` calls `build_supports_mesh` (L307).
-  - [viewport.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.cpp): calls `find_closest_support_pin` (L909, L918, L1073) for hover highlighting and click-to-delete in manual support mode.
-  - [main_window.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.hpp) & [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp): calls `generate_auto_supports` (L1755) and `build_support_pin` (L1803).
-  - [test_core.cpp](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp): tests auto-generation, manual placement, ray-pin picking, and end-to-end slicing of supported models (L353–418).
+  - [scene.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.hpp) & [scene.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.cpp): `SceneObject` stores `std::vector<SupportPin> support_pins`, and `Scene::sync_support_mesh_for` calls `build_supports_mesh` (L307).
+  - [viewport.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.cpp): calls `find_closest_support_pin` (L909, L918, L1073) for hover highlighting and click-to-delete in manual support mode.
+  - [main_window.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.hpp) & [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp): calls `generate_auto_supports` (L1755) and `build_support_pin` (L1803).
+  - [test_core.cpp](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp): tests auto-generation, manual placement, ray-pin picking, and end-to-end slicing of supported models (L353–418).
 
 ### Line-by-Line Walkthrough
 
-- **Lines 1–10**: `#pragma once`, includes `core/avx_math.hpp`, `core/mesh.hpp`, `<cstdint>`, `<string>`, `<vector>`. Opens `namespace stlclo`.
+- **Lines 1–10**: `#pragma once`, includes `core/avx_math.hpp`, `core/mesh.hpp`, `<cstdint>`, `<string>`, `<vector>`. Opens `namespace sandyr6`.
 - **Lines 12–16 (`enum class SupportPreset`)**: Three Chitubox-style presets: `Light` (miniatures/fine details), `Medium` (general prints), `Heavy` (large/heavy resin parts).
 - **Lines 18–38 (`struct SupportSettings`)**: Full geometric & topological specification for support pillars:
   - L19–21: `z_lift_mm` (`5.0` mm lift above Z=0), `overhang_angle_deg` (`45.0°` downward threshold), `min_spacing_mm` (`3.5` mm Poisson-disc tip spacing).
@@ -335,21 +335,21 @@ Every offset written by `write_cxdlpv4_file` (L744–870) and read by `inspect_c
   - L75–79: `generate_auto_supports` — detects unsupported resin islands + overhangs, filters via Poisson-disc spacing, and routes pins.
   - L82–84: `build_supports_mesh` — compiles all pins, X-braces, and optional beveled raft into one watertight world-space `Mesh`.
   - L88–90: `find_closest_support_pin` — returns the index of the pin closest to a viewport click ray within `max_dist_mm`, or `-1`.
-  - L92: Closes `namespace stlclo`.
+  - L92: Closes `namespace sandyr6`.
 
 ---
 
 ## File 4: `src/core/supports.cpp` (Lines 1–645)
 
-### Relationships in STL-CLO
-- **Includes**: [supports.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/supports.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/memory_budget.hpp).
+### Relationships in SandyR6
+- **Includes**: [supports.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/supports.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/memory_budget.hpp).
 - **Calls into**: `avx_transform_points_copy`, `avx_compute_face_normals_and_metrics`, `avx_raycast_mesh`, `Mesh::add_vertex`, `Mesh::add_triangle`, `Mesh::reserve`, `Mesh::recompute_normals_and_bounds`, `MemoryBudget::instance().can_allocate`.
-- **Called by**: [scene.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.cpp) (`sync_support_mesh_for`), [viewport.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.cpp) (delete-support hover & click), [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp) (Auto Supports & Manual Add Support), and [test_core.cpp](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp).
+- **Called by**: [scene.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.cpp) (`sync_support_mesh_for`), [viewport.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.cpp) (delete-support hover & click), [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp) (Auto Supports & Manual Add Support), and [test_core.cpp](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp).
 
 ### Line-by-Line Walkthrough
 
 #### Math Constants & Procedural Watertight Primitives (Lines 1–123)
-- **Lines 1–15**: Includes `supports.hpp`, `memory_budget.hpp`, `<algorithm>`, `<cmath>`, `<limits>`, `<unordered_map>`. Opens `namespace stlclo` and anonymous namespace with `kPi`, `kTwoPi`, and `kDegToRad`.
+- **Lines 1–15**: Includes `supports.hpp`, `memory_budget.hpp`, `<algorithm>`, `<cmath>`, `<limits>`, `<unordered_map>`. Opens `namespace sandyr6` and anonymous namespace with `kPi`, `kTwoPi`, and `kDegToRad`.
 - **Lines 16–21 (`make_basis`)**: Given unit axis `w`, chooses a non-collinear reference vector (`+Z` if `|w.z| < 0.9`, else `+X`), sets `u = (ref × w).normalized()`, and `v = (w × u).normalized()`, forming a right-handed orthonormal frame `(u, v, w)`.
 - **Lines 23–63 (`append_frustum`)**: Appends a closed tapered cylinder/frustum from `p0` (radius `r0`) to `p1` (radius `r1`) with `segs` radial facets:
   - L28–33: Computes axis and length, guards against zero-length/zero-radius degenerates, builds orthonormal basis `(u, v)` around `dir`.
@@ -438,7 +438,7 @@ Every offset written by `write_cxdlpv4_file` (L744–870) and read by `inspect_c
 
 #### Closest Pin Picker (`find_closest_support_pin`, Lines 625–645)
 - **Lines 625–643**: Iterates over all `pins`, computes `ray_to_segment_dist_3d` against all 3 segments of each pin (`tip -> neck`, `neck -> knee`, `knee -> base`), takes `min({d1, d2, d3})`, and tracks the closest pin strictly within `max_dist_mm`. Returns its index or `-1`.
-- **Line 645**: Closes `namespace stlclo`.
+- **Line 645**: Closes `namespace sandyr6`.
 
 
 ---

@@ -4,7 +4,7 @@
 #include <cmath>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 void Mesh::clear() {
     vx.clear(); vy.clear(); vz.clear();
@@ -140,4 +140,4 @@ uint64_t Mesh::estimated_vbo_bytes() const {
     return static_cast<uint64_t>(triangle_count()) * 72ULL;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

@@ -9,11 +9,11 @@
 #include <fstream>
 #include <limits>
 
-#ifdef STLCLO_HAS_OPENMP
+#ifdef SANDYR6_HAS_OPENMP
 #include <omp.h>
 #endif
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 
@@ -604,7 +604,7 @@ SliceResult slice_meshes_for_halot_r6(
     std::atomic<std::size_t> done_layers{0};
     std::atomic<bool> cancelled{false};
 
-    #ifdef STLCLO_HAS_OPENMP
+    #ifdef SANDYR6_HAS_OPENMP
     #pragma omp parallel
     #endif
     {
@@ -613,7 +613,7 @@ SliceResult slice_meshes_for_halot_r6(
         segs.reserve(2048);
         std::vector<uint8_t> gray_fb;
 
-        #ifdef STLCLO_HAS_OPENMP
+        #ifdef SANDYR6_HAS_OPENMP
         #pragma omp for schedule(dynamic, 4)
         #endif
         for (uint32_t l = 0; l < layer_count; ++l) {
@@ -1440,4 +1440,4 @@ ResinExposureEstimate estimate_resin_exposure(const ResinExposureInput& input) {
     return out;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

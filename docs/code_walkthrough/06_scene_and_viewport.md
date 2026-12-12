@@ -1,11 +1,11 @@
-# STL-CLO v0.3 Code Walkthrough — Part 6: Scene Graph & OpenGL 3.3 Viewport
+# SandyR6 v0.3 Code Walkthrough — Part 6: Scene Graph & OpenGL 3.3 Viewport
 
-This walkthrough covers every single line of the scene-management layer and hardware-accelerated 3D CAD viewport in STL-CLO v0.3:
+This walkthrough covers every single line of the scene-management layer and hardware-accelerated 3D CAD viewport in SandyR6 v0.3:
 
-1. [scene.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.hpp) (lines 1–137)
-2. [scene.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.cpp) (lines 1–444)
-3. [viewport.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.hpp) (lines 1–181)
-4. [viewport.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.cpp) (lines 1–1109)
+1. [scene.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.hpp) (lines 1–137)
+2. [scene.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.cpp) (lines 1–444)
+3. [viewport.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.hpp) (lines 1–181)
+4. [viewport.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.cpp) (lines 1–1109)
 
 ---
 
@@ -56,20 +56,20 @@ The mesh fragment shader combines:
 
 ## File 1: `src/core/scene.hpp` (Lines 1–137)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Includes**:
-  - [avx_math.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/avx_math.hpp) (`Vec3`, `Mat4`, `AABB`, `Ray`, `RaycastHit`)
-  - [mesh.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/mesh.hpp) (`Mesh`)
-  - [supports.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/supports.hpp) (`SupportPin`, `SupportSettings`, `SupportGenResult`)
-- **Implemented by**: [scene.cpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.cpp)
+  - [avx_math.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/avx_math.hpp) (`Vec3`, `Mat4`, `AABB`, `Ray`, `RaycastHit`)
+  - [mesh.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/mesh.hpp) (`Mesh`)
+  - [supports.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/supports.hpp) (`SupportPin`, `SupportSettings`, `SupportGenResult`)
+- **Implemented by**: [scene.cpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.cpp)
 - **Used by**:
-  - [viewport.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.hpp) & [viewport.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.cpp): holds non-owning `Scene* scene_` for rendering, AVX picking, gizmo transforms, and support pin overlays.
-  - [main_window.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.hpp) & [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp): owns `Scene scene_` (L122), drives all file I/O, CSG, mesh repair, support editing, undo/redo, and slicing directly against `scene_`.
-  - [test_core.cpp](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp): tests scene object lifecycle, undo/redo, AVX picking, support syncing, and sizing helpers (L184, L339, L482, L572).
+  - [viewport.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.hpp) & [viewport.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.cpp): holds non-owning `Scene* scene_` for rendering, AVX picking, gizmo transforms, and support pin overlays.
+  - [main_window.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.hpp) & [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp): owns `Scene scene_` (L122), drives all file I/O, CSG, mesh repair, support editing, undo/redo, and slicing directly against `scene_`.
+  - [test_core.cpp](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp): tests scene object lifecycle, undo/redo, AVX picking, support syncing, and sizing helpers (L184, L339, L482, L572).
 
 ### Line-by-Line Walkthrough
 
-- **Lines 1–14**: `#pragma once`; includes `avx_math.hpp`, `mesh.hpp`, `supports.hpp`, plus `<array>`, `<cstdint>`, `<deque>`, `<memory>`, `<string>`, `<vector>`. Opens `namespace stlclo`.
+- **Lines 1–14**: `#pragma once`; includes `avx_math.hpp`, `mesh.hpp`, `supports.hpp`, plus `<array>`, `<cstdint>`, `<deque>`, `<memory>`, `<string>`, `<vector>`. Opens `namespace sandyr6`.
 - **Lines 16–50 (`struct SceneObject`)**: Represents one 3D mesh entity in the workspace:
   - L17–19: Monotonic unique `id`, display `name`, and owned `Mesh` geometry.
   - L21–23: Local-to-world transform components: `position` (mm), Euler `rotation_deg` (degrees), and `scale`.
@@ -95,16 +95,16 @@ The mesh fragment shader combines:
   - L121–123: Private helpers `capture_snapshot`, `restore_snapshot`, `trim_undo_to_budget`.
   - L125–130: Member fields: `objects_`, monotonic ID counters (`next_id_`, `next_pin_id_`), `selected_id_`, `secondary_id_`, and `color_cycle_` palette index.
   - L132–134: `std::deque<Snapshot>` for `undo_stack_` and `redo_stack_`, capped at `kMaxUndoSteps = 32`.
-  - L137: Closes `namespace stlclo`.
+  - L137: Closes `namespace sandyr6`.
 
 ---
 
 ## File 2: `src/core/scene.cpp` (Lines 1–444)
 
-### Relationships in STL-CLO
-- **Includes**: [scene.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/memory_budget.hpp).
+### Relationships in SandyR6
+- **Includes**: [scene.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/memory_budget.hpp).
 - **Calls into**: `Mat4::from_trs`, `Mat4::transform_point`, `Mat4::transform_dir`, `Mat4::inverted`, `AABB::intersect_ray`, `avx_raycast_mesh`, `build_supports_mesh`, `Mesh::mark_dirty`, `MemoryBudget::instance()` (`can_allocate`, `undo_ceiling_bytes`, `set_mesh_bytes`, `set_gpu_bytes`, `set_undo_bytes`).
-- **Called by**: [viewport.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.cpp), [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp), [test_core.cpp](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp).
+- **Called by**: [viewport.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.cpp), [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp), [test_core.cpp](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp).
 
 ### Line-by-Line Walkthrough
 
@@ -160,20 +160,20 @@ The mesh fragment shader combines:
   1. `undo_stack_.size() <= kMaxUndoSteps` (32).
   2. Total undo + redo bytes `<= undo_ceiling_bytes()` by evicting oldest undo entries first (always keeping at least 1 undo step if possible).
   3. If still over budget, evicts oldest redo entries.
-- **Lines 428–444 (`update_memory_accounting`)**: Sums `mesh_b` (`o.memory_bytes()`), `gpu_b` (`o.mesh.estimated_vbo_bytes()`), and `undo_b` (both undo & redo stacks), reporting them to `MemoryBudget::instance()` (displayed live in `MainWindow`'s DDR3 RAM status bar). Closes `namespace stlclo`.
+- **Lines 428–444 (`update_memory_accounting`)**: Sums `mesh_b` (`o.memory_bytes()`), `gpu_b` (`o.mesh.estimated_vbo_bytes()`), and `undo_b` (both undo & redo stacks), reporting them to `MemoryBudget::instance()` (displayed live in `MainWindow`'s DDR3 RAM status bar). Closes `namespace sandyr6`.
 
 ---
 
 ## File 3: `src/ui/viewport.hpp` (Lines 1–181)
 
-### Relationships in STL-CLO
-- **Includes**: [avx_math.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/avx_math.hpp), [scene.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/scene.hpp), Qt OpenGL 3.3 Core headers (`<QOpenGLFunctions_3_3_Core>`, `<QOpenGLShaderProgram>`, `<QOpenGLWidget>`), `<memory>`, `<unordered_map>`.
-- **Implemented by**: [viewport.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.cpp).
-- **Used by**: [main_window.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.hpp) (L123 `ViewportWidget* viewport_`) & [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp) (L62–73 connects all 6 Qt signals, L240–333 connects menu/toolbar actions).
+### Relationships in SandyR6
+- **Includes**: [avx_math.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/avx_math.hpp), [scene.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/scene.hpp), Qt OpenGL 3.3 Core headers (`<QOpenGLFunctions_3_3_Core>`, `<QOpenGLShaderProgram>`, `<QOpenGLWidget>`), `<memory>`, `<unordered_map>`.
+- **Implemented by**: [viewport.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.cpp).
+- **Used by**: [main_window.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.hpp) (L123 `ViewportWidget* viewport_`) & [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp) (L62–73 connects all 6 Qt signals, L240–333 connects menu/toolbar actions).
 
 ### Line-by-Line Walkthrough
 
-- **Lines 1–13**: `#pragma once`, includes core math/scene headers, Qt OpenGL 3.3 headers, `<memory>`, `<unordered_map>`. Opens `namespace stlclo`.
+- **Lines 1–13**: `#pragma once`, includes core math/scene headers, Qt OpenGL 3.3 headers, `<memory>`, `<unordered_map>`. Opens `namespace sandyr6`.
 - **Lines 15–45 (Viewport Mode Enums)**:
   - L15–22 (`ShadingMode`): `SolidFlat`, `SolidSmooth`, `WireframeOverlay`, `Wireframe`, `XRay`, `Normals`.
   - L24–31 (`ToolMode`): `Select`, `Move`, `Rotate`, `Scale`, `AddSupport`, `DeleteSupport`.
@@ -201,16 +201,16 @@ The mesh fragment shader combines:
   - L154–158: Spherical Z-up orbit camera (`target_`, `distance_ = 140 mm`, `yaw_deg_ = -42°`, `pitch_deg_ = 28°`).
   - L160–169: Mouse drag state machine (`DragKind`: `None`, `Orbit`, `Pan`, `Gizmo`), `last_mouse_`, hovered/active gizmo axis (`0=X, 1=Y, 2=Z`), and drag-start transform snapshots.
   - L171–178: OpenGL 3.3 Core resources (`mesh_shader_`, `line_shader_`, `grid_buf_`, `dyn_line_buf_`, `gpu_meshes_` map keyed by `SceneObject::id`, `gl_ready_`, `gl_renderer_info_`).
-  - L181: Closes `namespace stlclo`.
+  - L181: Closes `namespace sandyr6`.
 
 ---
 
 ## File 4: `src/ui/viewport.cpp` (Lines 1–1109)
 
-### Relationships in STL-CLO
-- **Includes**: [viewport.hpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/viewport.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/stl-clo/src/core/memory_budget.hpp), Qt event/painter headers (`<QMouseEvent>`, `<QPainter>`, `<QWheelEvent>`).
+### Relationships in SandyR6
+- **Includes**: [viewport.hpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/viewport.hpp), [memory_budget.hpp](file:///home/alia/Documents/Repos/sandyr6/src/core/memory_budget.hpp), Qt event/painter headers (`<QMouseEvent>`, `<QPainter>`, `<QWheelEvent>`).
 - **Calls into**: `Scene` (`objects`, `selected`, `secondary`, `selected_id`, `secondary_id`, `set_selected`, `set_secondary`, `find`, `resolve_support_target`, `pick`, `scene_bounds`, `push_undo_state`), `find_closest_support_pin` (from `supports.hpp`), `Mat4` (`look_at`, `ortho`, `perspective`, `inverted`, `transposed`, `transform_point`), and OpenGL 3.3 Core APIs.
-- **Driven by**: [main_window.cpp](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp) (sets modes/presets, handles viewport signals).
+- **Driven by**: [main_window.cpp](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp) (sets modes/presets, handles viewport signals).
 
 ### Line-by-Line Walkthrough
 
@@ -323,7 +323,7 @@ The mesh fragment shader combines:
   - L1055–1081 (Live Support Hover Feedback): In `AddSupport`, continuously raycasts non-support meshes to update the live green drop-line preview; in `DeleteSupport`, continuously queries `find_closest_support_pin` to highlight the targeted pillar in red.
   - L1083–1089 (Gizmo Hover Feedback): Updates `hovered_axis_` and switches cursor to `Qt::SizeAllCursor` over any handle.
 - **Lines 1092–1100 (`mouseReleaseEvent`)**: Emits `scene_mutated()` if a gizmo drag just finished, resets `drag_kind_` and `active_axis_`, and repaints.
-- **Lines 1102–1109 (`wheelEvent`)**: Smooth exponential zoom `distance_ *= pow(0.88, angleDelta.y / 120.0)` clamped to `[8.0 mm, 6000.0 mm]`. Closes `namespace stlclo`.
+- **Lines 1102–1109 (`wheelEvent`)**: Smooth exponential zoom `distance_ *= pow(0.88, angleDelta.y / 120.0)` clamped to `[8.0 mm, 6000.0 mm]`. Closes `namespace sandyr6`.
 
 
 ---

@@ -9,7 +9,7 @@
 #include <tuple>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -1328,4 +1328,4 @@ void apply_thickness_to_pins(std::vector<SupportPin>& pins, const SupportSetting
     }
 }
 
-} // namespace stlclo
+} // namespace sandyr6

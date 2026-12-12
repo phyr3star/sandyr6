@@ -5,7 +5,7 @@
 #include <sstream>
 #include <unistd.h>
 
-namespace stlclo {
+namespace sandyr6 {
 
 MemoryBudget& MemoryBudget::instance() {
     static MemoryBudget inst;
@@ -73,4 +73,4 @@ std::string MemoryBudget::format_bytes(uint64_t bytes) {
     return buf;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

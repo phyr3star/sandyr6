@@ -11,7 +11,7 @@
 #include <memory>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 enum class ShadingMode {
     SolidFlat,
@@ -208,4 +208,4 @@ private:
     QString gl_renderer_info_;
 };
 
-} // namespace stlclo
+} // namespace sandyr6

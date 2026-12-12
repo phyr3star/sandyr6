@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 // UV post-curing station / light source presets (nominal 405 nm irradiance at turntable surface)
 enum class UvCureStationPreset : int {
@@ -145,4 +145,4 @@ PostCureEstimate estimate_post_cure_time(const PostCureInput& input);
 // Formats seconds into a readable "M:SS (X.X min)" string for UI display
 std::string format_cure_duration(float seconds);
 
-} // namespace stlclo
+} // namespace sandyr6

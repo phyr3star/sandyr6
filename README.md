@@ -1,4 +1,4 @@
-# STL-CLO v0.5 — AVX 3D STL/OBJ Modeler, Sculptor, Resin Supports, Creality Halot R6 Slicer & Offline WiFi Companion
+# SandyR6 v0.6rc — Sandy Bridge AVX 1.0 3D STL/OBJ Modeler, Resin & Engineering Lab, Creality Halot R6 Slicer & Offline WiFi Companion
 
 A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed specifically for:
 
@@ -12,7 +12,7 @@ A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed spe
 - **STL & Blender OBJ Open / Save / Export** *(enhanced in v0.3r2)*:
   - Direct **`Save` (`Ctrl+S`)**, **`Save As (.stl / .obj)...` (`Ctrl+Shift+S`)**, and **`Save Selected As (.stl / .obj)...`** with active file tracking in the window title, supporting **Binary STL**, **ASCII STL**, and **Blender Wavefront OBJ** (both Z-Up and Y-Up, preserving multi-object `o <name>` components).
   - Import & export both **Binary STL** and **ASCII STL** (auto-detected, millimeter units, spatial-hash vertex welding).
-  - Full **Blender-compatible Wavefront `.obj`** reader & writer: supports multi-object `o`/`g` component splitting (edit individual parts in the Scene Outliner!), triangles/quads/n-gons (ear-clipping triangulation), `v/vt/vn` & negative relative indices, optional Y-up→Z-up axis conversion & unit scaling, 1-click **Convert OBJ to STL...** in the UI, and headless CLI conversion (`./build/stl-clo --convert-obj-to-stl in.obj out.stl`).
+  - Full **Blender-compatible Wavefront `.obj`** reader & writer: supports multi-object `o`/`g` component splitting (edit individual parts in the Scene Outliner!), triangles/quads/n-gons (ear-clipping triangulation), `v/vt/vn` & negative relative indices, optional Y-up→Z-up axis conversion & unit scaling, 1-click **Convert OBJ to STL...** in the UI, and headless CLI conversion (`./build/sandyr6 --convert-obj-to-stl in.obj out.stl`).
 - **Parametric 3D Primitives & Exact mm Sizing**: Box, Cylinder, Cone/Frustum, UV Sphere, Torus, Hollow Tube, Base Plate with direct `X × Y × Z mm` creation inputs, a custom parametric dimensions dialog, direct `Size (mm)` scaling on existing objects (uniform or per-axis), and 1-click **Fit to Halot R6**.
 - **Interactive OpenGL 3.3 Core Viewport**:
   - Orbit (`MMB` or `Alt+LMB`), Pan (`RMB` or `Shift+MMB`), Zoom (`Scroll`), Frame Selected (`F`), Frame All (`A`).
@@ -50,7 +50,7 @@ A native C++20 + Qt 6 + OpenGL 3.3 Core 3D STL modeling application designed spe
   - Watertight / manifold edge checking, degenerate triangle detection, bounding dimensions (mm), surface area (cm²), signed volume (cm³), and estimated PLA filament weight (g).
   - Live CPU/AVX, OpenGL renderer, Wayland platform, and 10 GB DDR3 memory budget tracker.
 - **100% Offline Creality Halot R6 WiFi Companion (Desktop Linux + Android `arm64-v8a`)** *(new in v0.5)*:
-  - Standalone zero-cloud local LAN companion (`halot-r6-companion/` for Manjaro Wayland AVX 1.0 and `halot-r6-companion-android/` for vivo V60 Lite 5G Dimensity 7360-Turbo ARMv8.2-A NEON + HW-CRC32).
+  - Standalone zero-cloud local LAN companion (`sandyr6-companion/` for Manjaro Wayland AVX 1.0 and `sandyr6-companion-android/` for vivo V60 Lite 5G Dimensity 7360-Turbo ARMv8.2-A NEON + HW-CRC32).
   - Strict RFC-1918 local-LAN guard (`ws://<printer-ip>:18188`), exact Creality Halot DES-CBC (`"a85e9d68"` + `LowerKey`) authentication, live back-and-forth telemetry & sparkline graph (zero upload required), live `PRINT_PARA_SET` parameter tuning, job controls (`START_PRINT`, `PRINT_PAUSE`, `PRINT_STOP`), ACK-paced `Qt qCompress` chunked `.cxdlpv4` upload with `CHECK_DATA` (`checkstate=1`) MD5 verification, built-in `.cxdlpv4` UV layer inspector/patcher/peak-peel scanner, and a `127.0.0.1` Virtual Simulator.
 
 ## Build & Run (Manjaro Linux)
@@ -64,14 +64,14 @@ ctest --test-dir build --output-on-failure
 Launch natively under Wayfire:
 
 ```bash
-./build/stl-clo
+./build/sandyr6
 # Open an STL or Blender OBJ file directly:
-./build/stl-clo test-stls/cherry_r1_outemu_components.obj
+./build/sandyr6 test-stls/cherry_r1_outemu_components.obj
 # Or convert a Blender OBJ directly to STL from the terminal:
-./build/stl-clo --convert-obj-to-stl test-stls/cherry_r1_outemu_components.obj keycap.stl
+./build/sandyr6 --convert-obj-to-stl test-stls/cherry_r1_outemu_components.obj keycap.stl
 ```
 
 ## Backups & Mobile Port
 - `v0.0/` contains the complete frozen v0.0 backup (source, tests, CMake files, and compiled `v0.0/build/stl-clo-v0.0` executable).
 - `v0.3-r0/` contains the complete frozen v0.3-r0 backup (source, tests, docs, CMake files, and compiled `v0.3-r0/build/stl-clo-v0.3-r0` executable).
-- `stl-clo-android/` contains the native **Android (ARMv8.2-A NEON + OpenGL ES 3.2)** port targeting the **vivo V60 Lite 5G (MediaTek Dimensity 7360-Turbo)**, completely detached from Qt and Wayland.
+- `sandyr6-android/` contains the native **Android (ARMv8.2-A NEON + OpenGL ES 3.2)** port targeting the **vivo V60 Lite 5G (MediaTek Dimensity 7360-Turbo)**, completely detached from Qt and Wayland.

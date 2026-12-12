@@ -4,7 +4,7 @@
 #include <cmath>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kTwoPi = 6.28318530717958647692f;
@@ -279,4 +279,4 @@ Mesh make_plate(float width, float depth, float thickness, int segs_x, int segs_
     return make_box(width, depth, std::max(0.2f, thickness), segs_x, segs_y, 1);
 }
 
-} // namespace stlclo
+} // namespace sandyr6

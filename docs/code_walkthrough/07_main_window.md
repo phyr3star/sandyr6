@@ -1,9 +1,9 @@
-# STL-CLO v0.3 Code Walkthrough — `07`: Main Window & Application Orchestration
+# SandyR6 v0.3 Code Walkthrough — `07`: Main Window & Application Orchestration
 
-This guide provides a complete, sequential, line-by-line technical walkthrough of the Qt6 GUI coordinator in STL-CLO v0.3:
+This guide provides a complete, sequential, line-by-line technical walkthrough of the Qt6 GUI coordinator in SandyR6 v0.3:
 
-- [`src/ui/main_window.hpp`](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.hpp) (lines 1–252)
-- [`src/ui/main_window.cpp`](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp) (lines 1–2677)
+- [`src/ui/main_window.hpp`](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.hpp) (lines 1–252)
+- [`src/ui/main_window.cpp`](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp) (lines 1–2677)
 
 Every line from line 1 to EOF in both files is accounted for below, building from C fundamentals (pointers, structs, callbacks, heap ownership, threads, and atomics) up to C++20 and Qt6's event-driven architecture.
 
@@ -16,7 +16,7 @@ If you are reading this codebase from a C background, six C++/Qt6 mechanisms gov
 1. **Qt `QObject` Parent-Child Ownership Tree (No Manual `free` for Widgets)**
    In C, every `malloc()` requires a matching `free()`. In Qt6, every `QWidget` inherits from `QObject`. When you pass `this` as a parent (`new ViewportWidget(&scene_, this)`) or add a widget to a `QLayout` attached to a parent widget (`left_lay->addWidget(prim_box)`), Qt reparents that widget onto the parent's child list. When `MainWindow` is destroyed, Qt recursively deletes every child widget, layout, `QAction`, and `QTimer`. That is why `new QPushButton(...)` inside `setup_docks()` has no corresponding `delete` and does not leak memory.
 2. **`Q_OBJECT`, `CMAKE_AUTOMOC`, Signals, and Slots (Type-Safe Callbacks)**
-   In C, you wire UI events with raw function pointers (`void (*on_click)(void* user_data)`). Qt replaces this with **signals** (events emitted by a widget, e.g., `QPushButton::clicked`) and **slots** (member functions or lambdas invoked in response). The `Q_OBJECT` macro instructs Qt's Meta-Object Compiler (`moc`, enabled by `set(CMAKE_AUTOMOC ON)` in [`CMakeLists.txt`](file:///home/alia/Documents/Repos/stl-clo/CMakeLists.txt#L7)) to generate metadata tables at build time so `connect(sender, &Sender::signal, receiver, &Receiver::slot)` is checked at compile time and also supports cross-thread queued delivery.
+   In C, you wire UI events with raw function pointers (`void (*on_click)(void* user_data)`). Qt replaces this with **signals** (events emitted by a widget, e.g., `QPushButton::clicked`) and **slots** (member functions or lambdas invoked in response). The `Q_OBJECT` macro instructs Qt's Meta-Object Compiler (`moc`, enabled by `set(CMAKE_AUTOMOC ON)` in [`CMakeLists.txt`](file:///home/alia/Documents/Repos/sandyr6/CMakeLists.txt#L7)) to generate metadata tables at build time so `connect(sender, &Sender::signal, receiver, &Receiver::slot)` is checked at compile time and also supports cross-thread queued delivery.
 3. **C++ Lambdas as Closure Structs**
    A lambda like `[this](bool on) { viewport_->set_snap_to_grid(on, 1.0f); }` is syntactic sugar for a compiler-generated C `struct` storing the captured variables (`MainWindow* this`) plus an `operator()` method. Capturing `[&]` captures local stack variables by reference (like storing pointers to stack locals—safe only while those locals remain alive, such as inside a modal `QDialog::exec()` or before `worker.join()`).
 4. **Re-entrancy Guard (`bool updating_ui_`)**
@@ -28,14 +28,14 @@ If you are reading this codebase from a C background, six C++/Qt6 mechanisms gov
 
 ---
 
-# Part 1: [`src/ui/main_window.hpp`](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.hpp) (Lines 1–252)
+# Part 1: [`src/ui/main_window.hpp`](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.hpp) (Lines 1–252)
 
-## Relationships in STL-CLO (`main_window.hpp`)
+## Relationships in SandyR6 (`main_window.hpp`)
 
 - **Who includes / calls it:**
-  - [`src/main.cpp`](file:///home/alia/Documents/Repos/stl-clo/src/main.cpp#L2) instantiates `stlclo::MainWindow win;`, calls `win.show();`, and optionally calls `win.open_model_path(arg_path, true)` when an `.stl` or `.obj` path is passed on the command line or via desktop file association.
-  - [`src/ui/main_window.cpp`](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp#L1) defines every method declared here.
-  - Qt's `moc` parses `main_window.hpp` because of `Q_OBJECT` (line 24) and compiles generated meta-object code into the `stl-clo` executable.
+  - [`src/main.cpp`](file:///home/alia/Documents/Repos/sandyr6/src/main.cpp#L2) instantiates `sandyr6::MainWindow win;`, calls `win.show();`, and optionally calls `win.open_model_path(arg_path, true)` when an `.stl` or `.obj` path is passed on the command line or via desktop file association.
+  - [`src/ui/main_window.cpp`](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp#L1) defines every method declared here.
+  - Qt's `moc` parses `main_window.hpp` because of `Q_OBJECT` (line 24) and compiles generated meta-object code into the `sandyr6` executable.
 - **What it depends on (direct includes):**
   - Core types used in signatures or by-value members: `CsgOp` (`core/csg.hpp`), `ObjImportOptions` (`core/obj_io.hpp`), `Scene` & `CpuInfo` (`core/scene.hpp`), `HalotR6SliceSettings` & `SlicedJob` (`core/slicer_cxdlpv4.hpp`), `SupportPreset` & `SupportSettings` (`core/supports.hpp`).
   - Viewport widget: `ViewportWidget` (`ui/viewport.hpp`).
@@ -58,7 +58,7 @@ If you are reading this codebase from a C background, six C++/Qt6 mechanisms gov
 - **Line 20:** Blank separator line.
 
 ### Lines 21–33: Class Declaration, Constructor, Destructor & Public API
-- **Line 21:** `namespace stlclo {` — opens the project namespace to avoid symbol collisions with Qt or third-party C/C++ libraries.
+- **Line 21:** `namespace sandyr6 {` — opens the project namespace to avoid symbol collisions with Qt or third-party C/C++ libraries.
 - **Line 22:** Blank line.
 - **Line 23:** `class MainWindow : public QMainWindow {` — `MainWindow` inherits Qt's top-level window framework, giving it a built-in menu bar (`menuBar()`), dockable side panels (`addDockWidget()`), toolbar (`addToolBar()`), central widget (`setCentralWidget()`), and status bar (`statusBar()`).
 - **Line 24:** `Q_OBJECT` — mandatory macro for any `QObject` subclass that defines custom signals, slots, or uses `qobject_cast` / `tr()`.
@@ -123,15 +123,15 @@ Every `QWidget*` / `QAction*` / `QTimer*` pointer below is default-initialized t
 - **Lines 223–231:** Tab 6 (Diagnostics & HW) widgets: mesh diagnostics summary & watertightness badge, CPU/GPU/Wayland/RAM labels, and `ram_bar_`.
 - **Lines 232–245:** Toolbar actions (`act_undo_`, `act_redo_`, and the 6 mutually exclusive viewport tool modes: Select, Move, Rotate, Scale, +Support, -Support), `shading_combo_`, and 3 permanent status bar labels (`status_tris_label_`, `status_ram_label_`, `status_avx_label_`).
 - **Lines 246–250:** `hw_timer_` (1.5 s periodic telemetry timer), `updating_ui_` (re-entrancy guard initialized `false`), `cpu_info_` (cached once via CPUID at startup), and `last_dir_` (remembers the user's most recent file dialog directory across Open/Save/Export/Inspect dialogs).
-- **Lines 250–252:** Closing `};` of `class MainWindow`, blank line 251, and `} // namespace stlclo` on line 252.
+- **Lines 250–252:** Closing `};` of `class MainWindow`, blank line 251, and `} // namespace sandyr6` on line 252.
 
 ---
 
-# Part 2: [`src/ui/main_window.cpp`](file:///home/alia/Documents/Repos/stl-clo/src/ui/main_window.cpp) (Lines 1–2677)
+# Part 2: [`src/ui/main_window.cpp`](file:///home/alia/Documents/Repos/sandyr6/src/ui/main_window.cpp) (Lines 1–2677)
 
-## Relationships in STL-CLO (`main_window.cpp`)
+## Relationships in SandyR6 (`main_window.cpp`)
 
-`MainWindow` is the **Mediator / Application Controller** of STL-CLO. Core geometry modules know nothing about Qt, and `ViewportWidget` knows nothing about menus, docks, dialogs, or file I/O. `MainWindow` connects them all:
+`MainWindow` is the **Mediator / Application Controller** of SandyR6. Core geometry modules know nothing about Qt, and `ViewportWidget` knows nothing about menus, docks, dialogs, or file I/O. `MainWindow` connects them all:
 
 ```text
                        ┌──────────────────┐
@@ -163,14 +163,14 @@ Every call into `MemoryBudget::instance()` and `detect_cpu_info()` also flows th
 - **Lines 2–8:** Blank line 2, followed by core implementation headers needed by slots: `core/csg.hpp` (line 3), `core/memory_budget.hpp` (line 4), `core/mesh_ops.hpp` (line 5), `core/primitives.hpp` (line 6), `core/stl_io.hpp` (line 7), blank line 8.
 - **Lines 9–37:** Qt6 GUI and Core headers: `QActionGroup`, `QApplication`, `QColorDialog`, `QDateTime`, `QDialog`, `QDialogButtonBox`, `QDockWidget`, `QEventLoop`, `QFileDialog`, `QFileInfo`, `QFormLayout`, `QGridLayout`, `QGroupBox`, `QGuiApplication`, `QHBoxLayout`, `QImage`, `QInputDialog`, `QMenuBar`, `QMessageBox`, `QMetaObject`, `QPixmap`, `QProgressDialog`, `QScrollArea`, `QSlider`, `QStatusBar`, `QTabWidget`, `QToolBar`, `QVBoxLayout`, blank line 37.
 - **Lines 38–40:** `<atomic>` and `<thread>` (C++ standard concurrency headers used exclusively by `run_halot_r6_slicer()`), blank line 40.
-- **Line 41–42:** Opens `namespace stlclo {`.
+- **Line 41–42:** Opens `namespace sandyr6 {`.
 - **Lines 43–53:** Anonymous `namespace { ... }` (the C++ equivalent of C's `static` file-local linkage) defining `make_spin(min_v, max_v, step, decimals, suffix)`:
   - Allocates a `QDoubleSpinBox`, sets range, single-step increment, decimal precision, and optional unit suffix (e.g., `" mm"`, `" s"`).
   - **Line 50:** `sp->setKeyboardTracking(false);` — crucial UX detail! Without this, typing `"25"` fires `valueChanged(2)` and then `valueChanged(25)`, triggering two undo snapshots and two expensive mesh/print recalculations mid-keystroke. With keyboard tracking disabled, `valueChanged` fires only on Enter, focus loss, or arrow/wheel step.
 
 ### Lines 55–87: `MainWindow::MainWindow(QWidget* parent)`
 - **Lines 55–57:** Constructor initializer list invokes `QMainWindow(parent)` and runs `detect_cpu_info()` once to populate `cpu_info_` (CPUID brand string, logical core count, AVX 1.0 / SSE4.2 flags).
-- **Lines 58–60:** Sets window title (`"STL-CLO v0.3 — ..."`), default geometry (`1380 × 860`), and applies the dark CAD QSS stylesheet via `setup_dark_theme()`.
+- **Lines 58–60:** Sets window title (`"SandyR6 v0.3 — ..."`), default geometry (`1380 × 860`), and applies the dark CAD QSS stylesheet via `setup_dark_theme()`.
 - **Lines 62–63:** Instantiates `viewport_ = new ViewportWidget(&scene_, this);` (passing a non-owning pointer to `scene_` and `this` as Qt parent) and installs it as the central widget.
 - **Lines 65–75:** Connects all 6 signals emitted by `ViewportWidget`:
   - Line 65: `selection_changed` → `refresh_all_ui` (full outliner, CSG A/B, inspector, diagnostics, and print estimate refresh).
@@ -512,7 +512,7 @@ Every modifier slot follows a strict transactional pattern:
   - Lines 2643–2651: Updates CPU brand/threads/AVX/SSE4.2 label, OpenGL renderer string from `viewport_->gl_renderer_info()`, and Qt platform name (`wayland` or `xcb`).
   - Lines 2653–2660: Computes app budget usage in permille (`0..1000`, avoiding division by zero when `ceiling == 0`), updates `ram_bar_` value and formatted percentage (`permille / 10.0`).
   - Lines 2662–2675: Displays itemized Meshes / Est. GPU VBO / Undo Stack / Process RSS / System DDR3 Avail & Total in Tab 6, plus compact RSS & Available RAM in the permanent status bar label.
-  - **Line 2677:** `} // namespace stlclo` — closes the namespace at EOF.
+  - **Line 2677:** `} // namespace sandyr6` — closes the namespace at EOF.
 
 
 ---

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SandyR6 3D Modeler
+GenericName=3D STL CAD Modeler
+Comment=AVX-accelerated 3D STL modeling application for Manjaro Linux & Wayfire
+Exec=env QT_QPA_PLATFORM=wayland;xcb sandyr6 %f
+Icon=applications-graphics
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+MimeType=model/stl;application/sla;model/obj;text/x-wavefront-obj;
+StartupWMClass=sandyr6

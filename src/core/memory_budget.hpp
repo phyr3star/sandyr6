@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string>
 
-namespace stlclo {
+namespace sandyr6 {
 
 // Tracks memory usage explicitly against the 10 GB DDR3 system RAM budget
 // (leaving safe headroom for Manjaro Linux, Wayfire, and Intel HD 3000 unified VRAM).
@@ -59,4 +59,4 @@ private:
     std::atomic<uint64_t> undo_bytes_{0};
 };
 
-} // namespace stlclo
+} // namespace sandyr6

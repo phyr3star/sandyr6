@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SandyR6 Companion
+GenericName=Creality Halot R6 Local WiFi Controller & .cxdlpv4 Viewer
+Comment=100% offline local WiFi control & .cxdlpv4 inspector/patcher for Creality Halot R6
+Exec=env QT_QPA_PLATFORM=wayland;xcb sandyr6-companion %f
+Icon=printer
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;Utility;
+MimeType=application/octet-stream;
+StartupWMClass=sandyr6-companion

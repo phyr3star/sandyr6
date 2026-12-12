@@ -5,7 +5,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace stlclo {
+namespace sandyr6 {
 
 ResinCureProfile get_resin_cure_profile(ResinType type) {
     ResinCureProfile p;
@@ -675,4 +675,4 @@ PostCureEstimate estimate_post_cure_time(const PostCureInput& input) {
     return out;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

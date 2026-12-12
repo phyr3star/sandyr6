@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr std::array<std::array<float, 3>, 8> kPalette = {{
@@ -1362,4 +1362,4 @@ void Scene::update_memory_accounting() const {
     MemoryBudget::instance().set_undo_bytes(undo_b);
 }
 
-} // namespace stlclo
+} // namespace sandyr6

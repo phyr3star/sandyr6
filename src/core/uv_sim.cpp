@@ -5,11 +5,11 @@
 #include <iomanip>
 #include <sstream>
 
-#ifdef STLCLO_HAS_OPENMP
+#ifdef SANDYR6_HAS_OPENMP
 #include <omp.h>
 #endif
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -131,7 +131,7 @@ UvLightSimResult simulate_uv_light_source(
     // Precompute per-triangle world metrics & irradiance (parallelized via OpenMP when large)
     std::vector<float> tri_areas(nt, 0.0f);
 
-    #ifdef STLCLO_HAS_OPENMP
+    #ifdef SANDYR6_HAS_OPENMP
     #pragma omp parallel for schedule(dynamic, 64) if(nt >= 1024)
     #endif
     for (std::size_t t = 0; t < nt; ++t) {
@@ -282,4 +282,4 @@ UvLightSimResult simulate_uv_light_source(
     return out;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

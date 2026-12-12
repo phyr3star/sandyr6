@@ -1,6 +1,6 @@
-# STL-CLO v0.4 — Morph Tools & Shape Modeling Guide
+# SandyR6 v0.4 — Morph Tools & Shape Modeling Guide
 
-This guide is the complete modeling reference for transforming simple parametric primitives (**Box, Cylinder, Cone/Frustum, UV Sphere, Torus, Hollow Tube, Base Plate**) or imported **Blender `.obj` / `.stl`** files into complex, watertight, 3D-printable parts in **STL-CLO v0.4** (on both Linux Desktop AVX 1.0 and Android ARMv8.2 NEON).
+This guide is the complete modeling reference for transforming simple parametric primitives (**Box, Cylinder, Cone/Frustum, UV Sphere, Torus, Hollow Tube, Base Plate**) or imported **Blender `.obj` / `.stl`** files into complex, watertight, 3D-printable parts in **SandyR6 v0.4** (on both Linux Desktop AVX 1.0 and Android ARMv8.2 NEON).
 
 > Looking for the full application handbook (UI, viewport, slicer, supports, estimator, Android APK)? See the **[Complete User Manual](USER_MANUAL.md)**.
 

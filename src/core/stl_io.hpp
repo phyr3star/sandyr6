@@ -4,7 +4,7 @@
 
 #include <string>
 
-namespace stlclo {
+namespace sandyr6 {
 
 enum class StlFormat {
     Binary,
@@ -24,6 +24,6 @@ StlIoResult load_stl_file(const std::string& path, Mesh& out_mesh, bool weld_ver
 
 // Saves mesh (with optional world transform applied via AVX) to Binary or ASCII STL
 StlIoResult save_stl_file(const std::string& path, const Mesh& mesh, StlFormat format,
-                          const Mat4* transform = nullptr, const std::string& solid_name = "stl_clo_model");
+                          const Mat4* transform = nullptr, const std::string& solid_name = "sandyr6_model");
 
-} // namespace stlclo
+} // namespace sandyr6

@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 
@@ -334,4 +334,4 @@ OpResult csg_boolean(const Mesh& a, const Mat4& mat_a,
     return {true, "CSG complete: " + std::to_string(out_mesh.triangle_count()) + " triangles."};
 }
 
-} // namespace stlclo
+} // namespace sandyr6

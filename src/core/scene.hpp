@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 struct SceneObject {
     uint64_t id = 0;
@@ -208,4 +208,4 @@ private:
     int paste_count_ = 0;
 };
 
-} // namespace stlclo
+} // namespace sandyr6

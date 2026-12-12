@@ -3,7 +3,7 @@
 #include "core/mesh.hpp"
 #include "core/mesh_ops.hpp"
 
-namespace stlclo {
+namespace sandyr6 {
 
 enum class CsgOp {
     Union,
@@ -17,4 +17,4 @@ OpResult csg_boolean(const Mesh& a, const Mat4& mat_a,
                      const Mesh& b, const Mat4& mat_b,
                      CsgOp op, Mesh& out_mesh);
 
-} // namespace stlclo
+} // namespace sandyr6

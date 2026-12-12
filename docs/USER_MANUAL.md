@@ -1,8 +1,8 @@
-# STL-CLO v0.5 — Complete Beginner's Guide to 3D Modeling & User Manual
+# SandyR6 v0.5 — Complete Beginner's Guide to 3D Modeling & User Manual
 
-Welcome to **STL-CLO**! Whether you have **zero prior 3D modeling experience** or you already design functional parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, deformer, sculpt tool, Boolean operation, strength calculator, support tool, and Creality Halot R6 slicer feature** in the program.
+Welcome to **SandyR6**! Whether you have **zero prior 3D modeling experience** or you already design functional parts for MSLA resin 3D printing, this guide teaches you 3D modeling from scratch and explains **every single transform, deformer, sculpt tool, Boolean operation, strength calculator, support tool, and Creality Halot R6 slicer feature** in the program.
 
-STL-CLO is a native C++20 3D CAD modeler, mesh sculptor, structural strength estimator, Chitubox-style resin support generator, and **Creality Halot R6 (`.cxdlpv4`)** slicer engineered for fast, deterministic performance on Linux (**Manjaro / Wayfire Wayland**, Intel Core i5-2520M AVX 1.0, 10 GB DDR3 RAM) with a detached native **Android ARM64 NEON** companion app for the **vivo V60 Lite 5G**.
+SandyR6 is a native C++20 3D CAD modeler, mesh sculptor, structural strength estimator, Chitubox-style resin support generator, and **Creality Halot R6 (`.cxdlpv4`)** slicer engineered for fast, deterministic performance on Linux (**Manjaro / Wayfire Wayland**, Intel Core i5-2520M AVX 1.0, 10 GB DDR3 RAM) with a detached native **Android ARM64 NEON** companion app for the **vivo V60 Lite 5G**.
 
 ---
 
@@ -45,20 +45,20 @@ STL-CLO is a native C++20 3D CAD modeler, mesh sculptor, structural strength est
 If you have never built a 3D model before, you only need to understand **five simple concepts** to become productive right away:
 
 ### 1.1 The 3D Coordinate System (`X`, `Y`, `Z`) in Millimeters
-Everything in STL-CLO lives on a virtual 3D printer build plate measured strictly in **millimeters (`mm`)**:
+Everything in SandyR6 lives on a virtual 3D printer build plate measured strictly in **millimeters (`mm`)**:
 - **`+X` (Red Arrow)**: Left (`-X`) to Right (`+X`).
 - **`+Y` (Green Arrow)**: Front (`-Y`) to Back (`+Y`).
 - **`+Z` (Blue Arrow)**: Height **Up** off the build plate. **`Z = 0.0 mm`** is the flat metal build plate itself!
 - **The Origin `(0, 0, 0)`**: The dead center of the build plate surface.
 
-> **Why millimeters?** A real Creality Halot R6 resin printer cures pixels that are `0.051 mm` wide on an `82.62 × 130.56 mm` screen. When you make a `20 mm` cube in STL-CLO, it prints exactly `20.0 mm` (2 cm) wide in real life.
+> **Why millimeters?** A real Creality Halot R6 resin printer cures pixels that are `0.051 mm` wide on an `82.62 × 130.56 mm` screen. When you make a `20 mm` cube in SandyR6, it prints exactly `20.0 mm` (2 cm) wide in real life.
 
 ### 1.2 What Is a 3D Mesh? (Vertices, Edges & Triangles)
 A 3D object in an `.stl` file is not filled with solid clay inside the computer — it is a hollow skin made of flat **triangles**, like an origami sculpture:
 - **Vertex**: A single 3D corner point `(x, y, z)`.
 - **Edge**: A straight line connecting two vertices.
 - **Triangle (Face)**: Three edges forming a flat surface patch.
-- **Mesh Density (Resolution)**: A plain cube only needs `12` triangles (`2` per flat side). A smooth curved handle or vase needs thousands of small triangles so the curve does not look blocky. That is why STL-CLO has **`Subdivide`** (Section 7.2) to add triangles before bending or sculpting!
+- **Mesh Density (Resolution)**: A plain cube only needs `12` triangles (`2` per flat side). A smooth curved handle or vase needs thousands of small triangles so the curve does not look blocky. That is why SandyR6 has **`Subdivide`** (Section 7.2) to add triangles before bending or sculpting!
 
 ### 1.3 Surface Normals ("Which Side Is the Outside?")
 Every triangle has an invisible arrow called a **Normal** pointing straight out from its **outside** face. A 3D printer slicer uses normals to tell what is *solid plastic/resin* versus *empty air*.
@@ -71,7 +71,7 @@ Think of a printable 3D model like a sealed rubber balloon: if you filled it wit
 - No missing holes ("open boundary edges"), no floating paper-thin flaps ("non-manifold edges"), and no inside-out faces.
 - Check the **`Diag / HW`** tab anytime: a green **`WATERTIGHT / PRINTABLE`** badge means your model is completely ready for 3D printing!
 
-### 1.5 The Golden 3D Modeling Workflow in STL-CLO
+### 1.5 The Golden 3D Modeling Workflow in SandyR6
 Almost every 3D part you will ever design follows this simple pipeline:
 1. **Start Simple**: Spawn a basic shape (**Primitive**) like a `Box`, `Cylinder`, `Cone`, or `Sphere`.
 2. **Position & Size**: Use **Move / Rotate / Scale** (`Size mm`) to get the rough proportions right.
@@ -87,8 +87,8 @@ Almost every 3D part you will ever design follows this simple pipeline:
 ## 2. System Requirements, Building & Launching
 
 ### Target Hardware
-- **Desktop (`stl-clo`)**: Linux (Manjaro / Wayfire Wayland, automatic X11 fallback), x86-64 CPU with **Intel AVX 1.0 + SSE4.2 + POPCNT** (tuned for **Intel Core i5-2520M Sandy Bridge**, strictly zero AVX2/FMA), **OpenGL 3.3 Core** GPU (Intel HD Graphics 3000+), **10 GB DDR3** RAM budget, Qt 6 + OpenMP.
-- **Android (`stl-clo-v0.5-arm64-v8a.apk` & `halot-r6-companion-v0.5-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
+- **Desktop (`sandyr6`)**: Linux (Manjaro / Wayfire Wayland, automatic X11 fallback), x86-64 CPU with **Intel AVX 1.0 + SSE4.2 + POPCNT** (tuned for **Intel Core i5-2520M Sandy Bridge**, strictly zero AVX2/FMA), **OpenGL 3.3 Core** GPU (Intel HD Graphics 3000+), **10 GB DDR3** RAM budget, Qt 6 + OpenMP.
+- **Android (`sandyr6-v0.5-arm64-v8a.apk` & `sandyr6-companion-v0.5-arm64-v8a.apk`)**: **vivo V60 Lite 5G** (MediaTek Dimensity 7360-Turbo ARMv8.2-A `arm64-v8a` NEON + Mali-G615 MC2 OpenGL ES 3.2, Android 15 16 KB page alignment; minimum Android 8.0 `arm64-v8a`).
 
 ### Build & Launch (Desktop)
 ```bash
@@ -97,20 +97,20 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 
 # Launch the GUI:
-./build/stl-clo
+./build/sandyr6
 
 # Open an STL or Blender OBJ directly:
-./build/stl-clo test-stls/cherry_r1_outemu_components.obj
+./build/sandyr6 test-stls/cherry_r1_outemu_components.obj
 
 # Headless CLI conversion (Blender OBJ -> STL without opening GUI):
-./build/stl-clo --convert-obj-to-stl model.obj model.stl --ascii --y-up --scale 10.0
+./build/sandyr6 --convert-obj-to-stl model.obj model.stl --ascii --y-up --scale 10.0
 ```
 
 ---
 
 ## 3. Workspace Tour: Knowing Every Panel
 
-The STL-CLO window is laid out in four clear areas:
+The SandyR6 window is laid out in four clear areas:
 
 1. **Top Menu Bar & Main Toolbar**:
    - Menus: `File`, `Edit`, `Add`, `Mesh`, `View`.
@@ -191,7 +191,7 @@ In the left dock under **Add Primitives (mm)**, type your starting `X`, `Y`, and
 
 # Part II — Complete Guide to Every Transform & Modifier
 
-This section explains **every transform in STL-CLO**, what it actually does to your 3D object, and when to use it.
+This section explains **every transform in SandyR6**, what it actually does to your 3D object, and when to use it.
 
 ## 6. Spatial Transforms: Move, Rotate, Scale & Bake (`Transform` Tab)
 
@@ -244,7 +244,7 @@ These transforms modify the structure and triangle layout of your mesh directly 
 
 ### 7.1 Mirror (`Mirror X`, `Mirror Y`, `Mirror Z`)
 - **What it does**: Flips the object like a mirror reflection across the X, Y, or Z plane (e.g., turning a Left-hand ergonomic grip or Left bracket into a Right-hand counterpart!).
-- **Smart Detail**: STL-CLO automatically reverses triangle winding after mirroring so your normals stay pointing **outward** (watertight, never inside-out).
+- **Smart Detail**: SandyR6 automatically reverses triangle winding after mirroring so your normals stay pointing **outward** (watertight, never inside-out).
 - **Tip for Symmetric Pairs**: Press **`Ctrl+Shift+V`** (`Paste In Place`) or **`Shift+D`** to clone the Left part, then click **`Mirror X`** on the clone to get a matching Right part!
 
 ### 7.2 Subdivide Triangles (`1 -> 4`)
@@ -442,7 +442,7 @@ All deformers below use the **`Axis`** dropdown (`X`, `Y`, or `Z` — default `Z
    - At the top of **`Supports`**, pick your **Resin Type** (e.g., `Plant-Based / Eco`), enter your actual **Room Temp** (e.g., `18 °C`), and choose your **Vat Film** (`Standard FEP`, `Aged / Worn FEP`, `nFEP / PFA`, or `ACF`).
    - Check the **Vat-Stick Risk Badge** and click **`Apply Thickness`** + **`Apply Safe Lift`**.
 3. **Generate & Inspect Supports**:
-   - Click **`+ All (Auto Supports)`** — STL-CLO lifts the model, detects unsupported islands & overhangs, and builds properly thickened pillars, cross-bracing, and raft!
+   - Click **`+ All (Auto Supports)`** — SandyR6 lifts the model, detects unsupported islands & overhangs, and builds properly thickened pillars, cross-bracing, and raft!
    - Press **`P`** (`Manual Add Support`): hover over any critical red overhang edge; a **green** preview pillar shows a clean build-plate path — **Left-Click** to reinforce key corners, or **`Ctrl+Left-Click`** to delete an extra pin.
 4. **Estimate Exposure & Print Time (`Estimate` Tab)**:
    - Verify your **Resin Density (`g/mL`)** from the bottle label and **Pigment / Color**.
@@ -549,10 +549,10 @@ Open **`Diag / HW`**:
 
 ## 18. Android Companion App (vivo V60 Lite 5G)
 
-Pre-built signed `arm64-v8a` APKs: **[stl-clo-android/stl-clo-v0.5-arm64-v8a.apk](../stl-clo-android/stl-clo-v0.5-arm64-v8a.apk)** and **[halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk](../halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk)**.
+Pre-built signed `arm64-v8a` APKs: **[sandyr6-android/sandyr6-v0.5-arm64-v8a.apk](../sandyr6-android/sandyr6-v0.5-arm64-v8a.apk)** and **[sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk](../sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk)**.
 ```bash
-adb install -r stl-clo-android/stl-clo-v0.5-arm64-v8a.apk
-adb install -r halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk
+adb install -r sandyr6-android/sandyr6-v0.5-arm64-v8a.apk
+adb install -r sandyr6-companion-android/sandyr6-companion-v0.5-arm64-v8a.apk
 ```
 - **Touch**: 1-Finger Drag = Orbit · 2-Finger Drag = Pan · 2-Finger Pinch = Zoom · Tap = Select / Multi-Select / Manual Support.
 - **Toolbar**: `Import STL/OBJ`, `+Box`, `+Cone`, `+Sphere`, `Copy`, `Paste`, `Auto Copy`, `Undo`, `Subdiv`, `Bulge`, `Hollow 2mm`, `Multi-Sel`, `+Auto Sup`, `Sup->Obj`, `Merge+Fix`, `Manual Sup`, `Resin Exp`, `Sup Thick`, `Strength`, `Slice Halot R6`, `Save STL`, `Save OBJ`, `Frame`.
@@ -595,5 +595,5 @@ adb install -r halot-r6-companion-android/halot-r6-companion-v0.5-arm64-v8a.apk
   - The hovered spot is either `< 0.25 mm` above the build plate (click **`Lift Model`**), on an upward-facing top face, or blocked with **`Touch Build Plate Only`** checked (uncheck it to allow Cyan model-to-model anchoring).
 - **Imported Blender `.obj` is sideways or tiny**:
   - Use **`File -> Import Blender OBJ (Options)...`** (`Ctrl+O`), choose **`Convert Blender Y-Up -> Z-Up (+90 deg X)`**, and select the unit scale (e.g. `Meters (x1000.0)`).
-- **Wayland startup fallback**: Force X11/XCB anytime via `QT_QPA_PLATFORM=xcb ./build/stl-clo`.
+- **Wayland startup fallback**: Force X11/XCB anytime via `QT_QPA_PLATFORM=xcb ./build/sandyr6`.
 - **Want deeper sculpting recipes or C++ internals?** See [MODELING_GUIDE.md](MODELING_GUIDE.md) and [TECHNICAL_GUIDE.md](TECHNICAL_GUIDE.md).

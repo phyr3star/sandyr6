@@ -5,7 +5,7 @@
 #include <cmath>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
@@ -802,4 +802,4 @@ OpResult merge_meshes(const std::vector<const Mesh*>& meshes,
     return {true, "Merged into " + std::to_string(out_merged.triangle_count()) + " triangles."};
 }
 
-} // namespace stlclo
+} // namespace sandyr6

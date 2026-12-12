@@ -11,11 +11,11 @@
 #include <immintrin.h>
 #endif
 
-#ifdef STLCLO_HAS_OPENMP
+#ifdef SANDYR6_HAS_OPENMP
 #include <omp.h>
 #endif
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -365,7 +365,7 @@ void avx_transform_points_copy(const float* sx, const float* sy, const float* sz
     const __m256 vm10 = _mm256_set1_ps(m10), vm11 = _mm256_set1_ps(m11), vm12 = _mm256_set1_ps(m12), vm13 = _mm256_set1_ps(m13);
     const __m256 vm20 = _mm256_set1_ps(m20), vm21 = _mm256_set1_ps(m21), vm22 = _mm256_set1_ps(m22), vm23 = _mm256_set1_ps(m23);
 
-    #ifdef STLCLO_HAS_OPENMP
+    #ifdef SANDYR6_HAS_OPENMP
     #pragma omp parallel for schedule(static) if(simd_end >= 16384)
     #endif
     for (std::size_t i = 0; i < simd_end; i += 8) {
@@ -460,7 +460,7 @@ AvxMeshMetrics avx_compute_face_normals_and_metrics(
     const __m256 zero = _mm256_setzero_ps();
     const __m256 one = _mm256_set1_ps(1.0f);
 
-    #ifdef STLCLO_HAS_OPENMP
+    #ifdef SANDYR6_HAS_OPENMP
     #pragma omp parallel for reduction(+:total_area, total_vol6, total_degen) schedule(static) if(simd_end >= 4096)
     #endif
     for (std::size_t t = 0; t < simd_end; t += 8) {
@@ -1214,4 +1214,4 @@ void avx_eval_post_cure_curve(const float* thicknesses_mm,
 #endif
 }
 
-} // namespace stlclo
+} // namespace sandyr6

@@ -1,6 +1,6 @@
 # 01 — AVX 1.0 Math Kernels and DDR3 Memory Budget
 
-This walkthrough covers the mathematical foundation, Sandy Bridge AVX 1.0 SIMD engine, and explicit Linux memory budget subsystem of **STL-CLO v0.3**:
+This walkthrough covers the mathematical foundation, Sandy Bridge AVX 1.0 SIMD engine, and explicit Linux memory budget subsystem of **SandyR6 v0.3**:
 
 1. `src/core/avx_math.hpp` (lines 1–211)
 2. `src/core/avx_math.cpp` (lines 1–856)
@@ -14,7 +14,7 @@ Every line from line 1 to EOF of each file is explained in sequence, grounding e
 ## 1. `src/core/avx_math.hpp` (Lines 1–211)
 
 ### Purpose
-`avx_math.hpp` defines every foundational math and SIMD primitive in STL-CLO:
+`avx_math.hpp` defines every foundational math and SIMD primitive in SandyR6:
 - `AlignedAllocator<T, Alignment>` and `AlignedVector<T>`: 32-byte aligned dynamic arrays for AVX 256-bit memory transfers.
 - `Vec3`: 3D single-precision floating-point vector with inline arithmetic, dot/cross products, and safe normalization.
 - `Mat4`: 32-byte aligned, column-major 4×4 matrix matching OpenGL's memory convention.
@@ -22,7 +22,7 @@ Every line from line 1 to EOF of each file is explained in sequence, grounding e
 - `CpuInfo` & `detect_cpu_info()`: runtime x86-64 feature and brand string detection.
 - `AvxMeshMetrics` and eight 8-wide Sandy Bridge AVX 1.0 kernels operating on Structure-of-Arrays (SoA) `float*` buffers.
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Included directly by**:
   - `src/core/avx_math.cpp` (its own implementation)
   - `src/core/mesh.hpp` (uses `AlignedVector`, `Vec3`, `AABB`, `AvxMeshMetrics`)
@@ -47,13 +47,13 @@ Every line from line 1 to EOF of each file is explained in sequence, grounding e
 9: #include <string>
 10: #include <vector>
 11:
-12: namespace stlclo {
+12: namespace sandyr6 {
 ```
 - **Line 1**: Non-standard but universally supported include guard preventing duplicate definitions when multiple headers include `avx_math.hpp`.
 - **Line 2**: Blank separator.
 - **Lines 3–10**: Standard C/C++ headers:
   - `<cmath>` (`std::sqrt`), `<cstddef>` (`std::size_t`), `<cstdint>` (`uint32_t`), `<cstdlib>` (`std::free`, plus POSIX `posix_memalign` on glibc), `<limits>` (`std::numeric_limits`), `<new>` (`std::bad_alloc`), `<string>` (`std::string`), `<vector>` (`std::vector`).
-- **Lines 11–12**: Blank line and opening of the project namespace `stlclo`.
+- **Lines 11–12**: Blank line and opening of the project namespace `sandyr6`.
 
 #### Lines 13–59: `AlignedAllocator` and `AlignedVector`
 ```cpp
@@ -159,9 +159,9 @@ Every line from line 1 to EOF of each file is explained in sequence, grounding e
 - **Lines 66–67**: `constexpr` default and component-wise constructors so `Vec3` constants can be evaluated at compile time.
 - **Lines 69–76**: Standard vector algebra operators (`+`, `-`, unary `-`, scalar `*`/`/`, compound `+=`, `-=`, `*=`). All defined inline inside the struct so the compiler optimizes them into scalar `xmm` register operations with zero call overhead.
 - **Line 78 (`dot`)**: Inner product $\mathbf{a} \cdot \mathbf{b} = a_x b_x + a_y b_y + a_z b_z = \|\mathbf{a}\|\|\mathbf{b}\|\cos\theta$.
-- **Lines 79–81 (`cross`)**: Right-handed cross product $\mathbf{a} \times \mathbf{b} = (a_y b_z - a_z b_y,\; a_z b_x - a_x b_z,\; a_x b_y - a_y b_x)$. Its magnitude equals the parallelogram area spanned by $\mathbf{a}$ and $\mathbf{b}$ (twice the triangle area), and its direction follows the right-hand rule (matching CCW outward winding in STL-CLO's Z-up coordinate system).
+- **Lines 79–81 (`cross`)**: Right-handed cross product $\mathbf{a} \times \mathbf{b} = (a_y b_z - a_z b_y,\; a_z b_x - a_x b_z,\; a_x b_y - a_y b_x)$. Its magnitude equals the parallelogram area spanned by $\mathbf{a}$ and $\mathbf{b}$ (twice the triangle area), and its direction follows the right-hand rule (matching CCW outward winding in SandyR6's Z-up coordinate system).
 - **Lines 82–83 (`length_sq`, `length`)**: Squared Euclidean norm $\|\mathbf{v}\|^2$ (cheaper for comparisons and threshold tests because it avoids `sqrtss`) and Euclidean norm $\|\mathbf{v}\|$.
-- **Lines 84–88 (`normalized`)**: Divides by `len` only when `len > 1e-12f` to prevent `NaN`/`Inf` from dividing by zero on degenerate vectors; falls back to `+Z` unit vector `{0, 0, 1}` (STL-CLO's universal fallback normal).
+- **Lines 84–88 (`normalized`)**: Divides by `len` only when `len > 1e-12f` to prevent `NaN`/`Inf` from dividing by zero on degenerate vectors; falls back to `+Z` unit vector `{0, 0, 1}` (SandyR6's universal fallback normal).
 - **Line 91**: Free commutative left-multiplication `scalar * Vec3` delegating to `Vec3::operator*(float)`.
 
 #### Lines 92–119: `Mat4` Column-Major 4×4 Matrix Declaration
@@ -308,14 +308,14 @@ Every line from line 1 to EOF of each file is explained in sequence, grounding e
 208:                        const float* tx, const float* ty, const float* tz,
 209:                        std::size_t count, float lambda);
 210:
-211: } // namespace stlclo
+211: } // namespace sandyr6
 ```
 - **Lines 165–171**: In-place and out-of-place 4×4 affine point transforms taking raw SoA pointers (`x`, `y`, `z`) so any `AlignedVector<float>` or stack array can be passed with zero C++ container coupling.
 - **Lines 173–174**: 8-wide bounding box scan.
 - **Lines 176–187**: `AvxMeshMetrics` (using 64-bit `double` accumulators to prevent precision drift across hundreds of thousands of triangles) and `avx_compute_face_normals_and_metrics()`, which optionally skips writing face normals if `out_nx`/`out_ny`/`out_nz` are `nullptr`.
 - **Lines 189–195**: 8-wide Möller–Trumbore raycast over an indexed SoA mesh with optional upper bound `max_t`.
 - **Lines 197–209**: Three vectorized vertex-deformation kernels (`avx_taper_vertices`, `avx_offset_along_normals`, `avx_lerp_vertices`) powering modifiers in `src/core/mesh_ops.cpp`.
-- **Lines 210–211**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 210–211**: Blank line and closing brace of `namespace sandyr6`.
 
 ---
 
@@ -324,8 +324,8 @@ Every line from line 1 to EOF of each file is explained in sequence, grounding e
 ### Purpose
 Implements every non-inline method declared in `avx_math.hpp`: horizontal AVX reduction helpers, `Mat4` algebra and 4×4 inversion, `AABB` expansion and slab ray-box test, x86-64 CPUID/XGETBV inspection, and all eight AVX 1.0 SIMD kernels (each paired with a scalar remainder loop and a portable non-AVX fallback).
 
-### Relationships in STL-CLO
-- **Calls**: `<immintrin.h>` (AVX 1.0 & SSE intrinsics), `<cpuid.h>` (`__get_cpuid*`), OpenMP runtime (when `STLCLO_HAS_OPENMP` is set), `std::thread::hardware_concurrency()`.
+### Relationships in SandyR6
+- **Calls**: `<immintrin.h>` (AVX 1.0 & SSE intrinsics), `<cpuid.h>` (`__get_cpuid*`), OpenMP runtime (when `SANDYR6_HAS_OPENMP` is set), `std::thread::hardware_concurrency()`.
 - **Called by**:
   - `Mesh::recompute_normals_and_bounds()` (`src/core/mesh.cpp`): `avx_compute_aabb`, `avx_compute_face_normals_and_metrics`.
   - `src/core/stl_io.cpp` & `src/core/obj_io.cpp`: `avx_transform_points_copy`, `avx_compute_face_normals_and_metrics` (exporting world-transformed meshes).
@@ -355,15 +355,15 @@ Implements every non-inline method declared in `avx_math.hpp`: horizontal AVX re
 11: #include <immintrin.h>
 12: #endif
 13:
-14: #ifdef STLCLO_HAS_OPENMP
+14: #ifdef SANDYR6_HAS_OPENMP
 15: #include <omp.h>
 16: #endif
 17:
-18: namespace stlclo {
+18: namespace sandyr6 {
 ```
 - **Lines 1–7**: Includes matching header plus `<algorithm>` (`std::min`, `std::max`), `<array>`, `<cmath>`, `<cstring>` (`std::memset`, `std::memcpy`), and `<thread>` (`hardware_concurrency`).
 - **Lines 9–12**: On 64-bit x86 (`__x86_64__` on GCC/Clang, `_M_X64` on MSVC), pulls in `<cpuid.h>` (GCC wrapper macros for the `CPUID` instruction) and `<immintrin.h>` (Intel's unified SSE/AVX intrinsic header defining `__m128`, `__m256`, and `_mm256_*` functions).
-- **Lines 14–16**: Pulls in `<omp.h>` only when CMake defined `STLCLO_HAS_OPENMP=1`.
+- **Lines 14–16**: Pulls in `<omp.h>` only when CMake defined `SANDYR6_HAS_OPENMP=1`.
 - **Lines 17–18**: Blank line and namespace open.
 
 #### Lines 19–56: Anonymous Namespace — Constants and AVX Horizontal Reductions
@@ -754,7 +754,7 @@ Implements every non-inline method declared in `avx_math.hpp`: horizontal AVX re
 363:     const __m256 vm10 = _mm256_set1_ps(m10), vm11 = _mm256_set1_ps(m11), vm12 = _mm256_set1_ps(m12), vm13 = _mm256_set1_ps(m13);
 364:     const __m256 vm20 = _mm256_set1_ps(m20), vm21 = _mm256_set1_ps(m21), vm22 = _mm256_set1_ps(m22), vm23 = _mm256_set1_ps(m23);
 365:
-366:     #ifdef STLCLO_HAS_OPENMP
+366:     #ifdef SANDYR6_HAS_OPENMP
 367:     #pragma omp parallel for schedule(static) if(simd_end >= 16384)
 368:     #endif
 369:     for (std::size_t i = 0; i < simd_end; i += 8) {
@@ -871,7 +871,7 @@ Implements every non-inline method declared in `avx_math.hpp`: horizontal AVX re
 458:     const __m256 zero = _mm256_setzero_ps();
 459:     const __m256 one = _mm256_set1_ps(1.0f);
 460:
-461:     #ifdef STLCLO_HAS_OPENMP
+461:     #ifdef SANDYR6_HAS_OPENMP
 462:     #pragma omp parallel for reduction(+:total_area, total_vol6, total_degen) schedule(static) if(simd_end >= 4096)
 463:     #endif
 464:     for (std::size_t t = 0; t < simd_end; t += 8) {
@@ -1244,10 +1244,10 @@ Implements every non-inline method declared in `avx_math.hpp`: horizontal AVX re
 853: #endif
 854: }
 855:
-856: } // namespace stlclo
+856: } // namespace sandyr6
 ```
 - **Lines 827–854**: Blends `(x, y, z)` toward target positions `(tx, ty, tz)` using the exact endpoint-preserving convex formula $\mathbf{p} \cdot (1 - \lambda) + \mathbf{t} \cdot \lambda$ (which is exact at both $\lambda = 0$ and $\lambda = 1$). Used by `laplacian_smooth()` and `spherify_mesh()` in `src/core/mesh_ops.cpp` (lines 189 and 330).
-- **Lines 855–856**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 855–856**: Blank line and closing brace of `namespace sandyr6`.
 
 ---
 
@@ -1256,7 +1256,7 @@ Implements every non-inline method declared in `avx_math.hpp`: horizontal AVX re
 ### Purpose
 Declares `SystemMemSnapshot` and the process-wide `MemoryBudget` singleton, which prevents out-of-memory thrashing/OOM-killer crashes on a 10 GB DDR3 system where Manjaro Linux, Wayfire, and Intel HD Graphics 3000 unified VRAM share the same physical RAM pool.
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Implemented by**: `src/core/memory_budget.cpp`.
 - **Called by**:
   - `src/core/scene.cpp`: updates `set_mesh_bytes`, `set_gpu_bytes`, `set_undo_bytes`, reads `undo_ceiling_bytes()`, checks `can_allocate()` on duplication.
@@ -1277,7 +1277,7 @@ Declares `SystemMemSnapshot` and the process-wide `MemoryBudget` singleton, whic
 5: #include <cstdint>
 6: #include <string>
 7:
-8: namespace stlclo {
+8: namespace sandyr6 {
 9:
 10: // Tracks memory usage explicitly against the 10 GB DDR3 system RAM budget
 11: // (leaving safe headroom for Manjaro Linux, Wayfire, and Intel HD 3000 unified VRAM).
@@ -1287,11 +1287,11 @@ Declares `SystemMemSnapshot` and the process-wide `MemoryBudget` singleton, whic
 15:     uint64_t process_rss_bytes = 0;
 16: };
 ```
-- **Lines 1–8**: `#pragma once`, standard headers (`<atomic>` for lock-free thread-safe counters, `<cstdint>` for exact 64-bit unsigned `uint64_t`, `<string>`), and `namespace stlclo`.
+- **Lines 1–8**: `#pragma once`, standard headers (`<atomic>` for lock-free thread-safe counters, `<cstdint>` for exact 64-bit unsigned `uint64_t`, `<string>`), and `namespace sandyr6`.
 - **Lines 10–16 (`SystemMemSnapshot`)**: Plain data struct holding a point-in-time snapshot from Linux `/proc`:
   - `total_ram_bytes`: defaults to `10 GiB` (`10ULL * 1024 * 1024 * 1024` — the `ULL` suffix forces 64-bit unsigned arithmetic so `10 * 1024^3` doesn't overflow 32-bit `int`!) in case `/proc/meminfo` cannot be opened.
   - `available_ram_bytes`: kernel's `MemAvailable` estimate (free + reclaimable page cache).
-  - `process_rss_bytes`: Resident Set Size of `stl-clo` (physical RAM pages currently mapped to this process).
+  - `process_rss_bytes`: Resident Set Size of `sandyr6` (physical RAM pages currently mapped to this process).
 
 #### Lines 17–62: `MemoryBudget` Singleton Class
 ```cpp
@@ -1340,7 +1340,7 @@ Declares `SystemMemSnapshot` and the process-wide `MemoryBudget` singleton, whic
 59:     std::atomic<uint64_t> undo_bytes_{0};
 60: };
 61:
-62: } // namespace stlclo
+62: } // namespace sandyr6
 ```
 - **Lines 20–23**: Compile-time constants defining the default RAM partitions:
   - `10 GiB` total hardware target,
@@ -1350,7 +1350,7 @@ Declares `SystemMemSnapshot` and the process-wide `MemoryBudget` singleton, whic
 - **Lines 27–42**: Inline lock-free atomic getters and setters for the two ceilings and three tracked pools (`mesh_bytes_` CPU SoA arrays, `gpu_bytes_` estimated OpenGL VBOs, `undo_bytes_` serialized history snapshots) plus their sum `total_tracked_bytes()`. Using `std::atomic<uint64_t>` prevents C++ data races if a background slicing/OpenMP thread checks `can_allocate()` while the GUI timer refreshes the memory HUD.
 - **Lines 44–50**: Declarations for `can_allocate()`, `query_system_memory()`, and `format_bytes()`, implemented in `memory_budget.cpp`.
 - **Lines 52–60**: Private default constructor enforcing the singleton pattern, and the five atomic 64-bit member fields.
-- **Lines 61–62**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 61–62**: Blank line and closing brace of `namespace sandyr6`.
 
 ---
 
@@ -1359,7 +1359,7 @@ Declares `SystemMemSnapshot` and the process-wide `MemoryBudget` singleton, whic
 ### Purpose
 Implements the `MemoryBudget` singleton, the two-tier allocation safety check, real Linux `/proc` filesystem introspection, and human-readable IEC byte formatting (`B`, `KiB`, `MiB`, `GiB`).
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Calls**: Linux kernel pseudo-files `/proc/meminfo` and `/proc/self/statm`, POSIX `sysconf(_SC_PAGESIZE)`, C standard `std::sscanf` and `std::snprintf`.
 - **Called by**: Every memory-sensitive subsystem listed under `memory_budget.hpp`.
 
@@ -1374,7 +1374,7 @@ Implements the `MemoryBudget` singleton, the two-tier allocation safety check, r
 5: #include <sstream>
 6: #include <unistd.h>
 7:
-8: namespace stlclo {
+8: namespace sandyr6 {
 9:
 10: MemoryBudget& MemoryBudget::instance() {
 11:     static MemoryBudget inst;
@@ -1400,8 +1400,8 @@ Implements the `MemoryBudget` singleton, the two-tier allocation safety check, r
 26:     return true;
 27: }
 ```
-- **Lines 16–19 (Tier 1 — App Ceiling)**: Fast check against STL-CLO's internal budget (`mesh + gpu + undo + additional_bytes <= app_ceiling_`). Rejects oversized allocations immediately without touching `/proc`.
-- **Lines 20–26 (Tier 2 — Live OS Headroom)**: Queries real kernel `MemAvailable` via `query_system_memory()`. Even if STL-CLO itself is under 6.5 GiB, another program (e.g., Firefox or Blender running alongside) might have consumed most of the 10 GB DDR3! Line 23 refuses the allocation whenever `additional_bytes + 512 MiB > MemAvailable`, preserving a hard 512 MiB floor so the Wayfire compositor and Intel HD 3000 driver stay responsive. (Checking `sys.available_ram_bytes > 0` ensures non-Linux environments without `/proc/meminfo` don't spuriously reject everything.)
+- **Lines 16–19 (Tier 1 — App Ceiling)**: Fast check against SandyR6's internal budget (`mesh + gpu + undo + additional_bytes <= app_ceiling_`). Rejects oversized allocations immediately without touching `/proc`.
+- **Lines 20–26 (Tier 2 — Live OS Headroom)**: Queries real kernel `MemAvailable` via `query_system_memory()`. Even if SandyR6 itself is under 6.5 GiB, another program (e.g., Firefox or Blender running alongside) might have consumed most of the 10 GB DDR3! Line 23 refuses the allocation whenever `additional_bytes + 512 MiB > MemAvailable`, preserving a hard 512 MiB floor so the Wayfire compositor and Intel HD 3000 driver stay responsive. (Checking `sys.available_ram_bytes > 0` ensures non-Linux environments without `/proc/meminfo` don't spuriously reject everything.)
 
 #### Lines 28–57: Linux `/proc` Introspection (`query_system_memory`)
 ```cpp
@@ -1462,7 +1462,7 @@ Implements the `MemoryBudget` singleton, the two-tier allocation safety check, r
 73:     return buf;
 74: }
 75:
-76: } // namespace stlclo
+76: } // namespace sandyr6
 ```
 - **Lines 59–74**: Formats an unsigned byte count into a fixed 64-byte stack buffer using bounds-checked `std::snprintf` (eliminating buffer overflows) and binary IEC powers of 1024:
   - `>= 1 GiB`: 2 decimal places (`"6.50 GiB"`),
@@ -1470,4 +1470,4 @@ Implements the `MemoryBudget` singleton, the two-tier allocation safety check, r
   - `>= 1 KiB`: 1 decimal place (`"42.0 KiB"`),
   - `< 1 KiB`: exact integer bytes (`"512 B"`).
   Note that `std::setlocale(LC_NUMERIC, "C")` in `src/main.cpp` line 57 ensures `snprintf` consistently prints `.` as the decimal point regardless of desktop locale.
-- **Lines 75–76**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 75–76**: Blank line and closing brace of `namespace sandyr6`.

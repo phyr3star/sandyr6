@@ -1,6 +1,6 @@
-# STL-CLO v0.3 Code Walkthrough — Part 04: STL & Wavefront OBJ I/O
+# SandyR6 v0.3 Code Walkthrough — Part 04: STL & Wavefront OBJ I/O
 
-This guide walks through every single line of STL-CLO's 3D file import, export, and format-conversion modules:
+This guide walks through every single line of SandyR6's 3D file import, export, and format-conversion modules:
 
 1. [`src/core/stl_io.hpp`](../../src/core/stl_io.hpp) (lines 1–29) — Public API for Binary and ASCII STL loading/saving.
 2. [`src/core/stl_io.cpp`](../../src/core/stl_io.cpp) (lines 1–368) — Chunked binary STL streaming, locale-independent ASCII STL parsing/formatting, robust format auto-detection, vertex welding, and AVX export transforms.
@@ -36,7 +36,7 @@ Understanding why these files are written the way they are starts with four C/C+
 
 ## File 1: `src/core/stl_io.hpp` (Lines 1–29)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/mesh.hpp`](../../src/core/mesh.hpp) — `Mesh`, `Mat4`.
@@ -49,7 +49,7 @@ Understanding why these files are written the way they are starts with four C/C+
 ### Line-by-Line Walkthrough
 
 - **Lines 1–6**: `#pragma once` include guard; includes `"core/mesh.hpp"` and `<string>`.
-- **Lines 7–8**: Opens `namespace stlclo`.
+- **Lines 7–8**: Opens `namespace sandyr6`.
 - **Lines 9–12**: Defines `enum class StlFormat { Binary, Ascii };` to distinguish the two STL encodings without error-prone booleans.
 - **Lines 14–20**: Defines `struct StlIoResult`:
   - `ok`: `true` on success, `false` on error.
@@ -58,14 +58,14 @@ Understanding why these files are written the way they are starts with four C/C+
   - `raw_triangles`: number of raw triangle records read or written.
   - `welded_vertices`: resulting unique vertex count after spatial welding (or vertex count written).
 - **Lines 22–23**: Declares `load_stl_file(const std::string& path, Mesh& out_mesh, bool weld_vertices = true, float weld_epsilon = 1e-5f);`. Defaults enable vertex welding at `1e-5` mm (`0.01 µm`) tolerance.
-- **Lines 25–27**: Declares `save_stl_file(const std::string& path, const Mesh& mesh, StlFormat format, const Mat4* transform = nullptr, const std::string& solid_name = "stl_clo_model");`. `transform` is an optional nullable pointer (`nullptr` skips the AVX transform copy); `solid_name` populates the ASCII `solid <name>` header.
-- **Lines 28–29**: Blank line and closes `namespace stlclo`.
+- **Lines 25–27**: Declares `save_stl_file(const std::string& path, const Mesh& mesh, StlFormat format, const Mat4* transform = nullptr, const std::string& solid_name = "sandyr6_model");`. `transform` is an optional nullable pointer (`nullptr` skips the AVX transform copy); `solid_name` populates the ASCII `solid <name>` header.
+- **Lines 28–29**: Blank line and closes `namespace sandyr6`.
 
 ---
 
 ## File 2: `src/core/stl_io.cpp` (Lines 1–368)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/stl_io.hpp`](../../src/core/stl_io.hpp) — its own header declarations.
@@ -80,7 +80,7 @@ Understanding why these files are written the way they are starts with four C/C+
 #### Includes and Locale-Independent `<charconv>` Helpers (Lines 1–47)
 
 - **Lines 1–14**: Includes `"core/stl_io.hpp"`, `"core/memory_budget.hpp"`, and C++ standard headers (`<algorithm>`, `<array>`, `<cctype>`, `<charconv>`, `<cmath>`, `<cstdio>`, `<cstring>`, `<fstream>`, `<sstream>`, `<unordered_map>`).
-- **Lines 15–18**: Opens `namespace stlclo` and internal anonymous namespace `namespace {`.
+- **Lines 15–18**: Opens `namespace sandyr6` and internal anonymous namespace `namespace {`.
 - **Lines 19–27 (`parse_float_c_stl`)**: Parses a single float from pointer range `[p, end)`, advancing `p` in place:
   - **Line 20**: Skips leading ASCII whitespace safely via `static_cast<unsigned char>(*p)`.
   - **Line 21**: Skips an optional leading `'+'` sign because `std::from_chars` rejects `'+'`.
@@ -98,7 +98,7 @@ Understanding why these files are written the way they are starts with four C/C+
 - **Lines 48–65**: Defines `QuantizedVertexKey` (`int64_t x, y, z` with `operator==`) and `QuantizedVertexHash` (Teschner spatial primes `73856093`, `19349663`, `83492791` XOR-combined in `uint64_t`, followed by the MurmurHash3 64-bit finalizer `h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33`).
 - **Lines 67–102 (`is_binary_stl`)**: Robustly distinguishes Binary STL from ASCII STL without falling into the famous `"solid"` trap:
   - **Lines 68–69**: Initializes `out_tri_count = 0`; any file smaller than `84` bytes cannot be Binary STL (`return false`).
-  - **Lines 71–75**: Seeks to offset `0`, reads the 80-byte header into `header[80]` and the 4-byte `uint32_t tri_count` immediately following it. (STL-CLO targets little-endian x86-64 Linux, matching the Binary STL little-endian specification.)
+  - **Lines 71–75**: Seeks to offset `0`, reads the 80-byte header into `header[80]` and the 4-byte `uint32_t tri_count` immediately following it. (SandyR6 targets little-endian x86-64 Linux, matching the Binary STL little-endian specification.)
   - **Lines 77–81**: Computes `expected_binary_size = 84ULL + uint64_t(tri_count) * 50ULL` (using `uint64_t` prevents 32-bit overflow for files > 4 GB!). If `expected_binary_size == file_size`, the file is unambiguously Binary STL—even if its 80-byte header happens to begin with `"solid"`!
   - **Lines 83–94**: Otherwise, checks if the first non-whitespace token in `header` is `"solid"`. If so, reads up to the first `512` bytes from offset `0` and searches for ASCII STL keywords `"facet"` or `"endsolid"`; finding either confirms ASCII STL (`return false`).
   - **Lines 96–101**: Fallback for non-standard Binary STL files with trailing padding bytes: if `expected_binary_size <= file_size && tri_count > 0`, treats it as Binary; otherwise returns `false` (ASCII).
@@ -142,7 +142,7 @@ Understanding why these files are written the way they are starts with four C/C+
 - **Lines 275–280 (AVX exact face normals)**: Computes unit face normals `(fnx, fny, fnz)` from `(px, py, pz)` using `avx_compute_face_normals_and_metrics`. (Notice these are computed from the un-swapped index arrays `i0, i1, i2`, so when `flip_winding` is true, lines 308–310 and 345–347 negate the normal alongside swapping `i1` and `i2`!)
 - **Lines 282–329 (Binary STL writer)**:
   - **Lines 283–287**: Opens `path` with `std::ios::binary | std::ios::trunc`.
-  - **Lines 289–292**: Zero-initializes `char header[80] = {}`, copies the ASCII banner `"STL-CLO Binary STL (mm) - AVX SandyBridge Export"` (clamped to `79` bytes so it never overflows `header`), and writes 80 bytes.
+  - **Lines 289–292**: Zero-initializes `char header[80] = {}`, copies the ASCII banner `"SandyR6 Binary STL (mm) - AVX SandyBridge Export"` (clamped to `79` bytes so it never overflows `header`), and writes 80 bytes.
   - **Lines 294–295**: Casts `nt` to `uint32_t` and writes the 4-byte triangle count.
   - **Lines 297–325**: Streams out in `4096`-triangle (`200` KB) chunks:
     - **Lines 303–322**: For each triangle `t`, resolves indices `(a, b, c)` (swapping `i1`/`i2` if `flip_winding`) and outward normal `(nx, ny, nz)` (negating if `flip_winding`), packs all 12 floats into `float rec[12]`, sets `uint16_t attr = 0`, and copies `48` bytes + `2` bytes into `buf` via `std::memcpy`.
@@ -150,16 +150,16 @@ Understanding why these files are written the way they are starts with four C/C+
   - **Lines 326–329**: Verifies `out.good()` to catch disk-full or I/O write failures.
 - **Lines 330–360 (ASCII STL writer)**:
   - **Lines 331–335**: Opens `path` in text mode with `std::ios::trunc`.
-  - **Lines 336–340**: Sanitizes `solid_name` (defaults to `"stl_clo_model"`, replaces whitespace with `'_'` so slicers don't misparse multi-word solid headers) and writes `"solid <safe_name>\n"`.
+  - **Lines 336–340**: Sanitizes `solid_name` (defaults to `"sandyr6_model"`, replaces whitespace with `'_'` so slicers don't misparse multi-word solid headers) and writes `"solid <safe_name>\n"`.
   - **Lines 341–354**: For each triangle `t`, resolves winding/normal flip and emits the standard ASCII facet block (`facet normal`, `outer loop`, 3× `vertex`, `endloop`, `endfacet`) using locale-independent `format_stl_vec3_c`.
   - **Lines 355–359**: Writes `"endsolid <safe_name>\n"` and checks `out.good()`.
-- **Lines 362–368**: Populates `res.raw_triangles = nt`, `res.welded_vertices = nv`, `res.ok = true`, returns `res`, and closes `namespace stlclo`.
+- **Lines 362–368**: Populates `res.raw_triangles = nt`, `res.welded_vertices = nv`, `res.ok = true`, returns `res`, and closes `namespace sandyr6`.
 
 ---
 
 ## File 3: `src/core/obj_io.hpp` (Lines 1–53)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/avx_math.hpp`](../../src/core/avx_math.hpp) — `Mat4`, `Vec3`.
@@ -167,14 +167,14 @@ Understanding why these files are written the way they are starts with four C/C+
   - [`src/core/stl_io.hpp`](../../src/core/stl_io.hpp) — `StlIoResult`, `StlFormat`.
 - **Included / Called by**:
   - [`src/core/obj_io.cpp`](../../src/core/obj_io.cpp) — implements `load_obj_file`, `save_obj_file`, and `convert_obj_to_stl`.
-  - [`src/main.cpp`](../../src/main.cpp) — headless CLI mode (`--convert-obj-to-stl`) calls `stlclo::convert_obj_to_stl()`.
+  - [`src/main.cpp`](../../src/main.cpp) — headless CLI mode (`--convert-obj-to-stl`) calls `sandyr6::convert_obj_to_stl()`.
   - [`src/ui/main_window.hpp`](../../src/ui/main_window.hpp) & [`src/ui/main_window.cpp`](../../src/ui/main_window.cpp) — calls `load_obj_file`, `save_obj_file`, and `convert_obj_to_stl` from File menu actions.
   - [`tests/test_core.cpp`](../../tests/test_core.cpp) — tests synthetic Y-up/n-gon OBJ import, multi-object Blender keycap OBJ import, OBJ round-trip export, OBJ→STL conversion, and `es_CL.UTF-8` locale independence.
 
 ### Line-by-Line Walkthrough
 
 - **Lines 1–10**: `#pragma once`; includes `avx_math.hpp`, `mesh.hpp`, `stl_io.hpp`, `<cstddef>`, `<string>`, `<vector>`.
-- **Lines 11–12**: Opens `namespace stlclo`.
+- **Lines 11–12**: Opens `namespace sandyr6`.
 - **Lines 13–19 (`struct ObjImportOptions`)**: User-configurable import settings with sensible defaults:
   - `split_objects = true`: splits Wavefront `o` (object) and `g` (group) directives into separate editable scene objects.
   - `convert_y_up_to_z_up = false`: applies `+90°` X rotation when importing Y-up Blender exports into Z-up 3D-printing coordinates.
@@ -185,13 +185,13 @@ Understanding why these files are written the way they are starts with four C/C+
 - **Lines 35–38**: Declares `load_obj_file(path, out_components, options = {})`.
 - **Lines 40–45**: Declares `save_obj_file(path, names, meshes, transforms, convert_z_up_to_y_up = false)`.
 - **Lines 47–51**: Declares `convert_obj_to_stl(obj_path, stl_path, stl_format = StlFormat::Binary, options = {})`.
-- **Lines 52–53**: Blank line and closes `namespace stlclo`.
+- **Lines 52–53**: Blank line and closes `namespace sandyr6`.
 
 ---
 
 ## File 4: `src/core/obj_io.cpp` (Lines 1–520)
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 
 - **Includes / Calls into**:
   - [`src/core/obj_io.hpp`](../../src/core/obj_io.hpp) — its own header declarations.
@@ -208,7 +208,7 @@ Understanding why these files are written the way they are starts with four C/C+
 #### Includes, Spatial Hash, String Trimming, and Locale-Independent `<charconv>` Helpers (Lines 1–85)
 
 - **Lines 1–15**: Includes `obj_io.hpp`, `memory_budget.hpp`, `mesh_ops.hpp`, and standard headers (`<algorithm>`, `<array>`, `<cctype>`, `<charconv>`, `<cmath>`, `<cstdio>`, `<cstdlib>`, `<cstring>`, `<fstream>`, `<unordered_map>`).
-- **Lines 16–19**: Opens `namespace stlclo` and internal anonymous namespace `namespace {`.
+- **Lines 16–19**: Opens `namespace sandyr6` and internal anonymous namespace `namespace {`.
 - **Lines 20–35**: Internal `QuantKey` + `QuantKeyHash` (same Teschner spatial primes + MurmurHash3 64-bit finalizer used across core modules).
 - **Lines 37–43 (`trim_ws`)**: Trims leading and trailing whitespace using `static_cast<unsigned char>` and returns `s.substr(a, b - a)`.
 - **Lines 45–54 (`parse_float_c`)**: Locale-independent `std::from_chars` float parser skipping leading spaces and optional `'+'`, advancing `p` on success.
@@ -272,7 +272,7 @@ Blender meshes frequently contain quads and concave n-gons (`f` lines with 4, 5,
 - **Lines 321–325**: Records `res.source_vertices = all_verts.size()` and errors out if zero vertices were found.
 - **Lines 327–338 (Optional axis conversion & unit scaling matrix)**:
   - Checks whether `convert_y_up_to_z_up` is set or `|scale_factor - 1.0f| > 1e-6f`.
-  - Starts from `Mat4::identity()`. If `convert_y_up_to_z_up`, left-multiplies `Mat4::rotation_x(+π/2)` (rotating Blender's Y-up, -Z-forward frame onto STL-CLO's Z-up, +Y-forward frame). If scaled, left-multiplies uniform `Mat4::scale({s, s, s})` (clamping `s >= 1e-5f`).
+  - Starts from `Mat4::identity()`. If `convert_y_up_to_z_up`, left-multiplies `Mat4::rotation_x(+π/2)` (rotating Blender's Y-up, -Z-forward frame onto SandyR6's Z-up, +Y-forward frame). If scaled, left-multiplies uniform `Mat4::scale({s, s, s})` (clamping `s >= 1e-5f`).
 - **Lines 340–395 (Per-component mesh assembly & welding)**:
   - **Line 340**: Computes `inv_eps` from `options.weld_epsilon`.
   - **Lines 342–395**: For each non-empty `RawComponent rc`:
@@ -308,4 +308,4 @@ Blender meshes frequently contain quads and concave n-gons (`f` lines with 4, 5,
   - **Lines 506–508**: Copies `options` and forces `opts.split_objects = false` so all OBJ objects/groups merge cleanly into a single printable mesh (`comps[0]`).
   - **Lines 510–515**: Calls `load_obj_file(obj_path, comps, opts)`; propagates any error message into `out_res.error` on failure.
   - **Line 517**: Saves `comps[0].mesh` directly to `stl_path` via `save_stl_file(stl_path, comps[0].mesh, stl_format, nullptr, comps[0].name)` and returns its `StlIoResult`.
-- **Lines 519–520**: Blank line and closes `namespace stlclo`.
+- **Lines 519–520**: Blank line and closes `namespace sandyr6`.

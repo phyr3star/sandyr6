@@ -5,7 +5,7 @@
 #include <cmath>
 #include <sstream>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -774,4 +774,4 @@ StructuralCalcResult evaluate_structural_capacity(const StructuralCalcInput& inp
     return out;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

@@ -13,7 +13,7 @@
 #include <fstream>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 
@@ -422,7 +422,7 @@ ObjIoResult save_obj_file(const std::string& path,
         return res;
     }
 
-    out << "# Exported by STL-CLO (Blender-compatible Wavefront OBJ)\n";
+    out << "# Exported by SandyR6 (Blender-compatible Wavefront OBJ)\n";
     out << "# Units: millimeters (" << (convert_z_up_to_y_up ? "Y-up" : "Z-up") << ")\n\n";
 
     Mat4 axis_xform = convert_z_up_to_y_up
@@ -517,4 +517,4 @@ StlIoResult convert_obj_to_stl(const std::string& obj_path,
     return save_stl_file(stl_path, comps[0].mesh, stl_format, nullptr, comps[0].name);
 }
 
-} // namespace stlclo
+} // namespace sandyr6

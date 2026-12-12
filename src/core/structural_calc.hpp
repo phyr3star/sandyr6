@@ -6,7 +6,7 @@
 #include <array>
 #include <string>
 
-namespace stlclo {
+namespace sandyr6 {
 
 // Geometric structural figures supported by the strength & thickness calculator
 enum class StructuralShape : int {
@@ -156,4 +156,4 @@ struct StructuralCalcResult {
 
 StructuralCalcResult evaluate_structural_capacity(const StructuralCalcInput& input);
 
-} // namespace stlclo
+} // namespace sandyr6

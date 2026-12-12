@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 // Creality Halot R6 hardware specifications (verified against native Halot Box .cxdlpv4 output)
 struct HalotR6Profile {
@@ -299,4 +299,4 @@ struct ResinExposureEstimate {
 
 ResinExposureEstimate estimate_resin_exposure(const ResinExposureInput& input);
 
-} // namespace stlclo
+} // namespace sandyr6

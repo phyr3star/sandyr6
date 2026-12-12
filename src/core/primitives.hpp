@@ -2,7 +2,7 @@
 
 #include "core/mesh.hpp"
 
-namespace stlclo {
+namespace sandyr6 {
 
 // All dimensions are in millimeters (mm), Z-up coordinate system (standard for 3D printing/STL).
 // All generated primitives are watertight, manifold, and have outward CCW normals.
@@ -26,4 +26,4 @@ Mesh make_tube(float outer_radius = 16.0f, float inner_radius = 10.0f,
 Mesh make_plate(float width = 60.0f, float depth = 60.0f, float thickness = 3.0f,
                 int segs_x = 4, int segs_y = 4);
 
-} // namespace stlclo
+} // namespace sandyr6

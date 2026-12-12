@@ -12,7 +12,7 @@
 #include <sstream>
 #include <unordered_map>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 
@@ -287,7 +287,7 @@ StlIoResult save_stl_file(const std::string& path, const Mesh& mesh, StlFormat f
         }
 
         char header[80] = {};
-        std::string title = "STL-CLO Binary STL (mm) - AVX SandyBridge Export";
+        std::string title = "SandyR6 Binary STL (mm) - AVX SandyBridge Export";
         std::memcpy(header, title.data(), std::min<std::size_t>(title.size(), 79));
         out.write(header, 80);
 
@@ -333,7 +333,7 @@ StlIoResult save_stl_file(const std::string& path, const Mesh& mesh, StlFormat f
             res.error = "Unable to open file for writing: " + path;
             return res;
         }
-        std::string safe_name = solid_name.empty() ? "stl_clo_model" : solid_name;
+        std::string safe_name = solid_name.empty() ? "sandyr6_model" : solid_name;
         for (char& ch : safe_name) {
             if (std::isspace(static_cast<unsigned char>(ch))) ch = '_';
         }
@@ -365,4 +365,4 @@ StlIoResult save_stl_file(const std::string& path, const Mesh& mesh, StlFormat f
     return res;
 }
 
-} // namespace stlclo
+} // namespace sandyr6

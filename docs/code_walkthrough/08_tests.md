@@ -1,10 +1,10 @@
-# STL-CLO v0.3 Code Walkthrough — `08`: Unit Tests & AVX Benchmarks
+# SandyR6 v0.3 Code Walkthrough — `08`: Unit Tests & AVX Benchmarks
 
-This guide provides a complete, sequential, line-by-line technical walkthrough of STL-CLO v0.3's standalone headless test and benchmark suite:
+This guide provides a complete, sequential, line-by-line technical walkthrough of SandyR6 v0.3's standalone headless test and benchmark suite:
 
-- [`tests/test_core.cpp`](file:///home/alia/Documents/Repos/stl-clo/tests/test_core.cpp) (lines 1–701)
+- [`tests/test_core.cpp`](file:///home/alia/Documents/Repos/sandyr6/tests/test_core.cpp) (lines 1–701)
 
-Every single line from line 1 to line 701 is covered below, building from C fundamentals (macros, `FILE*` I/O, `setlocale`, floating-point tolerances, pointers, threads, and lock-free CAS loops) to how the suite verifies every subsystem of `stlclo_core`.
+Every single line from line 1 to line 701 is covered below, building from C fundamentals (macros, `FILE*` I/O, `setlocale`, floating-point tolerances, pointers, threads, and lock-free CAS loops) to how the suite verifies every subsystem of `sandyr6_core`.
 
 ---
 
@@ -13,7 +13,7 @@ Every single line from line 1 to line 701 is covered below, building from C fund
 If you come from C, `test_core.cpp` is deliberately lightweight and dependency-free—no GoogleTest, no Catch2, and **no Qt6**—relying on classic C/C++ idioms:
 
 1. **The `do { ... } while (0)` Macro Guard (`CHECK(cond)`)**
-   In C, wrapping a multi-statement macro in `do { ... } while (0)` makes it behave like a single statement everywhere (especially inside an unbraced `if (x) CHECK(y); else ...` without dangling-else bugs). Unlike standard C `assert()`, `CHECK(cond)` is **never compiled out under `-DNDEBUG` (Release builds)**—critical because STL-CLO's AVX 1.0 Release build (`-O3 -march=sandybridge`) is the exact configuration we must test!
+   In C, wrapping a multi-statement macro in `do { ... } while (0)` makes it behave like a single statement everywhere (especially inside an unbraced `if (x) CHECK(y); else ...` without dangling-else bugs). Unlike standard C `assert()`, `CHECK(cond)` is **never compiled out under `-DNDEBUG` (Release builds)**—critical because SandyR6's AVX 1.0 Release build (`-O3 -march=sandybridge`) is the exact configuration we must test!
 2. **Macro Stringification (`#cond`) & Source Diagnostics (`__FILE__`, `__LINE__`)**
    In the C preprocessor, `#cond` turns the raw expression tokens into a C string literal (so `CHECK(d_box.is_watertight)` prints `"d_box.is_watertight"` on failure), while `__FILE__` and `__LINE__` pinpoint the exact failing test line before `std::exit(1)` returns a non-zero exit code to CTest.
 3. **Floating-Point Tolerance (`approx`)**
@@ -21,17 +21,17 @@ If you come from C, `test_core.cpp` is deliberately lightweight and dependency-f
 4. **Lock-Free Compare-And-Swap (`compare_exchange_weak`)**
    In C11/C++11 atomics, `while (done > prev && !max_done.compare_exchange_weak(prev, done)) {}` atomically updates a shared maximum across multiple concurrent OpenMP threads without a mutex: if another thread modified `max_done` between `load` and `compare_exchange_weak`, `prev` is refreshed with the latest value and the loop retries.
 5. **C Locale Trap (`LC_NUMERIC` & Comma Decimals)**
-   On European and Latin American Linux desktops (e.g., `es_CL.UTF-8`, `de_DE.UTF-8`), calling `std::setlocale(LC_NUMERIC, "")` changes `strtof`/`printf` to expect/emit commas (`1,5`) instead of dots (`1.5`), which corrupts ASCII STL and Wavefront OBJ files! Test 11 explicitly simulates a comma-decimal desktop locale to prove STL-CLO's parsers and writers are immune.
+   On European and Latin American Linux desktops (e.g., `es_CL.UTF-8`, `de_DE.UTF-8`), calling `std::setlocale(LC_NUMERIC, "")` changes `strtof`/`printf` to expect/emit commas (`1,5`) instead of dots (`1.5`), which corrupts ASCII STL and Wavefront OBJ files! Test 11 explicitly simulates a comma-decimal desktop locale to prove SandyR6's parsers and writers are immune.
 
 ---
 
-## Relationships in STL-CLO (`test_core.cpp`)
+## Relationships in SandyR6 (`test_core.cpp`)
 
 - **How it is built and executed:**
-  - Defined in [`CMakeLists.txt`](file:///home/alia/Documents/Repos/stl-clo/CMakeLists.txt#L86-L91) under `option(STLCLO_BUILD_TESTS ... ON)`:
-    - Compiles `tests/test_core.cpp` into executable `stlclo_tests`.
-    - Links **only** `stlclo_core` (plus its transitive `Threads::Threads` and `OpenMP::OpenMP_CXX`). It does **not** link Qt6 or OpenGL, so it runs headlessly in CI or terminals without a Wayland/X11 display.
-    - Registers `add_test(NAME stlclo_unit_tests COMMAND stlclo_tests)` for `ctest --output-on-failure`.
+  - Defined in [`CMakeLists.txt`](file:///home/alia/Documents/Repos/sandyr6/CMakeLists.txt#L86-L91) under `option(SANDYR6_BUILD_TESTS ... ON)`:
+    - Compiles `tests/test_core.cpp` into executable `sandyr6_tests`.
+    - Links **only** `sandyr6_core` (plus its transitive `Threads::Threads` and `OpenMP::OpenMP_CXX`). It does **not** link Qt6 or OpenGL, so it runs headlessly in CI or terminals without a Wayland/X11 display.
+    - Registers `add_test(NAME sandyr6_unit_tests COMMAND sandyr6_tests)` for `ctest --output-on-failure`.
 - **Core modules exercised (all 11 headers in `src/core/`):**
 
 | Core Header | Tested By |
@@ -59,11 +59,11 @@ If you come from C, `test_core.cpp` is deliberately lightweight and dependency-f
 ## Sequential Line-by-Line Walkthrough (`tests/test_core.cpp`)
 
 ### Lines 1–39: Includes, `CHECK` Macro & `approx` Helper
-- **Lines 1–11:** Includes every public header of `stlclo_core` in alphabetical order (`avx_math.hpp` through `supports.hpp`).
+- **Lines 1–11:** Includes every public header of `sandyr6_core` in alphabetical order (`avx_math.hpp` through `supports.hpp`).
 - **Line 12:** Blank line.
 - **Lines 13–21:** Standard C++ & C headers: `<atomic>`, `<chrono>`, `<clocale>`, `<cmath>`, `<cstdio>`, `<cstdlib>`, `<filesystem>`, `<iostream>`, `<thread>`.
 - **Line 22:** Blank line.
-- **Line 23:** `using namespace stlclo;` — brings all `stlclo::` symbols into scope for concise test code.
+- **Line 23:** `using namespace sandyr6;` — brings all `sandyr6::` symbols into scope for concise test code.
 - **Line 24:** Blank line.
 - **Lines 25–32 (`CHECK(cond)` macro):** Evaluates `cond`; if false, prints `"CHECK FAILED at <file>:<line>: <expression>\n"` to `std::cerr` and immediately terminates the process with exit code `1` (`std::exit(1)`).
 - **Line 33:** Blank line.
@@ -93,7 +93,7 @@ Verifies that all 6 procedural 3D primitives are closed 2-manifolds with outward
 - **Lines 109–117 (Miss Ray):** Casts a ray from `(100, 100, 100)` downward (outside `X ∈ [-10, 30]`), checks `!miss_hit.hit`, prints `[PASS]`.
 
 ### Lines 120–148: Test 4 — `test_stl_binary_and_ascii_roundtrip()`
-- **Lines 121–126:** Generates a reference torus (`orig`), computes its baseline diagnostics, and builds temporary paths in `std::filesystem::temp_directory_path()` (`/tmp/stlclo_test_bin.stl` and `/tmp/stlclo_test_asc.stl`).
+- **Lines 121–126:** Generates a reference torus (`orig`), computes its baseline diagnostics, and builds temporary paths in `std::filesystem::temp_directory_path()` (`/tmp/sandyr6_test_bin.stl` and `/tmp/sandyr6_test_asc.stl`).
 - **Lines 128–135 (Binary STL):** Writes Binary STL, reloads with vertex welding (`true`), verifies format auto-detection (`StlFormat::Binary`), exact triangle count match, watertightness (proving welding stitched shared vertices back into a manifold!), and signed volume preservation (±1.0 mm³).
 - **Lines 137–143 (ASCII STL):** Repeats the full write/reload/autodetect/watertightness cycle for `StlFormat::Ascii`.
 - **Lines 145–148:** Cleans up both temporary files and prints `[PASS]`.
@@ -113,7 +113,7 @@ Verifies that all 6 procedural 3D primitives are closed 2-manifolds with outward
 ### Lines 210–336: Test 7 — `test_halot_r6_cxdlpv4_slicer()`
 Four comprehensive subtests covering the Creality Halot R6 `.cxdlpv4` slicer:
 - **Lines 211–228 (Subtest 1 — Native Creality Reference File):** If `../test-stls/test1.stl_0.05_1.8_2026_12_09_20_56_00.cxdlpv4` exists, calls `inspect_cxdlpv4_file(..., true)` and asserts every header/footer field against the genuine Halot Box export: magic `"CXSW3DV2"`, version `4`, machine `"HALOT-R6"`, resolution `1620×2560`, 16 layers (2 bottom), `300×300` & `120×120` previews, valid CRC-32/IEEE0, and exact checksum `0xef9f6ab9u`.
-- **Lines 230–269 (Subtest 2 — Exact Box Slice & Roundtrip):** Slices a `20×20×10 mm` box (4.00 mL) at 0.05 mm layer height (1× AA), timing it. Verifies `sr.ok`, `!clipped_to_build_volume`, exactly `200` layers, voxel volume `4.0 ± 0.06 mL`, both RGB565 preview buffer sizes (`300×300` and `120×120`), writes `/tmp/stlclo_halot_r6_box.cxdlpv4`, re-reads and verifies CRC-32, physical screen dimensions (`82.62 × 130.56 mm`), layer count, and volume, then deletes the temp file.
+- **Lines 230–269 (Subtest 2 — Exact Box Slice & Roundtrip):** Slices a `20×20×10 mm` box (4.00 mL) at 0.05 mm layer height (1× AA), timing it. Verifies `sr.ok`, `!clipped_to_build_volume`, exactly `200` layers, voxel volume `4.0 ± 0.06 mL`, both RGB565 preview buffer sizes (`300×300` and `120×120`), writes `/tmp/sandyr6_halot_r6_box.cxdlpv4`, re-reads and verifies CRC-32, physical screen dimensions (`82.62 × 130.56 mm`), layer count, and volume, then deletes the temp file.
 - **Lines 271–294 (Subtest 3 — Real User STL with 2×2 SSAA):** If `../test-stls/test1.stl` exists, loads it, slices with `anti_aliasing = 2`, checks expected layer range (`110..125`), writes `.cxdlpv4`, verifies CRC-32 and layer count, removes temp file, and logs timing.
 - **Lines 296–336 (Subtest 4 — v0.1-r1 Threaded Progress & Clean Cancel Regression):**
   - Lines 298–323: Builds a 16k-triangle sphere (r = 10 mm → 400 layers @ 0.05 mm) and slices it inside a background `std::thread bg`. The progress callback atomically tracks `max_done` using a lock-free `compare_exchange_weak` CAS loop (lines 309–310), proving progress reaches `djob.layers.size()` without data races. Verifies `finished.load()`, layer count (`398..401`), and voxel sphere volume against $\frac{4}{3}\pi(1\text{ cm})^3 \approx 4.189\text{ mL}$ (±0.15 mL).
@@ -157,7 +157,7 @@ Verifies the exact analytical math of `estimate_halot_r6_print(...)`:
 
 ### Lines 516–626: Test 11 — `test_blender_obj_read_edit_convert()`
 - **Lines 517–554 (Subtest 1 — Synthetic Blender 4.2 OBJ Edge Cases):**
-  - Lines 520–544: Uses raw C `<cstdio>` (`std::fopen`, `std::fputs`, `std::fclose`) to write `/tmp/stlclo_blender_syn.obj` containing a `10×10×10 mm` cube (`o QuadCube`) exercising **every** Wavefront OBJ face syntax:
+  - Lines 520–544: Uses raw C `<cstdio>` (`std::fopen`, `std::fputs`, `std::fclose`) to write `/tmp/sandyr6_blender_syn.obj` containing a `10×10×10 mm` cube (`o QuadCube`) exercising **every** Wavefront OBJ face syntax:
     - Quad with `v/vt/vn`: `f 5/1/1 6/1/1 7/1/1 8/1/1`
     - Quad with `v//vn` (missing UV): `f 1//1 4//1 3//1 2//1`
     - Bare vertex quads: `f 1 2 6 5` etc.

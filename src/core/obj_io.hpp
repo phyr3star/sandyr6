@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 struct ObjImportOptions {
     bool split_objects = true;        // Split Blender 'o'/'g' groups into separate editable meshes
@@ -50,4 +50,4 @@ StlIoResult convert_obj_to_stl(const std::string& obj_path,
                                StlFormat stl_format = StlFormat::Binary,
                                const ObjImportOptions& options = {});
 
-} // namespace stlclo
+} // namespace sandyr6

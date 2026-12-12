@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-namespace stlclo {
+namespace sandyr6 {
 
 struct MeshDiagnostics {
     std::size_t vertex_count = 0;
@@ -70,4 +70,4 @@ struct Mesh {
     void mark_dirty() { revision = next_revision(); }
 };
 
-} // namespace stlclo
+} // namespace sandyr6

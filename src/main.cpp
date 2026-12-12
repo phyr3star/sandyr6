@@ -11,26 +11,26 @@
 #include <iostream>
 
 int main(int argc, char* argv[]) {
-    // Headless CLI mode: stl-clo --convert-obj-to-stl <in.obj> <out.stl> [--ascii] [--y-up] [--scale <f>]
+    // Headless CLI mode: sandyr6 --convert-obj-to-stl <in.obj> <out.stl> [--ascii] [--y-up] [--scale <f>]
     if (argc >= 4 && std::strcmp(argv[1], "--convert-obj-to-stl") == 0) {
         std::string obj_path = argv[2];
         std::string stl_path = argv[3];
-        stlclo::StlFormat fmt = stlclo::StlFormat::Binary;
-        stlclo::ObjImportOptions opts;
+        sandyr6::StlFormat fmt = sandyr6::StlFormat::Binary;
+        sandyr6::ObjImportOptions opts;
         for (int i = 4; i < argc; ++i) {
-            if (std::strcmp(argv[i], "--ascii") == 0) fmt = stlclo::StlFormat::Ascii;
+            if (std::strcmp(argv[i], "--ascii") == 0) fmt = sandyr6::StlFormat::Ascii;
             else if (std::strcmp(argv[i], "--y-up") == 0) opts.convert_y_up_to_z_up = true;
             else if (std::strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
                 opts.scale_factor = std::strtof(argv[++i], nullptr);
             }
         }
-        auto r = stlclo::convert_obj_to_stl(obj_path, stl_path, fmt, opts);
+        auto r = sandyr6::convert_obj_to_stl(obj_path, stl_path, fmt, opts);
         if (!r.ok) {
             std::cerr << "Error: " << r.error << "\n";
             return 1;
         }
         std::cout << "Converted " << obj_path << " -> " << stl_path
-                  << " (" << (fmt == stlclo::StlFormat::Binary ? "Binary" : "ASCII")
+                  << " (" << (fmt == sandyr6::StlFormat::Binary ? "Binary" : "ASCII")
                   << " STL, " << r.raw_triangles << " triangles, "
                   << r.welded_vertices << " vertices)\n";
         return 0;
@@ -55,13 +55,13 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     // Keep C numeric locale dot-decimal ('.') so 3D file I/O and C numeric formatting stay consistent
     std::setlocale(LC_NUMERIC, "C");
-    app.setApplicationName("stl-clo");
+    app.setApplicationName("sandyr6");
     app.setApplicationVersion("0.6rc");
-    app.setApplicationDisplayName("STL-CLO v0.6rc — 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
-    app.setOrganizationName("stl-clo");
-    QGuiApplication::setDesktopFileName("stl-clo");
+    app.setApplicationDisplayName("SandyR6 v0.6rc — 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
+    app.setOrganizationName("sandyr6");
+    QGuiApplication::setDesktopFileName("sandyr6");
 
-    stlclo::MainWindow win;
+    sandyr6::MainWindow win;
     win.show();
 
     // Support opening an .stl or Blender .obj file passed via command line or Wayfire file association

@@ -23,7 +23,7 @@
 #include <iostream>
 #include <thread>
 
-using namespace stlclo;
+using namespace sandyr6;
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -125,8 +125,8 @@ void test_stl_binary_and_ascii_roundtrip() {
     auto orig_diag = orig.compute_diagnostics();
 
     auto tmp_dir = std::filesystem::temp_directory_path();
-    std::string bin_path = (tmp_dir / "stlclo_test_bin.stl").string();
-    std::string asc_path = (tmp_dir / "stlclo_test_asc.stl").string();
+    std::string bin_path = (tmp_dir / "sandyr6_test_bin.stl").string();
+    std::string asc_path = (tmp_dir / "sandyr6_test_asc.stl").string();
 
     auto w_bin = save_stl_file(bin_path, orig, StlFormat::Binary);
     CHECK(w_bin.ok);
@@ -251,7 +251,7 @@ void test_halot_r6_cxdlpv4_slicer() {
     CHECK(job.preview_large_rgb565.size() == 300 * 300);
     CHECK(job.preview_small_rgb565.size() == 120 * 120);
 
-    auto out_path = (std::filesystem::temp_directory_path() / "stlclo_halot_r6_box.cxdlpv4").string();
+    auto out_path = (std::filesystem::temp_directory_path() / "sandyr6_halot_r6_box.cxdlpv4").string();
     SliceResult wr = write_cxdlpv4_file(out_path, job);
     CHECK(wr.ok);
 
@@ -286,7 +286,7 @@ void test_halot_r6_cxdlpv4_slicer() {
         CHECK(sr2.ok);
         CHECK(job2.layers.size() >= 110 && job2.layers.size() <= 125);
 
-        auto out2 = (std::filesystem::temp_directory_path() / "stlclo_halot_r6_test1.cxdlpv4").string();
+        auto out2 = (std::filesystem::temp_directory_path() / "sandyr6_halot_r6_test1.cxdlpv4").string();
         CHECK(write_cxdlpv4_file(out2, job2).ok);
         Cxdlpv4FileInfo chk2 = inspect_cxdlpv4_file(out2, true);
         CHECK(chk2.ok && chk2.checksum_valid && chk2.layer_count == job2.layers.size());
@@ -416,7 +416,7 @@ void test_chitubox_supports_and_slice() {
     CHECK(sr.ok);
     CHECK(job.layers.size() >= 290 && job.layers.size() <= 310); // ~15 mm total height / 0.05 mm
 
-    auto out_path = (std::filesystem::temp_directory_path() / "stlclo_v02_supported_torus.cxdlpv4").string();
+    auto out_path = (std::filesystem::temp_directory_path() / "sandyr6_v02_supported_torus.cxdlpv4").string();
     CHECK(write_cxdlpv4_file(out_path, job).ok);
     Cxdlpv4FileInfo chk = inspect_cxdlpv4_file(out_path, true);
     CHECK(chk.ok && chk.checksum_valid && chk.layer_count == job.layers.size());
@@ -520,7 +520,7 @@ void test_blender_obj_read_edit_convert() {
     auto tmp_dir = std::filesystem::temp_directory_path();
 
     // 1. Test synthetic Blender OBJ with quads, 5-gon, v/vt/vn, v//vn, and negative relative indices
-    std::string syn_obj = (tmp_dir / "stlclo_blender_syn.obj").string();
+    std::string syn_obj = (tmp_dir / "sandyr6_blender_syn.obj").string();
     {
         FILE* f = std::fopen(syn_obj.c_str(), "w");
         CHECK(f != nullptr);
@@ -582,7 +582,7 @@ void test_blender_obj_read_edit_convert() {
         CHECK(approx(sc.scene_bounds().size().z, 9.3955, 0.05));
 
         // Direct OBJ -> Binary STL conversion
-        std::string out_stl = (tmp_dir / "stlclo_cherry_keycap.stl").string();
+        std::string out_stl = (tmp_dir / "sandyr6_cherry_keycap.stl").string();
         StlIoResult conv = convert_obj_to_stl(keycap_obj, out_stl, StlFormat::Binary);
         CHECK(conv.ok);
         CHECK(conv.raw_triangles == 24576);
@@ -595,7 +595,7 @@ void test_blender_obj_read_edit_convert() {
         CHECK(approx(stl_mesh.local_bounds.size().z, 9.3955, 0.05));
 
         // Export edited scene back to Blender OBJ and re-load
-        std::string out_obj = (tmp_dir / "stlclo_cherry_roundtrip.obj").string();
+        std::string out_obj = (tmp_dir / "sandyr6_cherry_roundtrip.obj").string();
         std::vector<std::string> names;
         std::vector<const Mesh*> meshes;
         std::vector<Mat4> mats;
@@ -617,7 +617,7 @@ void test_blender_obj_read_edit_convert() {
         std::vector<ObjComponent> loc_comps;
         ObjIoResult loc_r = load_obj_file(keycap_obj, loc_comps, opts);
         CHECK(loc_r.ok && loc_comps.size() == 4 && loc_r.output_triangles == 24576);
-        std::string loc_asc_stl = (tmp_dir / "stlclo_locale_ascii.stl").string();
+        std::string loc_asc_stl = (tmp_dir / "sandyr6_locale_ascii.stl").string();
         CHECK(convert_obj_to_stl(keycap_obj, loc_asc_stl, StlFormat::Ascii).ok);
         Mesh loc_stl_mesh;
         CHECK(load_stl_file(loc_asc_stl, loc_stl_mesh, true).ok && loc_stl_mesh.triangle_count() == 24576);
@@ -970,8 +970,8 @@ void test_v03r2_save_stl_and_obj() {
     // 1. Save multi-object scene to Binary STL & ASCII STL (merged in world space)
     Mesh merged;
     CHECK(merge_meshes(meshes, mats, merged).ok);
-    std::string bin_stl = (tmp_dir / "stlclo_v03r2_save_bin.stl").string();
-    std::string asc_stl = (tmp_dir / "stlclo_v03r2_save_asc.stl").string();
+    std::string bin_stl = (tmp_dir / "sandyr6_v03r2_save_bin.stl").string();
+    std::string asc_stl = (tmp_dir / "sandyr6_v03r2_save_asc.stl").string();
     CHECK(save_stl_file(bin_stl, merged, StlFormat::Binary, nullptr, "v03r2_scene").ok);
     CHECK(save_stl_file(asc_stl, merged, StlFormat::Ascii, nullptr, "v03r2_scene").ok);
 
@@ -984,8 +984,8 @@ void test_v03r2_save_stl_and_obj() {
     CHECK(approx(ra.local_bounds.size().z, 23.0, 1e-2));
 
     // 2. Save multi-object scene to Wavefront OBJ (Z-Up & Blender Y-Up) preserving both components
-    std::string obj_z = (tmp_dir / "stlclo_v03r2_save_zup.obj").string();
-    std::string obj_y = (tmp_dir / "stlclo_v03r2_save_yup.obj").string();
+    std::string obj_z = (tmp_dir / "sandyr6_v03r2_save_zup.obj").string();
+    std::string obj_y = (tmp_dir / "sandyr6_v03r2_save_yup.obj").string();
     CHECK(save_obj_file(obj_z, names, meshes, mats, false).ok);
     CHECK(save_obj_file(obj_y, names, meshes, mats, true).ok);
 

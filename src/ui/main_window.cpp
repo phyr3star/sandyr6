@@ -38,7 +38,7 @@
 #include <atomic>
 #include <thread>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 QDoubleSpinBox* make_spin(double min_v, double max_v, double step, int decimals, const QString& suffix = "") {
@@ -1942,10 +1942,10 @@ void MainWindow::populate_starter_scene() {
 
 void MainWindow::update_window_title() {
     if (current_file_path_.isEmpty()) {
-        setWindowTitle("STL-CLO v0.6rc — AVX 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
+        setWindowTitle("SandyR6 v0.6rc — AVX 3D STL/OBJ Modeler, Sculptor, Supports, Resin Lab & Halot R6 Slicer");
     } else {
         QString fname = QFileInfo(current_file_path_).fileName();
-        setWindowTitle(QString("%1%2 — STL-CLO v0.6rc")
+        setWindowTitle(QString("%1%2 — SandyR6 v0.6rc")
                            .arg(fname)
                            .arg(scene_dirty_ ? "*" : ""));
     }
@@ -5336,4 +5336,4 @@ void MainWindow::update_hardware_monitor() {
         .arg(QString::fromStdString(MemoryBudget::format_bytes(sys.available_ram_bytes))));
 }
 
-} // namespace stlclo
+} // namespace sandyr6

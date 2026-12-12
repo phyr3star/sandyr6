@@ -21,7 +21,7 @@
 #include <QSpinBox>
 #include <QTimer>
 
-namespace stlclo {
+namespace sandyr6 {
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -391,4 +391,4 @@ private:
     bool scene_dirty_ = false;
 };
 
-} // namespace stlclo
+} // namespace sandyr6

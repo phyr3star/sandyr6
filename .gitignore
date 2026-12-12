@@ -25,18 +25,18 @@ compile_commands.json
 !test-stls/*.obj
 
 # Android / Gradle / NDK build outputs & local SDK paths
-stl-clo-android/build-host/
-stl-clo-android/.gradle/
-stl-clo-android/.kotlin/
-stl-clo-android/app/build/
-stl-clo-android/app/.cxx/
-stl-clo-android/local.properties
-halot-r6-companion-android/build-host/
-halot-r6-companion-android/.gradle/
-halot-r6-companion-android/.kotlin/
-halot-r6-companion-android/app/build/
-halot-r6-companion-android/app/.cxx/
-halot-r6-companion-android/local.properties
+sandyr6-android/build-host/
+sandyr6-android/.gradle/
+sandyr6-android/.kotlin/
+sandyr6-android/app/build/
+sandyr6-android/app/.cxx/
+sandyr6-android/local.properties
+sandyr6-companion-android/build-host/
+sandyr6-companion-android/.gradle/
+sandyr6-companion-android/.kotlin/
+sandyr6-companion-android/app/build/
+sandyr6-companion-android/app/.cxx/
+sandyr6-companion-android/local.properties
 *.apk
 *.aab
 *.ap_

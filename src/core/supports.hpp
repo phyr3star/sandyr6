@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 enum class SupportPreset {
     Light,
@@ -207,4 +207,4 @@ SupportThicknessEstimate estimate_support_thickness(const SupportThicknessInput&
 // Updates existing support pins' tip/shaft/foot/contact-depth diameters in-place before rebuilding mesh
 void apply_thickness_to_pins(std::vector<SupportPin>& pins, const SupportSettings& settings);
 
-} // namespace stlclo
+} // namespace sandyr6

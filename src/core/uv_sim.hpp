@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 struct UvLightSimInput {
     Vec3  lamp_pos_mm         = {0.0f, -65.0f, 95.0f}; // 3D UV source position (X, Y, Z) in mm
@@ -61,4 +61,4 @@ UvLightSimResult simulate_uv_light_source(
     const UvLightSimInput& input,
     uint64_t object_id = 0);
 
-} // namespace stlclo
+} // namespace sandyr6

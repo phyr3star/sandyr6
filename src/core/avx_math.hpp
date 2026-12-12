@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 // 32-byte aligned allocator for Sandy Bridge AVX 256-bit loads/stores
 template <typename T, std::size_t Alignment = 32>
@@ -268,4 +268,4 @@ void avx_eval_post_cure_curve(const float* thicknesses_mm,
                               float w_sat,
                               float uv_mw_cm2);
 
-} // namespace stlclo
+} // namespace sandyr6

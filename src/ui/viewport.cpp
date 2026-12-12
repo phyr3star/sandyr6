@@ -10,7 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 namespace {
 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
@@ -1585,4 +1585,4 @@ void ViewportWidget::wheelEvent(QWheelEvent* event) {
     update();
 }
 
-} // namespace stlclo
+} // namespace sandyr6

@@ -1,13 +1,13 @@
 # 02 — SoA Mesh Representation, Watertight Diagnostics, and Parametric Primitives
 
-This walkthrough covers STL-CLO v0.3's core 3D geometry data structure and its built-in watertight primitive generators:
+This walkthrough covers SandyR6 v0.3's core 3D geometry data structure and its built-in watertight primitive generators:
 
 1. `src/core/mesh.hpp` (lines 1–66)
 2. `src/core/mesh.cpp` (lines 1–143)
 3. `src/core/primitives.hpp` (lines 1–29)
 4. `src/core/primitives.cpp` (lines 1–282)
 
-Every line from line 1 to EOF of each file is explained in order, building from C/systems fundamentals (Structure-of-Arrays vs. Array-of-Structures, vector capacity vs. size, bit-packing two 32-bit integers into a 64-bit hash key, spatial quantization, right-hand CCW winding, manifold topology) to how these structures power rendering, editing, CSG, supports, and resin slicing across STL-CLO.
+Every line from line 1 to EOF of each file is explained in order, building from C/systems fundamentals (Structure-of-Arrays vs. Array-of-Structures, vector capacity vs. size, bit-packing two 32-bit integers into a 64-bit hash key, spatial quantization, right-hand CCW winding, manifold topology) to how these structures power rendering, editing, CSG, supports, and resin slicing across SandyR6.
 
 ---
 
@@ -16,12 +16,12 @@ Every line from line 1 to EOF of each file is explained in order, building from 
 ### Purpose
 `mesh.hpp` defines:
 - `MeshDiagnostics`: a 3D-printability and topological health report (counts, bounds, area, volume, PLA mass, degenerate/open/non-manifold edges, watertightness, winding sign).
-- `Mesh`: the universal triangle mesh container in STL-CLO, organized as twelve **32-byte-aligned Structure-of-Arrays (SoA)** buffers specifically tailored for Sandy Bridge AVX 1.0 processing, paired with a monotonic `revision` counter for lazy GPU VBO synchronization.
+- `Mesh`: the universal triangle mesh container in SandyR6, organized as twelve **32-byte-aligned Structure-of-Arrays (SoA)** buffers specifically tailored for Sandy Bridge AVX 1.0 processing, paired with a monotonic `revision` counter for lazy GPU VBO synchronization.
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Includes**: `src/core/avx_math.hpp` (`AlignedVector`, `Vec3`, `AABB`, `AvxMeshMetrics`).
 - **Implemented by**: `src/core/mesh.cpp`.
-- **Used everywhere in STL-CLO**:
+- **Used everywhere in SandyR6**:
   - `src/core/primitives.{hpp,cpp}` creates `Mesh` primitives.
   - `src/core/stl_io.{hpp,cpp}` and `src/core/obj_io.{hpp,cpp}` load and save `Mesh` instances.
   - `src/core/mesh_ops.{hpp,cpp}` and `src/core/csg.{hpp,cpp}` deform, subdivide, repair, merge, and boolean-combine `Mesh`es.
@@ -43,9 +43,9 @@ Every line from line 1 to EOF of each file is explained in order, building from 
 6: #include <cstdint>
 7: #include <string>
 8:
-9: namespace stlclo {
+9: namespace sandyr6 {
 ```
-- **Lines 1–9**: Include guard, pulls in `avx_math.hpp` (for `AlignedVector`, `Vec3`, `AABB`, `AvxMeshMetrics`), standard integer/size/string headers, and opens `namespace stlclo`.
+- **Lines 1–9**: Include guard, pulls in `avx_math.hpp` (for `AlignedVector`, `Vec3`, `AABB`, `AvxMeshMetrics`), standard integer/size/string headers, and opens `namespace sandyr6`.
 
 #### Lines 10–25: `MeshDiagnostics` Struct
 ```cpp
@@ -127,12 +127,12 @@ Every line from line 1 to EOF of each file is explained in order, building from 
 63:     void mark_dirty() { ++revision; }
 64: };
 65:
-66: } // namespace stlclo
+66: } // namespace sandyr6
 ```
 - **Lines 38–40**: O(1) inline size queries (`vx.size()`, `i0.size()`, `empty()`). A mesh with vertices but zero triangles (or vice versa) is treated as `empty()`.
 - **Lines 42–49**: Mutation and element accessors: `clear`, `reserve`, `add_vertex` (scalar and `Vec3` overloads), `add_triangle`, `vertex(idx)` (gathers `{vx[idx], vy[idx], vz[idx]}`), and `set_vertex(idx, p)`.
 - **Lines 51–63**: Declarations for `recompute_normals_and_bounds()`, `compute_diagnostics()`, `memory_bytes()`, `estimated_vbo_bytes()` (implemented in `mesh.cpp`), and inline `mark_dirty()` which bumps `revision`.
-- **Lines 64–66**: Closes `struct Mesh` and `namespace stlclo`.
+- **Lines 64–66**: Closes `struct Mesh` and `namespace sandyr6`.
 
 ---
 
@@ -141,7 +141,7 @@ Every line from line 1 to EOF of each file is explained in order, building from 
 ### Purpose
 Implements `Mesh`'s lifecycle helpers, AVX-accelerated bounds/normal/metric recomputation, area-weighted smooth vertex normal averaging, undirected edge-hash watertightness/manifold analysis, and CPU/GPU memory accounting.
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Calls**: `avx_compute_aabb()` and `avx_compute_face_normals_and_metrics()` from `src/core/avx_math.cpp`.
 - **Called by**: Every geometry producer and modifier (`primitives.cpp`, `stl_io.cpp`, `obj_io.cpp`, `mesh_ops.cpp`, `csg.cpp`, `supports.cpp`, `scene.cpp`, `main_window.cpp`, `tests/test_core.cpp`).
 
@@ -155,9 +155,9 @@ Implements `Mesh`'s lifecycle helpers, AVX-accelerated bounds/normal/metric reco
 4: #include <cmath>
 5: #include <unordered_map>
 6:
-7: namespace stlclo {
+7: namespace sandyr6 {
 ```
-- **Lines 1–8**: Includes `mesh.hpp`, `<algorithm>` (`std::swap`), `<cmath>` (`std::sqrt`, `std::fabs`), `<unordered_map>` (for O(1)-average edge incidence counting), and opens `namespace stlclo`.
+- **Lines 1–8**: Includes `mesh.hpp`, `<algorithm>` (`std::swap`), `<cmath>` (`std::sqrt`, `std::fabs`), `<unordered_map>` (for O(1)-average edge incidence counting), and opens `namespace sandyr6`.
 
 #### Lines 9–38: `clear`, `reserve`, `add_vertex`, and `add_triangle`
 ```cpp
@@ -329,11 +329,11 @@ Implements `Mesh`'s lifecycle helpers, AVX-accelerated bounds/normal/metric reco
 140:     return static_cast<uint64_t>(triangle_count()) * 72ULL;
 141: }
 142:
-143: } // namespace stlclo
+143: } // namespace sandyr6
 ```
 - **Lines 130–136 (`memory_bytes`)**: Sums `capacity()` (not `size()`!) across all 12 `AlignedVector`s because `capacity() * sizeof(T)` reflects the **actual heap RAM allocated** from `posix_memalign` (remembering `std::vector` grows geometrically and retains reserved capacity even after `clear()`).
 - **Lines 138–141 (`estimated_vbo_bytes`)**: Computes the exact OpenGL VBO size `ViewportWidget` uploads in `src/ui/viewport.cpp`: non-indexed triangle list with 3 vertices/triangle × 6 floats/vertex (`px, py, pz, nx, ny, nz`) × 4 bytes/float = `72 bytes/triangle`. Reported to `MemoryBudget::set_gpu_bytes()` in `src/core/scene.cpp` (vital on Intel HD 3000 where GPU VBOs live directly inside the 10 GB DDR3 system RAM!).
-- **Lines 142–143**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 142–143**: Blank line and closing brace of `namespace sandyr6`.
 
 ---
 
@@ -342,7 +342,7 @@ Implements `Mesh`'s lifecycle helpers, AVX-accelerated bounds/normal/metric reco
 ### Purpose
 Declares seven parametric 3D solid generators in millimeter units using a **Z-up** coordinate system (the universal 3D-printing/STL convention, where `Z = 0` is the build plate and `+Z` is print height). Every generated primitive is guaranteed to be **watertight, manifold, zero-degenerate, and outward CCW-wound** with its bottom resting cleanly on `Z = 0`.
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Includes**: `src/core/mesh.hpp`.
 - **Implemented by**: `src/core/primitives.cpp`.
 - **Called by**:
@@ -356,7 +356,7 @@ Declares seven parametric 3D solid generators in millimeter units using a **Z-up
 2:
 3: #include "core/mesh.hpp"
 4:
-5: namespace stlclo {
+5: namespace sandyr6 {
 6:
 7: // All dimensions are in millimeters (mm), Z-up coordinate system (standard for 3D printing/STL).
 8: // All generated primitives are watertight, manifold, and have outward CCW normals.
@@ -380,9 +380,9 @@ Declares seven parametric 3D solid generators in millimeter units using a **Z-up
 26: Mesh make_plate(float width = 60.0f, float depth = 60.0f, float thickness = 3.0f,
 27:                 int segs_x = 4, int segs_y = 4);
 28:
-29: } // namespace stlclo
+29: } // namespace sandyr6
 ```
-- **Lines 1–8**: Include guard, `mesh.hpp`, `namespace stlclo`, and coordinate/topology contract comments.
+- **Lines 1–8**: Include guard, `mesh.hpp`, `namespace sandyr6`, and coordinate/topology contract comments.
 - **Lines 10–11 (`make_box`)**: Axis-aligned rectangular box centered in XY (`[-width/2, +width/2] × [-depth/2, +depth/2]`) sitting on `Z ∈ [0, height]`, optionally subdivided into `segs_x × segs_y × segs_z` quads per face (essential for sculpting, bending, twisting, and tapering).
 - **Line 13 (`make_cylinder`)**: Right circular cylinder of `radius` and `height` along `+Z`, tessellated into `segments` radial slices (default 36 = 10°/step).
 - **Lines 15–16 (`make_cone`)**: Generalized frustum/cone tapering from `bottom_radius` at `Z = 0` to `top_radius` at `Z = height` (defaults to a pointed cone with `top_radius = 0`).
@@ -390,7 +390,7 @@ Declares seven parametric 3D solid generators in millimeter units using a **Z-up
 - **Lines 20–21 (`make_torus`)**: Horizontal donut with ring centerline radius `major_radius` and tube cross-section radius `minor_radius`, resting on `Z = 0` (center `Z = minor_radius`).
 - **Lines 23–24 (`make_tube`)**: Hollow pipe with `outer_radius`, `inner_radius`, and `height` along `+Z`.
 - **Lines 26–27 (`make_plate`)**: Thin flat baseplate (`60 × 60 × 3 mm` default, subdivided `4 × 4` in XY) useful for mounting bases and badges.
-- **Lines 28–29**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 28–29**: Blank line and closing brace of `namespace sandyr6`.
 
 ---
 
@@ -399,7 +399,7 @@ Declares seven parametric 3D solid generators in millimeter units using a **Z-up
 ### Purpose
 Implements all seven parametric generators declared in `primitives.hpp`, carefully enforcing input clamping, welded seam indices, outward CCW triangle winding, and immediate `recompute_normals_and_bounds()` finalization.
 
-### Relationships in STL-CLO
+### Relationships in SandyR6
 - **Calls**: `Mesh::reserve`, `Mesh::add_vertex`, `Mesh::add_triangle`, `Mesh::recompute_normals_and_bounds` (`src/core/mesh.cpp`).
 - **Called by**: `src/ui/main_window.cpp` and `tests/test_core.cpp`.
 
@@ -413,7 +413,7 @@ Implements all seven parametric generators declared in `primitives.hpp`, careful
 4: #include <cmath>
 5: #include <unordered_map>
 6:
-7: namespace stlclo {
+7: namespace sandyr6 {
 8:
 9: namespace {
 10: constexpr float kTwoPi = 6.28318530717958647692f;
@@ -755,10 +755,10 @@ Implements all seven parametric generators declared in `primitives.hpp`, careful
 279:     return make_box(width, depth, std::max(0.2f, thickness), segs_x, segs_y, 1);
 280: }
 281:
-282: } // namespace stlclo
+282: } // namespace sandyr6
 ```
 - **Lines 278–280**: Convenience wrapper over `make_box()` enforcing a minimum printable plate thickness of `0.2 mm` (one typical FDM layer / four 50 µm resin layers) and keeping `segs_z = 1` along the thin Z edge while subdividing the wide XY top/bottom surfaces by `segs_x × segs_y`.
-- **Lines 281–282**: Blank line and closing brace of `namespace stlclo`.
+- **Lines 281–282**: Blank line and closing brace of `namespace sandyr6`.
 
 
 ---

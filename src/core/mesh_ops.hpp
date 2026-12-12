@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace stlclo {
+namespace sandyr6 {
 
 struct OpResult {
     bool ok = true;
@@ -72,4 +72,4 @@ OpResult merge_meshes(const std::vector<const Mesh*>& meshes,
                       const std::vector<Mat4>& transforms,
                       Mesh& out_merged);
 
-} // namespace stlclo
+} // namespace sandyr6
