@@ -52,6 +52,8 @@ add_library(stlclo_core STATIC
     src/core/supports.cpp
     src/core/structural_calc.hpp
     src/core/structural_calc.cpp
+    src/core/cure_calc.hpp
+    src/core/cure_calc.cpp
     src/core/scene.hpp
     src/core/scene.cpp
 )

@@ -92,4 +92,18 @@ inline void avx_eval_structural_load_curve(const float* thicknesses_mm,
                                     curve_kind, param_d, k_quad, k_lin, k_buck, inv_safety_factor);
 }
 
+inline void avx_eval_post_cure_curve(const float* thicknesses_mm,
+                                     float* out_cure_seconds,
+                                     float* out_dose_j_cm2,
+                                     std::size_t count,
+                                     float base_cure_s,
+                                     float c0,
+                                     float c1,
+                                     float c2,
+                                     float w_sat,
+                                     float uv_mw_cm2) {
+    neon_eval_post_cure_curve(thicknesses_mm, out_cure_seconds, out_dose_j_cm2, count,
+                              base_cure_s, c0, c1, c2, w_sat, uv_mw_cm2);
+}
+
 } // namespace stlclo

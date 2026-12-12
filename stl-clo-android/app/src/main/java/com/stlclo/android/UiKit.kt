@@ -90,6 +90,32 @@ object UiKit {
         "Cyclic Fatigue (-42%)",
         "Impact / Drop Shock (Ductility)"
     )
+    val CURE_STATIONS = arrayOf(
+        "Creality UW-02 / UW-03 (22 mW/cm²)",
+        "Standard 405nm Station (14 mW/cm²)",
+        "Compact / Budget UV Box (8 mW/cm²)",
+        "DIY 405nm LED Lamp (4.5 mW/cm²)",
+        "Direct Sunlight (~3.5 mW/cm²)",
+        "Custom UV Irradiance"
+    )
+    val CURE_METHODS = arrayOf(
+        "Dry Air (Turntable)",
+        "Submerged in Water (O2-Free)",
+        "Heated UV Chamber (45–60°C)",
+        "Stationary Lamp / Manual Flip"
+    )
+    val CURE_GOALS = arrayOf(
+        "Balanced Everyday Cure (1.0x)",
+        "Max Mechanical Strength (1.35x)",
+        "Low-Yellowing / Cosmetic (0.78x)"
+    )
+    val CURE_GEOMETRIES = arrayOf(
+        "Auto (From Selected 3D Model)",
+        "Solid Part",
+        "Hollow (With Drain Holes)",
+        "Thin-Walled / Miniature (<2mm)",
+        "Thick Structural (>8mm)"
+    )
     val AXIS_NAMES = arrayOf("X Axis", "Y Axis", "Z Axis")
 
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()

@@ -201,11 +201,13 @@ class MainActivity : AppCompatActivity() {
             sliceLiftSpdEd.setText(String.format(Locale.US, "%.0f", lS))
         }
         strengthCtrl = StrengthTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
+        val cureCtrl = CureTimeTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
         val resinLabCtrl = ResinLabTabController(
             this,
             supportsCtrl.buildAntiSnapView(),
             estimateCtrl.buildExposureView(),
-            strengthCtrl.buildView()
+            strengthCtrl.buildView(),
+            cureCtrl.buildView()
         )
 
         tabViews.addAll(listOf(

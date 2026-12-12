@@ -1056,4 +1056,64 @@ void neon_eval_structural_load_curve(const float* thicknesses_mm,
 #endif
 }
 
+void neon_eval_post_cure_curve(const float* thicknesses_mm,
+                               float* out_cure_seconds,
+                               float* out_dose_j_cm2,
+                               std::size_t count,
+                               float base_cure_s,
+                               float c0,
+                               float c1,
+                               float c2,
+                               float w_sat,
+                               float uv_mw_cm2)
+{
+    if (count == 0 || !thicknesses_mm || !out_cure_seconds || !out_dose_j_cm2) return;
+    const float safe_base = std::max(5.0f, base_cure_s);
+    const float safe_wsat = std::max(0.25f, w_sat);
+    const float safe_uv   = std::max(0.1f, uv_mw_cm2);
+    const float norm_3mm  = std::max(0.1f, c0 + c1 + c2 * (3.0f / (3.0f + safe_wsat)));
+    const float unit_s    = safe_base / norm_3mm;
+    const float inv_3     = 1.0f / 3.0f;
+    const float mw_to_j   = safe_uv * 0.001f;
+
+#if defined(__aarch64__)
+    const std::size_t simd_end = count & ~std::size_t(3);
+    const float32x4_t vmin_w = vdupq_n_f32(0.25f);
+    const float32x4_t vmin_s = vdupq_n_f32(15.0f);
+    const float32x4_t vinv3  = vdupq_n_f32(inv_3);
+    const float32x4_t vc0    = vdupq_n_f32(c0);
+    const float32x4_t vc1    = vdupq_n_f32(c1);
+    const float32x4_t vc2    = vdupq_n_f32(c2);
+    const float32x4_t vwsat  = vdupq_n_f32(safe_wsat);
+    const float32x4_t vunit  = vdupq_n_f32(unit_s);
+    const float32x4_t vmw_j  = vdupq_n_f32(mw_to_j);
+
+    for (std::size_t i = 0; i < simd_end; i += 4) {
+        float32x4_t w   = vmaxq_f32(vmin_w, vld1q_f32(thicknesses_mm + i));
+        float32x4_t sq  = vsqrtq_f32(vmulq_f32(w, vinv3));
+        float32x4_t sat = vdivq_f32(w, vaddq_f32(w, vwsat));
+        float32x4_t sc  = vfmaq_f32(vfmaq_f32(vc0, vc1, sq), vc2, sat);
+        float32x4_t cs  = vmaxq_f32(vmin_s, vmulq_f32(vunit, sc));
+        float32x4_t dj  = vmulq_f32(cs, vmw_j);
+        vst1q_f32(out_cure_seconds + i, cs);
+        vst1q_f32(out_dose_j_cm2 + i, dj);
+    }
+    for (std::size_t i = simd_end; i < count; ++i) {
+        float w = std::max(0.25f, thicknesses_mm[i]);
+        float scale = c0 + c1 * std::sqrt(w * inv_3) + c2 * (w / (w + safe_wsat));
+        float cure_s = std::max(15.0f, unit_s * scale);
+        out_cure_seconds[i] = cure_s;
+        out_dose_j_cm2[i]   = cure_s * mw_to_j;
+    }
+#else
+    for (std::size_t i = 0; i < count; ++i) {
+        float w = std::max(0.25f, thicknesses_mm[i]);
+        float scale = c0 + c1 * std::sqrt(w * inv_3) + c2 * (w / (w + safe_wsat));
+        float cure_s = std::max(15.0f, unit_s * scale);
+        out_cure_seconds[i] = cure_s;
+        out_dose_j_cm2[i]   = cure_s * mw_to_j;
+    }
+#endif
+}
+
 } // namespace stlclo

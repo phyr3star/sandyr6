@@ -2,6 +2,7 @@
 // Zero Qt, Zero Wayland — 100% Android NDK native (vivo V60 Lite 5G / Dimensity 7360-Turbo).
 
 #include "core/csg.hpp"
+#include "core/cure_calc.hpp"
 #include "core/memory_budget.hpp"
 #include "core/mesh_ops.hpp"
 #include "core/neon_math.hpp"
@@ -1102,6 +1103,99 @@ JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEvaluateStr
 {
     return Java_com_stlclo_android_NativeEngine_nativeEvaluateStructuralStrengthJson(
         env, nullptr, resinType, shapeType, loadMode, 1, 50.0f, 30.0f, 30.0f, wallMm, targetKg, JNI_TRUE);
+}
+
+JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeEstimatePostCureTimeV2Json(
+    JNIEnv* env, jclass,
+    jint crealityPreset, jint resinType,
+    jboolean blendEnabled,
+    jint b1Preset, jfloat b1Pct,
+    jint b2Preset, jfloat b2Pct,
+    jint b3Preset, jfloat b3Pct,
+    jint pigment, jint uvStation, jfloat customUvMw,
+    jint cureMethod, jint targetGoal, jint partGeom,
+    jfloat wallMm, jfloat chamberTempC, jfloat expMarginPct,
+    jboolean readSelectedModel)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    stlclo::PostCureInput in;
+    in.resin_type = static_cast<stlclo::ResinType>(std::clamp<int>(resinType, 0, 8));
+    in.creality_preset = static_cast<stlclo::CrealityResinPreset>(
+        std::clamp<int>(crealityPreset, 0, stlclo::kCrealityResinPresetCount - 1));
+    if (blendEnabled != JNI_FALSE) {
+        if (b1Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b1Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b1Pct});
+        if (b2Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b2Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b2Pct});
+        if (b3Pct > 0.0f) in.resin_blend.push_back({static_cast<stlclo::CrealityResinPreset>(std::clamp<int>(b3Preset, 1, stlclo::kCrealityResinPresetCount - 1)), b3Pct});
+    }
+    in.pigment = static_cast<stlclo::ResinPigment>(std::clamp<int>(pigment, 0, 3));
+    in.uv_station = static_cast<stlclo::UvCureStationPreset>(std::clamp<int>(uvStation, 0, 5));
+    in.custom_uv_mw_cm2 = customUvMw;
+    in.cure_method = static_cast<stlclo::CureMethod>(std::clamp<int>(cureMethod, 0, 3));
+    in.target_goal = static_cast<stlclo::CureTargetGoal>(std::clamp<int>(targetGoal, 0, 2));
+    in.part_geometry = static_cast<stlclo::CurePartGeometry>(std::clamp<int>(partGeom, 0, 4));
+    in.wall_thickness_mm = (readSelectedModel != JNI_FALSE) ? 0.0f : std::max(0.0f, wallMm);
+    in.chamber_temp_c = std::clamp(chamberTempC, 10.0f, 65.0f);
+    in.print_exposure_margin_pct = std::clamp(expMarginPct, -25.0f, 25.0f);
+
+    std::string model_tag = "Generic 3.0 mm Specimen";
+    const auto* target = eng().scene.resolve_support_target(eng().scene.selected_id());
+    if (target && !target->mesh.empty()) {
+        auto wb = target->world_aabb();
+        auto sz = wb.size();
+        double det3 = std::fabs(static_cast<double>(target->world_matrix().determinant_3x3()));
+        double vol_ml = (std::fabs(target->mesh.last_metrics.signed_volume_mm3) * det3) / 1000.0;
+        double area_mm2 = target->mesh.last_metrics.surface_area_mm2 * std::cbrt(det3 * det3);
+        if (vol_ml > 1e-4 && area_mm2 > 1.0) {
+            in.has_model_metrics = true;
+            in.model_volume_ml = static_cast<float>(vol_ml);
+            in.model_surface_area_mm2 = static_cast<float>(area_mm2);
+            in.model_size_mm = sz;
+            std::ostringstream ms;
+            ms << std::fixed << std::setprecision(1) << target->name
+               << " (" << sz.x << "x" << sz.y << "x" << sz.z << " mm, " << vol_ml << " mL)";
+            model_tag = ms.str();
+        }
+    }
+
+    auto r = stlclo::estimate_post_cure_time(in);
+    const char* risk_str = (r.risk_level == stlclo::CureRiskLevel::High)     ? "HIGH"
+                         : (r.risk_level == stlclo::CureRiskLevel::Moderate) ? "MODERATE" : "LOW";
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "{"
+       << "\"risk\":\"" << risk_str << "\","
+       << "\"resinName\":\"" << json_esc(r.effective_blend_summary) << "\","
+       << "\"modelTag\":\"" << json_esc(model_tag) << "\","
+       << "\"regime\":\"" << json_esc(r.inferred_regime_label) << "\","
+       << "\"recCureS\":" << r.recommended_cure_s << ","
+       << "\"recCureStr\":\"" << json_esc(stlclo::format_cure_duration(r.recommended_cure_s)) << "\","
+       << "\"safeMinStr\":\"" << json_esc(stlclo::format_cure_duration(r.safe_min_s)) << "\","
+       << "\"safeMaxStr\":\"" << json_esc(stlclo::format_cure_duration(r.safe_max_s)) << "\","
+       << "\"flipStr\":\"" << json_esc(stlclo::format_cure_duration(r.recommended_flip_interval_s)) << "\","
+       << "\"cycles\":" << r.recommended_cycles << ","
+       << "\"dryAirStr\":\"" << json_esc(stlclo::format_cure_duration(r.dry_air_cure_s)) << "\","
+       << "\"waterStr\":\"" << json_esc(stlclo::format_cure_duration(r.water_submerged_cure_s)) << "\","
+       << "\"heatedStr\":\"" << json_esc(stlclo::format_cure_duration(r.heated_chamber_cure_s)) << "\","
+       << "\"waterCompat\":" << (r.water_cure_compatible ? "true" : "false") << ","
+       << "\"optTempC\":" << r.optimal_chamber_temp_c << ","
+       << "\"effUvMw\":" << r.effective_uv_mw_cm2 << ","
+       << "\"effDoseJ\":" << r.effective_dose_j_cm2 << ","
+       << "\"effDp\":" << r.effective_dp_mm << ","
+       << "\"effThickMm\":" << r.effective_thickness_mm << ","
+       << "\"psi\":" << r.surface_complexity_psi << ","
+       << "\"shadowMult\":" << r.geometry_shadow_factor << ","
+       << "\"yellowPct\":" << std::clamp(r.yellowing_risk_index * 100.0f, 0.0f, 100.0f) << ","
+       << "\"advice\":\"" << json_esc(r.advice) << "\","
+       << "\"curve\":[";
+    for (int i = 0; i < 8; ++i) {
+        if (i > 0) ss << ",";
+        ss << "{\"w\":" << stlclo::PostCureEstimate::kCurveThicknessMm[i]
+           << ",\"min\":" << (r.curve_cure_s[i] / 60.0f)
+           << ",\"j\":" << r.curve_dose_j_cm2[i] << "}";
+    }
+    ss << "]}";
+    return env->NewStringUTF(ss.str().c_str());
 }
 
 JNIEXPORT jstring JNICALL Java_com_stlclo_android_NativeEngine_nativeGetStatusSummary(JNIEnv* env, jclass) {

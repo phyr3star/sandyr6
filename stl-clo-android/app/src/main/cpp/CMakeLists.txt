@@ -45,6 +45,8 @@ add_library(stlclo_android_core STATIC
     core/slicer_cxdlpv4.cpp
     core/structural_calc.hpp
     core/structural_calc.cpp
+    core/cure_calc.hpp
+    core/cure_calc.cpp
     core/scene.hpp
     core/scene.cpp
 )

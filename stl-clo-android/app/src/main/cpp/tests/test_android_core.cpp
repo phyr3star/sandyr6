@@ -1,4 +1,5 @@
 #include "core/csg.hpp"
+#include "core/cure_calc.hpp"
 #include "core/memory_budget.hpp"
 #include "core/mesh_ops.hpp"
 #include "core/neon_math.hpp"
@@ -140,6 +141,22 @@ int main() {
     sb.load_duration = LoadDuration::SustainedStaticCreep;
     auto sbres = evaluate_structural_capacity(sb);
     CHECK(sbres.combined_derating_factor < 0.70f && sbres.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+
+    // Post-Cure Time Engine (NEON curve + Creality blend + Water-Submerged vs Dry Air + Water-Washable hazard)
+    PostCureInput pc_dry, pc_water, pc_ww;
+    pc_dry.resin_blend = eb.resin_blend;
+    pc_dry.wall_thickness_mm = 3.0f;
+    pc_water = pc_dry;
+    pc_water.cure_method = CureMethod::WaterSubmerged;
+    auto pc_r1 = estimate_post_cure_time(pc_dry);
+    auto pc_r2 = estimate_post_cure_time(pc_water);
+    CHECK(pc_r1.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+    CHECK(pc_r2.recommended_cure_s < pc_r1.recommended_cure_s);
+    CHECK(pc_r1.curve_cure_s[7] > pc_r1.curve_cure_s[0]);
+    pc_ww.creality_preset = CrealityResinPreset::CrealityWaterWashable;
+    pc_ww.cure_method = CureMethod::WaterSubmerged;
+    auto pc_r3 = estimate_post_cure_time(pc_ww);
+    CHECK(!pc_r3.water_cure_compatible && pc_r3.risk_level == CureRiskLevel::High);
 
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;

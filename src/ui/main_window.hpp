@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/csg.hpp"
+#include "core/cure_calc.hpp"
 #include "core/obj_io.hpp"
 #include "core/scene.hpp"
 #include "core/slicer_cxdlpv4.hpp"
@@ -129,6 +130,10 @@ private slots:
     void on_str_read_from_selected();
     void on_str_set_recommended_thickness();
     void on_str_apply_wall_to_hollow();
+    void update_post_cure_estimate();
+    void on_cure_station_changed(int idx);
+    void on_cure_resin_type_changed(int idx);
+    void on_cure_read_from_selected();
     void on_transform_spin_edited();
     void on_size_mm_spin_edited();
     void on_outliner_selection_changed();
@@ -308,6 +313,24 @@ private:
     QLabel* str_headline_label_ = nullptr;
     QLabel* str_detail_label_ = nullptr;
     StructuralCalcResult last_struct_res_{};
+
+    // Post-Cure Time Engine tab widgets (4th tab in Resin & Engineering Lab)
+    QComboBox* cure_creality_preset_combo_ = nullptr;
+    QCheckBox* cure_use_blend_cb_ = nullptr;
+    QComboBox* cure_resin_combo_ = nullptr;
+    QComboBox* cure_pigment_combo_ = nullptr;
+    QComboBox* cure_station_combo_ = nullptr;
+    QDoubleSpinBox* cure_uv_mw_spin_ = nullptr;
+    QComboBox* cure_method_combo_ = nullptr;
+    QComboBox* cure_goal_combo_ = nullptr;
+    QComboBox* cure_geom_combo_ = nullptr;
+    QDoubleSpinBox* cure_wall_spin_ = nullptr;
+    QDoubleSpinBox* cure_temp_spin_ = nullptr;
+    QSpinBox* cure_exp_margin_spin_ = nullptr;
+    QLabel* cure_risk_badge_ = nullptr;
+    QLabel* cure_headline_label_ = nullptr;
+    QLabel* cure_detail_label_ = nullptr;
+    PostCureEstimate last_cure_est_{};
 
     // Diagnostics & hardware widgets
     QLabel* diag_summary_label_ = nullptr;

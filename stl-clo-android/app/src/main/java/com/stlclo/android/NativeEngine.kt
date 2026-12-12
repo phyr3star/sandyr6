@@ -134,5 +134,16 @@ object NativeEngine {
     @JvmStatic external fun nativeEvaluateStructuralStrength(
         resinType: Int, shapeType: Int, loadMode: Int, wallMm: Float, targetKg: Float
     ): String
+    @JvmStatic external fun nativeEstimatePostCureTimeV2Json(
+        crealityPreset: Int, resinType: Int,
+        blendEnabled: Boolean,
+        b1Preset: Int, b1Pct: Float,
+        b2Preset: Int, b2Pct: Float,
+        b3Preset: Int, b3Pct: Float,
+        pigment: Int, uvStation: Int, customUvMw: Float,
+        cureMethod: Int, targetGoal: Int, partGeom: Int,
+        wallMm: Float, chamberTempC: Float, expMarginPct: Float,
+        readSelectedModel: Boolean
+    ): String
     @JvmStatic external fun nativeGetStatusSummary(): String
 }

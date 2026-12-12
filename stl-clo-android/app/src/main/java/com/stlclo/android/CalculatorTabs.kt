@@ -617,14 +617,172 @@ class StrengthTabController(
     }
 }
 
+class CureTimeTabController(
+    private val ctx: Context,
+    private val onRunAsync: (() -> String) -> Unit,
+    private val getActiveBlend: () -> ResinBlendSnapshot
+) {
+    private val crealitySp = UiKit.makeSpinner(ctx, UiKit.CREALITY_PRESETS_WITH_GENERIC, 1)
+    private val useMixCb = UiKit.makeCheck(ctx, "Use Active Blend from Anti-Snap Tab", false)
+    private val resinSp = UiKit.makeSpinner(ctx, UiKit.RESIN_NAMES, 0)
+    private val pigmentSp = UiKit.makeSpinner(ctx, UiKit.PIGMENT_NAMES, 2)
+    private val stationSp = UiKit.makeSpinner(ctx, UiKit.CURE_STATIONS, 0)
+    private val uvMwEd = UiKit.makeNumEdit(ctx, "22.0")
+    private val methodSp = UiKit.makeSpinner(ctx, UiKit.CURE_METHODS, 0)
+    private val goalSp = UiKit.makeSpinner(ctx, UiKit.CURE_GOALS, 0)
+    private val geomSp = UiKit.makeSpinner(ctx, UiKit.CURE_GEOMETRIES, 0)
+    private val wallEd = UiKit.makeNumEdit(ctx, "0.0", "0 = Auto")
+    private val tempEd = UiKit.makeNumEdit(ctx, "24", decimal = false)
+    private val expMarginEd = UiKit.makeNumEdit(ctx, "0", decimal = false)
+
+    private val statusBanner = TextView(ctx).apply {
+        text = "Tap Calculate Average Cure Time"
+        textSize = 12.5f
+        setTypeface(null, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setPadding(UiKit.dp(ctx, 8), UiKit.dp(ctx, 6), UiKit.dp(ctx, 8), UiKit.dp(ctx, 6))
+        background = UiKit.roundBg(ctx, "#2C3340")
+        setTextColor(Color.WHITE)
+    }
+    private val resultBox = UiKit.makeResultBox(
+        ctx,
+        "Computes average 405 nm post-cure time, safe window before yellowing/cracking, Dry vs. Water-Submerged cure comparison, and 8-point NEON thickness curve."
+    )
+
+    fun buildView(): View {
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        stationSp.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                val defaults = floatArrayOf(22.0f, 14.0f, 8.0f, 4.5f, 3.5f)
+                if (pos in defaults.indices) {
+                    uvMwEd.setText(String.format(Locale.US, "%.1f", defaults[pos]))
+                }
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+
+        val card = UiKit.makeCard(ctx, "Average Post-Cure Time Engine (NEON + 3D Model Metrics)")
+        card.addView(UiKit.makeLabeled(ctx, "Creality Resin Preset", crealitySp))
+        card.addView(useMixCb)
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Generic Resin", resinSp),
+            UiKit.makeLabeled(ctx, "Pigment / Color", pigmentSp)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "UV Cure Source", stationSp),
+            UiKit.makeLabeled(ctx, "UV (mW/cm²)", uvMwEd)
+        ))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Cure Method", methodSp),
+            UiKit.makeLabeled(ctx, "Target Goal", goalSp)
+        ))
+        card.addView(UiKit.makeLabeled(ctx, "Part Geometry Regime", geomSp))
+        card.addView(UiKit.makeRow(ctx, 4,
+            UiKit.makeLabeled(ctx, "Wall mm (0=Auto)", wallEd),
+            UiKit.makeLabeled(ctx, "Chamber (°C)", tempEd),
+            UiKit.makeLabeled(ctx, "Exp Margin %", expMarginEd)
+        ))
+        card.addView(UiKit.makeRow(ctx, 6,
+            UiKit.makeBtn(ctx, "Auto-Read Model", "#2C5B7C") { evaluate(true) },
+            UiKit.makeBtn(ctx, "Calculate Cure Time", "#2B7A4B") { evaluate(false) }
+        ))
+        card.addView(statusBanner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        card.addView(resultBox, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = UiKit.dp(ctx, 6) })
+        col.addView(card)
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun evaluate(readSelected: Boolean) {
+        val snap = getActiveBlend()
+        val cIdx = crealitySp.selectedItemPosition
+        val rIdx = resinSp.selectedItemPosition
+        val useBlend = useMixCb.isChecked || snap.blendEnabled
+        val pIdx = pigmentSp.selectedItemPosition
+        val stIdx = stationSp.selectedItemPosition
+        val uvMw = uvMwEd.text.toString().toFloatOrNull() ?: 22.0f
+        val mIdx = methodSp.selectedItemPosition
+        val gIdx = goalSp.selectedItemPosition
+        val geomIdx = if (readSelected) 0 else geomSp.selectedItemPosition
+        val wallMm = if (readSelected) 0.0f else (wallEd.text.toString().toFloatOrNull() ?: 0.0f)
+        val tempC = tempEd.text.toString().toFloatOrNull() ?: 24.0f
+        val expM = expMarginEd.text.toString().toFloatOrNull() ?: 0.0f
+
+        onRunAsync {
+            val j = JSONObject(
+                NativeEngine.nativeEstimatePostCureTimeV2Json(
+                    cIdx, rIdx, useBlend,
+                    snap.b1Preset, snap.b1Pct, snap.b2Preset, snap.b2Pct, snap.b3Preset, snap.b3Pct,
+                    pIdx, stIdx, uvMw, mIdx, gIdx, geomIdx, wallMm, tempC, expM, readSelected
+                )
+            )
+            val risk = j.optString("risk", "LOW")
+            val recStr = j.optString("recCureStr", "--")
+            val waterLine = if (j.optBoolean("waterCompat", true)) j.optString("waterStr") else "INCOMPATIBLE (Water-Washable cracks!)"
+            val cycles = j.optInt("cycles", 1)
+            val cycleLine = if (cycles > 1) "$cycles cycles x ${j.optString("flipStr")} (cool 2 min between)"
+                            else "Flip / Rotate every ${j.optString("flipStr")}"
+            val curveArr = j.optJSONArray("curve")
+            val curveText = buildString {
+                if (curveArr != null) {
+                    append("\n8-Point NEON Thickness -> Cure Time Curve:\n")
+                    for (i in 0 until curveArr.length()) {
+                        val pt = curveArr.getJSONObject(i)
+                        append(String.format(Locale.US, " %4.1fmm: %4.1f min (%4.1f J)", pt.optDouble("w"), pt.optDouble("min"), pt.optDouble("j")))
+                        if (i % 2 == 1) append("\n")
+                    }
+                }
+            }
+            val txt = String.format(
+                Locale.US,
+                "Resin: %s\nModel: %s\n" +
+                "Regime: %s | Eff. Thick: %.1f mm | Psi %.2f (Shadow %.2fx)\n" +
+                "UV: %.1f mW/cm² | Dose: %.2f J/cm² | Dp: %.3f mm | Yellowing: %.0f%%\n" +
+                "Safe Window: %s – %s\nSchedule: %s\n" +
+                "Dry Air: %s\nWater-Submerged: %s\nHeated (%.0f°C): %s\n%s%s",
+                j.optString("resinName"), j.optString("modelTag"),
+                j.optString("regime"), j.optDouble("effThickMm"), j.optDouble("psi"), j.optDouble("shadowMult"),
+                j.optDouble("effUvMw"), j.optDouble("effDoseJ"), j.optDouble("effDp"), j.optDouble("yellowPct"),
+                j.optString("safeMinStr"), j.optString("safeMaxStr"), cycleLine,
+                j.optString("dryAirStr"), waterLine, j.optDouble("optTempC"), j.optString("heatedStr"),
+                j.optString("advice"), curveText
+            )
+            statusBanner.post {
+                val (bg, fg) = when (risk) {
+                    "LOW" -> "#1E5631" to "#B9F6CA"
+                    "MODERATE" -> "#6B4B18" to "#FFE082"
+                    else -> "#7A1F1F" to "#FFCDD2"
+                }
+                statusBanner.background = UiKit.roundBg(ctx, bg)
+                statusBanner.setTextColor(Color.parseColor(fg))
+                statusBanner.text = "AVG CURE: $recStr ($risk RISK)"
+                resultBox.text = txt
+                if (readSelected) {
+                    wallEd.setText("0.0")
+                    geomSp.setSelection(0)
+                }
+            }
+            "Post-Cure: $recStr ($risk risk)"
+        }
+    }
+}
+
 class ResinLabTabController(
     private val ctx: Context,
     private val antiSnapView: View,
     private val exposureView: View,
-    private val strengthView: View
+    private val strengthView: View,
+    private val postCureView: View
 ) {
     private val subBtns = ArrayList<Button>()
-    private val subViews = listOf(antiSnapView, exposureView, strengthView)
+    private val subViews = listOf(antiSnapView, exposureView, strengthView, postCureView)
 
     fun buildView(): View {
         val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -632,7 +790,7 @@ class ResinLabTabController(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, UiKit.dp(ctx, 2), 0, UiKit.dp(ctx, 4))
         }
-        val labels = listOf("Anti-Snap", "Exposure Time", "Strength")
+        val labels = listOf("Anti-Snap", "Exposure", "Strength", "Post-Cure")
         labels.forEachIndexed { idx, lbl ->
             val b = UiKit.makeBtn(ctx, lbl, "#232A35") { selectSub(idx) }
             subBtns.add(b)

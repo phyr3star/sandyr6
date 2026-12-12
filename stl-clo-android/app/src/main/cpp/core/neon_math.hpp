@@ -233,4 +233,15 @@ void neon_eval_structural_load_curve(const float* thicknesses_mm,
                                      float k_buck,
                                      float inv_safety_factor);
 
+void neon_eval_post_cure_curve(const float* thicknesses_mm,
+                               float* out_cure_seconds,
+                               float* out_dose_j_cm2,
+                               std::size_t count,
+                               float base_cure_s,
+                               float c0,
+                               float c1,
+                               float c2,
+                               float w_sat,
+                               float uv_mw_cm2);
+
 } // namespace stlclo

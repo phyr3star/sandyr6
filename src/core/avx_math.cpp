@@ -1153,4 +1153,65 @@ void avx_eval_structural_load_curve(const float* thicknesses_mm,
 #endif
 }
 
+void avx_eval_post_cure_curve(const float* thicknesses_mm,
+                              float* out_cure_seconds,
+                              float* out_dose_j_cm2,
+                              std::size_t count,
+                              float base_cure_s,
+                              float c0,
+                              float c1,
+                              float c2,
+                              float w_sat,
+                              float uv_mw_cm2)
+{
+    if (count == 0 || !thicknesses_mm || !out_cure_seconds || !out_dose_j_cm2) return;
+    const float safe_base = std::max(5.0f, base_cure_s);
+    const float safe_wsat = std::max(0.25f, w_sat);
+    const float safe_uv   = std::max(0.1f, uv_mw_cm2);
+    const float norm_3mm  = std::max(0.1f, c0 + c1 + c2 * (3.0f / (3.0f + safe_wsat)));
+    const float unit_s    = safe_base / norm_3mm;
+    const float inv_3     = 1.0f / 3.0f;
+    const float mw_to_j   = safe_uv * 0.001f;
+
+#if defined(__AVX__)
+    // Pure Sandy Bridge AVX 1.0 8-wide float kernel (ZERO AVX2, ZERO FMA)
+    const std::size_t simd_end = count & ~std::size_t(7);
+    const __m256 vmin_w  = _mm256_set1_ps(0.25f);
+    const __m256 vmin_s  = _mm256_set1_ps(15.0f);
+    const __m256 vinv3   = _mm256_set1_ps(inv_3);
+    const __m256 vc0     = _mm256_set1_ps(c0);
+    const __m256 vc1     = _mm256_set1_ps(c1);
+    const __m256 vc2     = _mm256_set1_ps(c2);
+    const __m256 vwsat   = _mm256_set1_ps(safe_wsat);
+    const __m256 vunit   = _mm256_set1_ps(unit_s);
+    const __m256 vmw_j   = _mm256_set1_ps(mw_to_j);
+
+    for (std::size_t i = 0; i < simd_end; i += 8) {
+        __m256 w = _mm256_max_ps(vmin_w, _mm256_loadu_ps(thicknesses_mm + i));
+        __m256 sq = _mm256_sqrt_ps(_mm256_mul_ps(w, vinv3));
+        __m256 sat = _mm256_div_ps(w, _mm256_add_ps(w, vwsat));
+        __m256 scale = _mm256_add_ps(vc0, _mm256_add_ps(_mm256_mul_ps(vc1, sq), _mm256_mul_ps(vc2, sat)));
+        __m256 cure_s = _mm256_max_ps(vmin_s, _mm256_mul_ps(vunit, scale));
+        __m256 dose_j = _mm256_mul_ps(cure_s, vmw_j);
+        _mm256_storeu_ps(out_cure_seconds + i, cure_s);
+        _mm256_storeu_ps(out_dose_j_cm2 + i, dose_j);
+    }
+    for (std::size_t i = simd_end; i < count; ++i) {
+        float w = std::max(0.25f, thicknesses_mm[i]);
+        float scale = c0 + c1 * std::sqrt(w * inv_3) + c2 * (w / (w + safe_wsat));
+        float cure_s = std::max(15.0f, unit_s * scale);
+        out_cure_seconds[i] = cure_s;
+        out_dose_j_cm2[i]   = cure_s * mw_to_j;
+    }
+#else
+    for (std::size_t i = 0; i < count; ++i) {
+        float w = std::max(0.25f, thicknesses_mm[i]);
+        float scale = c0 + c1 * std::sqrt(w * inv_3) + c2 * (w / (w + safe_wsat));
+        float cure_s = std::max(15.0f, unit_s * scale);
+        out_cure_seconds[i] = cure_s;
+        out_dose_j_cm2[i]   = cure_s * mw_to_j;
+    }
+#endif
+}
+
 } // namespace stlclo

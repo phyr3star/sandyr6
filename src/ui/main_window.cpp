@@ -1191,11 +1191,13 @@ void MainWindow::setup_docks() {
             update_support_thickness_estimate();
             update_exposure_estimate();
             update_structural_estimate();
+            update_post_cure_estimate();
         });
         connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
             update_support_thickness_estimate();
             update_exposure_estimate();
             update_structural_estimate();
+            update_post_cure_estimate();
         });
     };
     make_blend_row(sup_blend1_combo_, sup_blend1_pct_, 2, 30);
@@ -1214,6 +1216,7 @@ void MainWindow::setup_docks() {
             update_support_thickness_estimate();
             update_exposure_estimate();
             update_structural_estimate();
+            update_post_cure_estimate();
         });
         qmix_row->addWidget(b);
     };
@@ -1607,9 +1610,158 @@ void MainWindow::setup_docks() {
     lab_str_row->addWidget(str_res_box, 1);
     lab_str_scroll->setWidget(lab_str_w);
 
+    // --- ENGINEERING LAB TAB 4: Average Post-Cure Time Engine (AVX 1.0) ---
+    auto* lab_cure_scroll = new QScrollArea();
+    lab_cure_scroll->setWidgetResizable(true);
+    auto* lab_cure_w = new QWidget();
+    auto* lab_cure_row = new QHBoxLayout(lab_cure_w);
+    lab_cure_row->setSpacing(10);
+
+    auto* cure_in_box = new QGroupBox("Post-Cure Inputs — Material, UV Source & Model");
+    auto* cure_form = new QFormLayout(cure_in_box);
+
+    cure_creality_preset_combo_ = new QComboBox();
+    cure_creality_preset_combo_->addItems(kCrealityWithGeneric);
+    cure_creality_preset_combo_->setCurrentIndex(static_cast<int>(CrealityResinPreset::CrealityStandard));
+
+    cure_use_blend_cb_ = new QCheckBox("Use Active Custom Resin Mix (% Blend)");
+    cure_use_blend_cb_->setChecked(false);
+
+    cure_resin_combo_ = new QComboBox();
+    cure_resin_combo_->addItems(kGenericResinItems);
+    cure_resin_combo_->setEnabled(false);
+
+    cure_pigment_combo_ = new QComboBox();
+    cure_pigment_combo_->addItems({
+        "Clear / Translucent (Fast, High Yellowing)",
+        "Light / White / Skin",
+        "Standard Gray / Colored (Baseline)",
+        "Dark / Black / Opaque (+28% Cure Time)"
+    });
+    cure_pigment_combo_->setCurrentIndex(2);
+
+    cure_station_combo_ = new QComboBox();
+    cure_station_combo_->addItems({
+        "Creality UW-02 / UW-03 (22 mW/cm²)",
+        "Standard 405nm Station (14 mW/cm²)",
+        "Compact / Budget UV Box (8 mW/cm²)",
+        "DIY 405nm LED Lamp (4.5 mW/cm²)",
+        "Direct Sunlight (~3.5 mW/cm²)",
+        "Custom UV Irradiance"
+    });
+
+    cure_uv_mw_spin_ = make_spin(0.5, 150.0, 1.0, 1, " mW/cm²");
+    cure_uv_mw_spin_->setValue(22.0);
+    auto* cure_uv_row = new QHBoxLayout();
+    cure_uv_row->setSpacing(4);
+    cure_uv_row->addWidget(cure_station_combo_, 2);
+    cure_uv_row->addWidget(cure_uv_mw_spin_, 1);
+
+    cure_method_combo_ = new QComboBox();
+    cure_method_combo_->addItems({
+        "Dry Air (Rotating Turntable)",
+        "Submerged in Water (O2-Free, Faster & Tack-Free)",
+        "Heated UV Chamber (45–60 C, Max Crosslink)",
+        "Stationary Lamp / Manual Flip (+28% Time)"
+    });
+
+    cure_goal_combo_ = new QComboBox();
+    cure_goal_combo_->addItems({
+        "Balanced Everyday Cure (1.0x)",
+        "Max Mechanical Strength (1.35x)",
+        "Low-Yellowing / Clear Cosmetic (0.78x)"
+    });
+
+    cure_geom_combo_ = new QComboBox();
+    cure_geom_combo_->addItems({
+        "Auto (From Selected 3D Model)",
+        "Solid Part",
+        "Hollow (With Drain Holes — Needs Interior UV)",
+        "Thin-Walled / Miniature (< 2 mm)",
+        "Thick Structural (> 8 mm, Staged Cycles)"
+    });
+
+    cure_wall_spin_ = make_spin(0.0, 30.0, 0.5, 1, " mm");
+    cure_wall_spin_->setSpecialValueText("Auto (Model)");
+    cure_wall_spin_->setValue(0.0);
+    cure_wall_spin_->setToolTip("0.0 = Auto-compute characteristic thickness (2*V/A) from selected 3D model");
+
+    cure_temp_spin_ = make_spin(10.0, 65.0, 1.0, 0, " C");
+    cure_temp_spin_->setValue(24.0);
+
+    cure_exp_margin_spin_ = new QSpinBox();
+    cure_exp_margin_spin_->setRange(-25, 25);
+    cure_exp_margin_spin_->setSingleStep(5);
+    cure_exp_margin_spin_->setSuffix(" %");
+    cure_exp_margin_spin_->setValue(0);
+    cure_exp_margin_spin_->setToolTip("Green-state print exposure margin (-% under-exposed needs longer cure)");
+
+    auto* cure_wt_row = new QHBoxLayout();
+    cure_wt_row->setSpacing(4);
+    cure_wt_row->addWidget(cure_wall_spin_, 1);
+    cure_wt_row->addWidget(cure_temp_spin_, 1);
+    cure_wt_row->addWidget(cure_exp_margin_spin_, 1);
+
+    auto* b_cure_read = new QPushButton("Auto-Read Selected 3D Model");
+    b_cure_read->setStyleSheet("background-color: #2f5d8c; font-weight: bold; padding: 5px;");
+    connect(b_cure_read, &QPushButton::clicked, this, &MainWindow::on_cure_read_from_selected);
+
+    connect(cure_creality_preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        sync_creality_preset_across_tabs(idx);
+    });
+    connect(cure_use_blend_cb_, &QCheckBox::toggled, this, [this](bool on) {
+        sync_blend_enabled_across_tabs(on);
+    });
+    connect(cure_resin_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::on_cure_resin_type_changed);
+    connect(cure_station_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::on_cure_station_changed);
+    for (auto* cb : {cure_pigment_combo_, cure_method_combo_, cure_goal_combo_, cure_geom_combo_}) {
+        connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, &MainWindow::update_post_cure_estimate);
+    }
+    for (auto* sp : {cure_uv_mw_spin_, cure_wall_spin_, cure_temp_spin_}) {
+        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, &MainWindow::update_post_cure_estimate);
+    }
+    connect(cure_exp_margin_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &MainWindow::update_post_cure_estimate);
+
+    cure_form->addRow("Creality Resin:", cure_creality_preset_combo_);
+    cure_form->addRow(cure_use_blend_cb_);
+    cure_form->addRow("Generic Type:", cure_resin_combo_);
+    cure_form->addRow("Pigment / Color:", cure_pigment_combo_);
+    cure_form->addRow("UV Cure Source:", cure_uv_row);
+    cure_form->addRow("Cure Method:", cure_method_combo_);
+    cure_form->addRow("Target Goal:", cure_goal_combo_);
+    cure_form->addRow("Part Geometry:", cure_geom_combo_);
+    cure_form->addRow("Wall / Temp / Exp:", cure_wt_row);
+    cure_form->addRow(b_cure_read);
+
+    auto* cure_res_box = new QGroupBox("Average Post-Cure Time Breakdown (AVX 1.0)");
+    auto* cure_res_v = new QVBoxLayout(cure_res_box);
+    cure_risk_badge_ = new QLabel("POST-CURE WINDOW: OPTIMAL");
+    cure_risk_badge_->setAlignment(Qt::AlignCenter);
+    cure_risk_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
+    cure_headline_label_ = new QLabel("Average Post-Cure Time: --");
+    cure_headline_label_->setAlignment(Qt::AlignCenter);
+    cure_headline_label_->setWordWrap(true);
+    cure_headline_label_->setStyleSheet("background: #232b38; color: #8ec5fc; padding: 7px; border-radius: 4px; font-size: 13px; font-weight: bold;");
+    cure_detail_label_ = new QLabel();
+    cure_detail_label_->setWordWrap(true);
+    cure_detail_label_->setStyleSheet("background: #171d26; color: #cde2f7; padding: 8px; border-radius: 4px;");
+    cure_res_v->addWidget(cure_risk_badge_);
+    cure_res_v->addWidget(cure_headline_label_);
+    cure_res_v->addWidget(cure_detail_label_, 1);
+
+    lab_cure_row->addWidget(cure_in_box, 1);
+    lab_cure_row->addWidget(cure_res_box, 1);
+    lab_cure_scroll->setWidget(lab_cure_w);
+
     eng_lab_tabs_->addTab(lab_anti_scroll, "Anti-Snap");
     eng_lab_tabs_->addTab(lab_exp_scroll,  "Exposure Time");
     eng_lab_tabs_->addTab(lab_str_scroll,  "Strength");
+    eng_lab_tabs_->addTab(lab_cure_scroll, "Post-Cure");
 
     eng_lab_dock_->setWidget(eng_lab_tabs_);
     eng_lab_dock_->setMinimumHeight(230);
@@ -3697,6 +3849,7 @@ void MainWindow::update_print_estimate() {
     update_exposure_estimate();
     update_support_thickness_estimate();
     update_structural_estimate();
+    update_post_cure_estimate();
 }
 
 void MainWindow::on_resin_type_changed(int idx) {
@@ -3716,6 +3869,11 @@ void MainWindow::on_resin_type_changed(int idx) {
             str_sf_spin_->setValue(get_resin_structural_profile(static_cast<ResinType>(clamped)).recommended_sf);
             str_sf_spin_->blockSignals(false);
         }
+    }
+    if (cure_resin_combo_ && cure_resin_combo_->currentIndex() != clamped) {
+        cure_resin_combo_->blockSignals(true);
+        cure_resin_combo_->setCurrentIndex(clamped);
+        cure_resin_combo_->blockSignals(false);
     }
     ResinChemistryProfile prof = get_resin_chemistry_profile(static_cast<ResinType>(clamped));
     est_density_spin_->blockSignals(true);
@@ -3747,6 +3905,11 @@ void MainWindow::on_sup_resin_type_changed(int idx) {
             str_sf_spin_->blockSignals(false);
         }
     }
+    if (cure_resin_combo_ && cure_resin_combo_->currentIndex() != clamped) {
+        cure_resin_combo_->blockSignals(true);
+        cure_resin_combo_->setCurrentIndex(clamped);
+        cure_resin_combo_->blockSignals(false);
+    }
     update_print_estimate();
 }
 
@@ -3772,7 +3935,58 @@ void MainWindow::on_str_resin_type_changed(int idx) {
         sup_resin_type_combo_->setCurrentIndex(clamped);
         sup_resin_type_combo_->blockSignals(false);
     }
+    if (cure_resin_combo_ && cure_resin_combo_->currentIndex() != clamped) {
+        cure_resin_combo_->blockSignals(true);
+        cure_resin_combo_->setCurrentIndex(clamped);
+        cure_resin_combo_->blockSignals(false);
+    }
     update_print_estimate();
+}
+
+void MainWindow::on_cure_resin_type_changed(int idx) {
+    int clamped = std::clamp(idx, 0, 8);
+    for (QComboBox* cb : {est_resin_type_combo_, sup_resin_type_combo_, str_resin_combo_}) {
+        if (cb && cb->currentIndex() != clamped) {
+            cb->blockSignals(true);
+            cb->setCurrentIndex(clamped);
+            cb->blockSignals(false);
+        }
+    }
+    if (est_density_spin_) {
+        est_density_spin_->blockSignals(true);
+        est_density_spin_->setValue(get_resin_chemistry_profile(static_cast<ResinType>(clamped)).ref_density_g_ml);
+        est_density_spin_->blockSignals(false);
+    }
+    if (str_sf_spin_) {
+        str_sf_spin_->blockSignals(true);
+        str_sf_spin_->setValue(get_resin_structural_profile(static_cast<ResinType>(clamped)).recommended_sf);
+        str_sf_spin_->blockSignals(false);
+    }
+    update_print_estimate();
+}
+
+void MainWindow::on_cure_station_changed(int idx) {
+    auto st = static_cast<UvCureStationPreset>(std::clamp(idx, 0, 5));
+    if (cure_uv_mw_spin_ && st != UvCureStationPreset::CustomIrradiance) {
+        cure_uv_mw_spin_->blockSignals(true);
+        cure_uv_mw_spin_->setValue(get_uv_station_default_irradiance_mw_cm2(st));
+        cure_uv_mw_spin_->blockSignals(false);
+    }
+    update_post_cure_estimate();
+}
+
+void MainWindow::on_cure_read_from_selected() {
+    if (cure_wall_spin_) {
+        cure_wall_spin_->blockSignals(true);
+        cure_wall_spin_->setValue(0.0); // Auto from model
+        cure_wall_spin_->blockSignals(false);
+    }
+    if (cure_geom_combo_) {
+        cure_geom_combo_->blockSignals(true);
+        cure_geom_combo_->setCurrentIndex(0); // Auto from model
+        cure_geom_combo_->blockSignals(false);
+    }
+    update_post_cure_estimate();
 }
 
 void MainWindow::on_str_load_kg_changed(double kg) {
@@ -3898,14 +4112,16 @@ std::vector<ResinBlendComponent> MainWindow::active_resin_blend() const {
 void MainWindow::sync_creality_preset_across_tabs(int preset_idx) {
     const int idx = std::clamp(preset_idx, 0, kCrealityResinPresetCount - 1);
     const bool blending = (sup_blend_enable_cb_ && sup_blend_enable_cb_->isChecked());
-    for (QComboBox* cb : {sup_creality_preset_combo_, est_creality_preset_combo_, str_creality_preset_combo_}) {
+    for (QComboBox* cb : {sup_creality_preset_combo_, est_creality_preset_combo_,
+                          str_creality_preset_combo_, cure_creality_preset_combo_}) {
         if (cb && cb->currentIndex() != idx) {
             cb->blockSignals(true);
             cb->setCurrentIndex(idx);
             cb->blockSignals(false);
         }
     }
-    for (QComboBox* gcb : {sup_resin_type_combo_, est_resin_type_combo_, str_resin_combo_}) {
+    for (QComboBox* gcb : {sup_resin_type_combo_, est_resin_type_combo_,
+                           str_resin_combo_, cure_resin_combo_}) {
         if (gcb) gcb->setEnabled(!blending && idx == 0);
     }
     if (idx > 0 && !blending) {
@@ -3925,10 +4141,12 @@ void MainWindow::sync_creality_preset_across_tabs(int preset_idx) {
     update_support_thickness_estimate();
     update_exposure_estimate();
     update_structural_estimate();
+    update_post_cure_estimate();
 }
 
 void MainWindow::sync_blend_enabled_across_tabs(bool enabled) {
-    for (QCheckBox* cb : {sup_blend_enable_cb_, est_use_blend_cb_, str_use_blend_cb_}) {
+    for (QCheckBox* cb : {sup_blend_enable_cb_, est_use_blend_cb_,
+                          str_use_blend_cb_, cure_use_blend_cb_}) {
         if (cb && cb->isChecked() != enabled) {
             cb->blockSignals(true);
             cb->setChecked(enabled);
@@ -3937,15 +4155,138 @@ void MainWindow::sync_blend_enabled_across_tabs(bool enabled) {
     }
     if (sup_blend_container_) sup_blend_container_->setVisible(enabled);
     const int p_idx = sup_creality_preset_combo_ ? sup_creality_preset_combo_->currentIndex() : 0;
-    for (QComboBox* cb : {sup_creality_preset_combo_, est_creality_preset_combo_, str_creality_preset_combo_}) {
+    for (QComboBox* cb : {sup_creality_preset_combo_, est_creality_preset_combo_,
+                          str_creality_preset_combo_, cure_creality_preset_combo_}) {
         if (cb) cb->setEnabled(!enabled);
     }
-    for (QComboBox* gcb : {sup_resin_type_combo_, est_resin_type_combo_, str_resin_combo_}) {
+    for (QComboBox* gcb : {sup_resin_type_combo_, est_resin_type_combo_,
+                           str_resin_combo_, cure_resin_combo_}) {
         if (gcb) gcb->setEnabled(!enabled && p_idx == 0);
     }
     update_support_thickness_estimate();
     update_exposure_estimate();
     update_structural_estimate();
+    update_post_cure_estimate();
+}
+
+void MainWindow::update_post_cure_estimate() {
+    if (!cure_detail_label_ || !cure_resin_combo_ || !cure_station_combo_) return;
+
+    PostCureInput in;
+    in.resin_type = static_cast<ResinType>(std::clamp(cure_resin_combo_->currentIndex(), 0, 8));
+    if (cure_creality_preset_combo_) {
+        in.creality_preset = static_cast<CrealityResinPreset>(
+            std::clamp(cure_creality_preset_combo_->currentIndex(), 0, kCrealityResinPresetCount - 1));
+    }
+    in.resin_blend = active_resin_blend();
+    if (cure_pigment_combo_) in.pigment = static_cast<ResinPigment>(std::clamp(cure_pigment_combo_->currentIndex(), 0, 3));
+    in.uv_station = static_cast<UvCureStationPreset>(std::clamp(cure_station_combo_->currentIndex(), 0, 5));
+    if (cure_uv_mw_spin_) in.custom_uv_mw_cm2 = static_cast<float>(cure_uv_mw_spin_->value());
+    if (cure_method_combo_) in.cure_method = static_cast<CureMethod>(std::clamp(cure_method_combo_->currentIndex(), 0, 3));
+    if (cure_goal_combo_) in.target_goal = static_cast<CureTargetGoal>(std::clamp(cure_goal_combo_->currentIndex(), 0, 2));
+    if (cure_geom_combo_) in.part_geometry = static_cast<CurePartGeometry>(std::clamp(cure_geom_combo_->currentIndex(), 0, 4));
+    if (cure_wall_spin_) in.wall_thickness_mm = static_cast<float>(cure_wall_spin_->value());
+    if (cure_temp_spin_) in.chamber_temp_c = static_cast<float>(cure_temp_spin_->value());
+    if (cure_exp_margin_spin_) in.print_exposure_margin_pct = static_cast<float>(cure_exp_margin_spin_->value());
+
+    QString model_tag = "Generic 3.0 mm Specimen (no model selected)";
+    const SceneObject* target = scene_.resolve_support_target(scene_.selected_id());
+    if (target && !target->mesh.empty()) {
+        AABB wb = target->world_aabb();
+        Vec3 sz = wb.size();
+        double det3 = std::fabs(static_cast<double>(target->world_matrix().determinant_3x3()));
+        double vol_ml = (std::fabs(target->mesh.last_metrics.signed_volume_mm3) * det3) / 1000.0;
+        double area_mm2 = target->mesh.last_metrics.surface_area_mm2 * std::cbrt(det3 * det3);
+        if (vol_ml > 1e-4 && area_mm2 > 1.0) {
+            in.has_model_metrics = true;
+            in.model_volume_ml = static_cast<float>(vol_ml);
+            in.model_surface_area_mm2 = static_cast<float>(area_mm2);
+            in.model_size_mm = sz;
+            model_tag = QString("%1 (%2×%3×%4 mm | %5 mL | %6 cm²)")
+                .arg(QString::fromStdString(target->name))
+                .arg(sz.x, 0, 'f', 1).arg(sz.y, 0, 'f', 1).arg(sz.z, 0, 'f', 1)
+                .arg(vol_ml, 0, 'f', 1).arg(area_mm2 / 100.0, 0, 'f', 1);
+        }
+    }
+
+    last_cure_est_ = estimate_post_cure_time(in);
+    const auto& r = last_cure_est_;
+
+    if (cure_risk_badge_) {
+        switch (r.risk_level) {
+        case CureRiskLevel::Low:
+            cure_risk_badge_->setText(QString("OPTIMAL CURE WINDOW — %1")
+                .arg(QString::fromStdString(format_cure_duration(r.recommended_cure_s))));
+            cure_risk_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #1e5631; color: #b9f6ca; font-weight: bold;");
+            break;
+        case CureRiskLevel::Moderate:
+            cure_risk_badge_->setText(QString("WATCH YELLOWING / GEOMETRY — %1")
+                .arg(QString::fromStdString(format_cure_duration(r.recommended_cure_s))));
+            cure_risk_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #6b4b18; color: #ffe082; font-weight: bold;");
+            break;
+        case CureRiskLevel::High:
+            cure_risk_badge_->setText("HIGH CRACK / SOAK / OVER-CURE HAZARD — READ NOTE");
+            cure_risk_badge_->setStyleSheet("padding: 6px; border-radius: 4px; background: #7a1f1f; color: #ffcdd2; font-weight: bold;");
+            break;
+        }
+    }
+
+    if (cure_headline_label_) {
+        QString cycle_str = (r.recommended_cycles > 1)
+            ? QString("%1 cycles × %2 (cool 2 min between)")
+                .arg(r.recommended_cycles)
+                .arg(QString::fromStdString(format_cure_duration(r.recommended_flip_interval_s)))
+            : QString("Flip / Rotate every %1")
+                .arg(QString::fromStdString(format_cure_duration(r.recommended_flip_interval_s)));
+        cure_headline_label_->setText(QString(
+            "Average Cure Time: %1\n"
+            "Safe Window: %2  –  %3  |  %4")
+            .arg(QString::fromStdString(format_cure_duration(r.recommended_cure_s)))
+            .arg(QString::fromStdString(format_cure_duration(r.safe_min_s)))
+            .arg(QString::fromStdString(format_cure_duration(r.safe_max_s)))
+            .arg(cycle_str));
+    }
+
+    QString water_cmp = r.water_cure_compatible
+        ? QString::fromStdString(format_cure_duration(r.water_submerged_cure_s))
+        : "NOT COMPATIBLE (Water-Washable cracks!)";
+
+    cure_detail_label_->setText(QString(
+        "Resin: %1\n"
+        "Model: %2\n"
+        "Regime: %3 | Eff. Thickness: %4 mm | Complexity Ψ: %5 (Shadow %6x)\n"
+        "UV: %7 mW/cm² | Target Dose: %8 J/cm² | Eff. Dp: %9 mm | Yellowing Risk: %10%\n"
+        "\nMethod Comparison:\n"
+        "  Dry Air (Turntable):  %11\n"
+        "  Water-Submerged:      %12\n"
+        "  Heated Chamber (%13 C): %14\n"
+        "\nAVX Cure Curve vs. Thickness (mm -> min):\n"
+        "  1mm: %15m | 2mm: %16m | 3mm: %17m | 4mm: %18m\n"
+        "  6mm: %19m | 8mm: %20m | 10mm: %21m | 15mm: %22m\n"
+        "\nNote: %23")
+        .arg(QString::fromStdString(r.effective_blend_summary))
+        .arg(model_tag)
+        .arg(QString::fromStdString(r.inferred_regime_label))
+        .arg(r.effective_thickness_mm, 0, 'f', 1)
+        .arg(r.surface_complexity_psi, 0, 'f', 2)
+        .arg(r.geometry_shadow_factor, 0, 'f', 2)
+        .arg(r.effective_uv_mw_cm2, 0, 'f', 1)
+        .arg(r.effective_dose_j_cm2, 0, 'f', 2)
+        .arg(r.effective_dp_mm, 0, 'f', 3)
+        .arg(std::clamp(r.yellowing_risk_index * 100.0f, 0.0f, 100.0f), 0, 'f', 0)
+        .arg(QString::fromStdString(format_cure_duration(r.dry_air_cure_s)))
+        .arg(water_cmp)
+        .arg(r.optimal_chamber_temp_c, 0, 'f', 0)
+        .arg(QString::fromStdString(format_cure_duration(r.heated_chamber_cure_s)))
+        .arg(r.curve_cure_s[0] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[1] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[2] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[3] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[4] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[5] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[6] / 60.0f, 0, 'f', 1)
+        .arg(r.curve_cure_s[7] / 60.0f, 0, 'f', 1)
+        .arg(QString::fromStdString(r.advice)));
 }
 
 void MainWindow::update_structural_estimate() {

@@ -1,5 +1,6 @@
 #include "core/avx_math.hpp"
 #include "core/csg.hpp"
+#include "core/cure_calc.hpp"
 #include "core/memory_budget.hpp"
 #include "core/mesh.hpp"
 #include "core/mesh_ops.hpp"
@@ -1582,6 +1583,135 @@ void test_structural_thickness_and_load_capacity() {
               << "kg, 50C=" << evaluate_structural_capacity(sc_hot).safe_bending_kg << "kg)\n";
 }
 
+void test_post_cure_time_engine() {
+    // 1. Verify 8-wide AVX 1.0 post-cure curve kernel matches scalar exact formula within 1e-4
+    alignas(32) float ws[11] = {0.8f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f, 10.0f, 12.0f, 15.0f, 20.0f};
+    alignas(32) float avx_s[11] = {};
+    alignas(32) float avx_j[11] = {};
+    const float base_s = 240.0f, c0 = 0.32f, c1 = 0.44f, c2 = 0.24f, w_sat = 2.6f, uv = 22.0f;
+    avx_eval_post_cure_curve(ws, avx_s, avx_j, 11, base_s, c0, c1, c2, w_sat, uv);
+    const float norm_3 = c0 + c1 + c2 * (3.0f / (3.0f + w_sat));
+    for (int i = 0; i < 11; ++i) {
+        float w = std::max(0.25f, ws[i]);
+        float ref_s = std::max(15.0f, (base_s / norm_3) * (c0 + c1 * std::sqrt(w / 3.0f) + c2 * (w / (w + w_sat))));
+        float ref_j = ref_s * uv * 0.001f;
+        CHECK(std::fabs(avx_s[i] - ref_s) / ref_s < 1e-4f);
+        CHECK(std::fabs(avx_j[i] - ref_j) / ref_j < 1e-4f);
+    }
+
+    // 2. Creality resin ordering @ UW-02/03 (22 mW/cm^2), 3 mm wall: Fast < WaterWash < PLA < Standard < ABS-Like 2.0 < Tough < Flexible
+    auto eval_cr = [](CrealityResinPreset p) {
+        PostCureInput in;
+        in.creality_preset = p;
+        in.uv_station = UvCureStationPreset::CrealityUw02Uw03;
+        in.custom_uv_mw_cm2 = 22.0f;
+        in.wall_thickness_mm = 3.0f;
+        return estimate_post_cure_time(in);
+    };
+    auto r_fast  = eval_cr(CrealityResinPreset::CrealityFast);
+    auto r_ww    = eval_cr(CrealityResinPreset::CrealityWaterWashable);
+    auto r_pla   = eval_cr(CrealityResinPreset::CrealityPlantBasedPla);
+    auto r_std   = eval_cr(CrealityResinPreset::CrealityStandard);
+    auto r_abs2  = eval_cr(CrealityResinPreset::CrealityAbsLike2);
+    auto r_tough = eval_cr(CrealityResinPreset::CrealityToughRigid);
+    auto r_flex  = eval_cr(CrealityResinPreset::CrealityFlexible);
+
+    CHECK(r_fast.recommended_cure_s < r_ww.recommended_cure_s);
+    CHECK(r_ww.recommended_cure_s   < r_pla.recommended_cure_s);
+    CHECK(r_pla.recommended_cure_s  < r_std.recommended_cure_s);
+    CHECK(r_std.recommended_cure_s  < r_abs2.recommended_cure_s);
+    CHECK(r_abs2.recommended_cure_s < r_tough.recommended_cure_s);
+    CHECK(r_tough.recommended_cure_s < r_flex.recommended_cure_s);
+
+    // Monotonic 8-point thickness curve
+    for (std::size_t i = 1; i < 8; ++i) {
+        CHECK(r_std.curve_cure_s[i] > r_std.curve_cure_s[i - 1]);
+        CHECK(r_std.curve_dose_j_cm2[i] > r_std.curve_dose_j_cm2[i - 1]);
+    }
+    CHECK(r_std.safe_min_s < r_std.recommended_cure_s && r_std.recommended_cure_s < r_std.safe_max_s);
+
+    // 3. Custom 30% Creality Plant-Based PLA + 70% Creality Standard blend sits between pure components
+    PostCureInput blend_in;
+    blend_in.resin_blend = {
+        {CrealityResinPreset::CrealityPlantBasedPla, 30.0f},
+        {CrealityResinPreset::CrealityStandard,      70.0f}
+    };
+    blend_in.wall_thickness_mm = 3.0f;
+    auto r_blend = estimate_post_cure_time(blend_in);
+    CHECK(r_blend.effective_blend_summary.find("30% Creality Plant-Based PLA") != std::string::npos);
+    CHECK(r_blend.recommended_cure_s > r_pla.recommended_cure_s);
+    CHECK(r_blend.recommended_cure_s < r_std.recommended_cure_s);
+
+    // 4. Cure methods: Water-Submerged < Dry Air < Manual Flip; Heated < Cold Dry Air
+    PostCureInput m_dry = blend_in, m_water = blend_in, m_heat = blend_in, m_man = blend_in, m_cold = blend_in;
+    m_dry.cure_method   = CureMethod::DryAirTurntable;
+    m_water.cure_method = CureMethod::WaterSubmerged;
+    m_heat.cure_method  = CureMethod::HeatedUvChamber;
+    m_man.cure_method   = CureMethod::ManualFlipNoTurntable;
+    m_cold.cure_method  = CureMethod::DryAirTurntable;
+    m_cold.chamber_temp_c = 12.0f;
+    CHECK(estimate_post_cure_time(m_water).recommended_cure_s < estimate_post_cure_time(m_dry).recommended_cure_s);
+    CHECK(estimate_post_cure_time(m_heat).recommended_cure_s  < estimate_post_cure_time(m_cold).recommended_cure_s);
+    CHECK(estimate_post_cure_time(m_man).recommended_cure_s   > estimate_post_cure_time(m_dry).recommended_cure_s * 1.2f);
+
+    // Water-Washable resin submerged in water MUST flag incompatibility & HIGH hazard!
+    PostCureInput ww_water;
+    ww_water.creality_preset = CrealityResinPreset::CrealityWaterWashable;
+    ww_water.cure_method = CureMethod::WaterSubmerged;
+    auto r_ww_water = estimate_post_cure_time(ww_water);
+    CHECK(!r_ww_water.water_cure_compatible);
+    CHECK(r_ww_water.risk_level == CureRiskLevel::High);
+
+    // 5. UV station irradiance scaling: UW-02/03 (22 mW) < Standard (14 mW) < DIY (4.5 mW)
+    PostCureInput st_uw = blend_in, st_std = blend_in, st_diy = blend_in;
+    st_uw.uv_station  = UvCureStationPreset::CrealityUw02Uw03;     st_uw.custom_uv_mw_cm2  = 0.0f;
+    st_std.uv_station = UvCureStationPreset::StandardTurntable405; st_std.custom_uv_mw_cm2 = 0.0f;
+    st_diy.uv_station = UvCureStationPreset::DiyUvLampStrip;       st_diy.custom_uv_mw_cm2 = 0.0f;
+    CHECK(estimate_post_cure_time(st_uw).recommended_cure_s < estimate_post_cure_time(st_std).recommended_cure_s);
+    CHECK(estimate_post_cure_time(st_std).recommended_cure_s < estimate_post_cure_time(st_diy).recommended_cure_s);
+
+    // 6. Pigment optical depth & yellowing: Dark/Black takes longer than Clear; Clear has higher yellowing risk
+    PostCureInput p_clr = blend_in, p_blk = blend_in;
+    p_clr.pigment = ResinPigment::ClearTranslucent;
+    p_blk.pigment = ResinPigment::DarkBlack;
+    auto rc_clr = estimate_post_cure_time(p_clr);
+    auto rc_blk = estimate_post_cure_time(p_blk);
+    CHECK(rc_blk.recommended_cure_s > rc_clr.recommended_cure_s * 1.35f);
+    CHECK(rc_clr.yellowing_risk_index > rc_blk.yellowing_risk_index);
+
+    // 7. Model-aware geometry coupling: Thin plate vs Thick solid cube + Hollow interior UV flag
+    Mesh thin_plate = make_box(40.0f, 40.0f, 1.5f, 1, 1, 1);
+    Mesh thick_cube = make_box(30.0f, 30.0f, 30.0f, 1, 1, 1);
+    PostCureInput g_thin, g_thick, g_hollow;
+    g_thin.creality_preset = g_thick.creality_preset = g_hollow.creality_preset = CrealityResinPreset::CrealityStandard;
+    g_thin.has_model_metrics = true;
+    g_thin.model_volume_ml = static_cast<float>(std::fabs(thin_plate.last_metrics.signed_volume_mm3) / 1000.0);
+    g_thin.model_surface_area_mm2 = static_cast<float>(thin_plate.last_metrics.surface_area_mm2);
+    g_thin.model_size_mm = thin_plate.local_bounds.size();
+
+    g_thick.has_model_metrics = true;
+    g_thick.model_volume_ml = static_cast<float>(std::fabs(thick_cube.last_metrics.signed_volume_mm3) / 1000.0);
+    g_thick.model_surface_area_mm2 = static_cast<float>(thick_cube.last_metrics.surface_area_mm2);
+    g_thick.model_size_mm = thick_cube.local_bounds.size();
+
+    g_hollow.part_geometry = CurePartGeometry::HollowVented;
+    g_hollow.wall_thickness_mm = 2.5f;
+
+    auto rt_thin   = estimate_post_cure_time(g_thin);
+    auto rt_thick  = estimate_post_cure_time(g_thick);
+    auto rt_hollow = estimate_post_cure_time(g_hollow);
+    CHECK(rt_thin.effective_thickness_mm < 2.0f);
+    CHECK(rt_thick.effective_thickness_mm >= 9.5f);
+    CHECK(rt_thick.recommended_cure_s > rt_thin.recommended_cure_s * 1.6f);
+    CHECK(rt_thick.recommended_cycles >= 2);
+    CHECK(rt_hollow.needs_interior_uv);
+
+    std::cout << "[PASS] Average Post-Cure Time Engine (AVX 1.0 parity, Fast=" << format_cure_duration(r_fast.recommended_cure_s)
+              << ", 30PLA/70Std=" << format_cure_duration(r_blend.recommended_cure_s)
+              << ", Water=" << format_cure_duration(estimate_post_cure_time(m_water).recommended_cure_s)
+              << ", Thick30mm=" << format_cure_duration(rt_thick.recommended_cure_s) << " [" << rt_thick.recommended_cycles << " cycles])\n";
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -1605,6 +1735,7 @@ int main() {
     test_avx_resin_exposure_estimator();
     test_anti_snap_support_thickness();
     test_structural_thickness_and_load_capacity();
+    test_post_cure_time_engine();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }
