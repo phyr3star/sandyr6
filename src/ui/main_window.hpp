@@ -3,6 +3,7 @@
 #include "core/csg.hpp"
 #include "core/cure_calc.hpp"
 #include "core/obj_io.hpp"
+#include "core/project_io.hpp"
 #include "core/scene.hpp"
 #include "core/slicer_cxdlpv4.hpp"
 #include "core/structural_calc.hpp"
@@ -44,11 +45,15 @@ public:
 
     void open_stl_path(const QString& path);
     void open_obj_path(const QString& path, const ObjImportOptions& opts = {}, bool clear_scene = false);
+    void open_project_path(const QString& path);
     void open_model_path(const QString& path, bool clear_scene = false);
 
 private slots:
     // File operations
     void on_new_scene();
+    void on_open_project();
+    void on_save_project();
+    void on_save_project_as();
     void on_save();
     void on_save_as();
     void on_save_selected_as();
@@ -171,8 +176,12 @@ private:
     void setup_status_bar();
     void populate_starter_scene();
     void export_mesh_dialog(const Mesh& mesh, const Mat4* transform, const QString& suggested_name);
-    bool save_scene_to_path(const QString& path, StlFormat stl_fmt, bool obj_y_up, bool selected_only);
-    bool prompt_save_dialog(bool selected_only);
+    bool save_scene_to_path(const QString& path, StlFormat stl_fmt, bool obj_y_up, bool selected_only,
+                            bool include_attached_supports = false);
+    bool prompt_save_dialog(bool selected_only, int include_supports_override = -1);
+    ProjectSettings capture_project_settings() const;
+    void apply_project_settings_to_ui(const ProjectSettings& s);
+    bool save_project_to_path(const QString& path);
     void update_window_title();
     HalotR6SliceSettings read_slicer_settings() const;
     SupportSettings read_support_settings() const;

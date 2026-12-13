@@ -207,12 +207,15 @@ void MainWindow::setup_menus_and_toolbar() {
     // --- File Menu ---
     auto* m_file = menuBar()->addMenu("&File");
     auto* act_new = m_file->addAction("New Scene", QKeySequence::New, this, &MainWindow::on_new_scene);
-    auto* act_import = m_file->addAction("Open / Import STL / OBJ...", QKeySequence(Qt::CTRL | Qt::Key_I), this, &MainWindow::on_import_stl);
+    m_file->addAction("Open Project (.sr6)...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), this, &MainWindow::on_open_project);
+    m_file->addAction("Save Project (.sr6)...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::on_save_project_as);
+    m_file->addSeparator();
+    auto* act_import = m_file->addAction("Open / Import STL / OBJ / .sr6...", QKeySequence(Qt::CTRL | Qt::Key_I), this, &MainWindow::on_import_stl);
     m_file->addAction("Import Blender OBJ (Options)...", QKeySequence(Qt::CTRL | Qt::Key_O), this, &MainWindow::on_import_obj_options);
     m_file->addSeparator();
     auto* act_save = m_file->addAction("Save", QKeySequence::Save, this, &MainWindow::on_save);
     m_file->addAction("Save As (.stl / .obj)...", QKeySequence::SaveAs, this, &MainWindow::on_save_as);
-    m_file->addAction("Save Selected As (.stl / .obj)...", this, &MainWindow::on_save_selected_as);
+    m_file->addAction("Save Selected As (.stl / .obj)...", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S), this, &MainWindow::on_save_selected_as);
     m_file->addSeparator();
     m_file->addAction("Convert OBJ to STL...", this, &MainWindow::on_convert_obj_to_stl);
     auto* act_export_sel = m_file->addAction("Export Selected STL...", QKeySequence(Qt::CTRL | Qt::Key_E), this, &MainWindow::on_export_selected_stl);
@@ -2085,8 +2088,27 @@ void MainWindow::open_obj_path(const QString& path, const ObjImportOptions& opts
         6000);
 }
 
+void MainWindow::open_project_path(const QString& path) {
+    ProjectSettings ps;
+    ProjectIoResult res = load_sr6_project(path.toStdString(), scene_, ps);
+    if (!res.ok) {
+        QMessageBox::warning(this, "Open Project Failed", QString::fromStdString(res.message));
+        return;
+    }
+    last_dir_ = QFileInfo(path).absolutePath();
+    current_file_path_ = path;
+    scene_dirty_ = false;
+    apply_project_settings_to_ui(ps);
+    update_window_title();
+    refresh_all_ui();
+    viewport_->frame_all();
+    statusBar()->showMessage(QString::fromStdString(res.message), 6000);
+}
+
 void MainWindow::open_model_path(const QString& path, bool clear_scene) {
-    if (path.endsWith(".obj", Qt::CaseInsensitive)) {
+    if (path.endsWith(".sr6", Qt::CaseInsensitive)) {
+        open_project_path(path);
+    } else if (path.endsWith(".obj", Qt::CaseInsensitive)) {
         open_obj_path(path, ObjImportOptions{}, clear_scene);
     } else {
         if (clear_scene) scene_.clear_all(false);
@@ -2104,26 +2126,272 @@ void MainWindow::on_new_scene() {
     statusBar()->showMessage("Cleared scene.", 3000);
 }
 
-bool MainWindow::save_scene_to_path(const QString& path, StlFormat stl_fmt, bool obj_y_up, bool selected_only) {
+ProjectSettings MainWindow::capture_project_settings() const {
+    ProjectSettings ps;
+    ps.slice = read_slicer_settings();
+    ps.supports = read_support_settings();
+
+    if (sup_creality_preset_combo_) ps.resin_shared.creality_preset = sup_creality_preset_combo_->currentIndex();
+    if (sup_blend_enable_cb_)       ps.resin_shared.use_blend       = sup_blend_enable_cb_->isChecked();
+    if (sup_blend1_combo_)          ps.resin_shared.blend_presets[0] = sup_blend1_combo_->currentIndex();
+    if (sup_blend1_pct_)            ps.resin_shared.blend_pcts[0]    = sup_blend1_pct_->value();
+    if (sup_blend2_combo_)          ps.resin_shared.blend_presets[1] = sup_blend2_combo_->currentIndex();
+    if (sup_blend2_pct_)            ps.resin_shared.blend_pcts[1]    = sup_blend2_pct_->value();
+    if (sup_blend3_combo_)          ps.resin_shared.blend_presets[2] = sup_blend3_combo_->currentIndex();
+    if (sup_blend3_pct_)            ps.resin_shared.blend_pcts[2]    = sup_blend3_pct_->value();
+    if (sup_resin_type_combo_)      ps.resin_shared.resin_type       = sup_resin_type_combo_->currentIndex();
+    if (sup_pigment_combo_)         ps.resin_shared.pigment          = sup_pigment_combo_->currentIndex();
+    if (sup_room_temp_spin_)        ps.resin_shared.room_temp_c      = static_cast<float>(sup_room_temp_spin_->value());
+    if (sup_humidity_spin_)         ps.resin_shared.humidity_pct     = sup_humidity_spin_->value();
+    if (sup_vat_film_combo_)        ps.resin_shared.vat_film         = sup_vat_film_combo_->currentIndex();
+    if (sup_fep_age_spin_)          ps.resin_shared.fep_age_prints   = sup_fep_age_spin_->value();
+    if (sup_cavity_combo_)          ps.resin_shared.cavity_type      = sup_cavity_combo_->currentIndex();
+    if (sup_tilt_spin_)             ps.resin_shared.tilt_deg         = sup_tilt_spin_->value();
+    if (sup_exp_margin_spin_)       ps.resin_shared.exp_margin_pct   = sup_exp_margin_spin_->value();
+
+    if (est_density_spin_)          ps.exposure.density_g_ml         = static_cast<float>(est_density_spin_->value());
+    if (est_price_spin_)            ps.exposure.price_per_liter      = static_cast<float>(est_price_spin_->value());
+    if (est_bottle_ml_spin_)        ps.exposure.bottle_ml            = static_cast<float>(est_bottle_ml_spin_->value());
+    if (est_wash_loss_spin_)        ps.exposure.wash_loss_pct        = static_cast<float>(est_wash_loss_spin_->value());
+    if (est_creality_preset_combo_) ps.exposure.creality_preset      = est_creality_preset_combo_->currentIndex();
+    if (est_use_blend_cb_)          ps.exposure.use_blend            = est_use_blend_cb_->isChecked();
+    if (est_resin_type_combo_)      ps.exposure.resin_type           = est_resin_type_combo_->currentIndex();
+    if (est_pigment_combo_)         ps.exposure.pigment              = est_pigment_combo_->currentIndex();
+    if (est_temp_spin_)             ps.exposure.temp_c               = static_cast<float>(est_temp_spin_->value());
+    if (est_uv_mw_spin_)            ps.exposure.uv_mw_cm2            = static_cast<float>(est_uv_mw_spin_->value());
+    if (est_lcd_age_spin_)          ps.exposure.lcd_age_hours        = est_lcd_age_spin_->value();
+
+    if (str_creality_preset_combo_) ps.structural.creality_preset    = str_creality_preset_combo_->currentIndex();
+    if (str_use_blend_cb_)          ps.structural.use_blend          = str_use_blend_cb_->isChecked();
+    if (str_resin_combo_)           ps.structural.resin_type         = str_resin_combo_->currentIndex();
+    if (str_post_cure_combo_)       ps.structural.post_cure          = str_post_cure_combo_->currentIndex();
+    if (str_load_dur_combo_)        ps.structural.load_duration      = str_load_dur_combo_->currentIndex();
+    if (str_svc_temp_spin_)         ps.structural.service_temp_c     = str_svc_temp_spin_->value();
+    if (str_shape_combo_)           ps.structural.shape              = str_shape_combo_->currentIndex();
+    if (str_load_mode_combo_)       ps.structural.load_mode          = str_load_mode_combo_->currentIndex();
+    if (str_orient_combo_)          ps.structural.orientation        = str_orient_combo_->currentIndex();
+    if (str_span_spin_)             ps.structural.span_mm            = static_cast<float>(str_span_spin_->value());
+    if (str_width_spin_)            ps.structural.width_mm           = static_cast<float>(str_width_spin_->value());
+    if (str_height_spin_)           ps.structural.height_mm          = static_cast<float>(str_height_spin_->value());
+    if (str_thick_spin_)            ps.structural.thickness_mm       = static_cast<float>(str_thick_spin_->value());
+    if (str_target_kg_spin_)        ps.structural.target_load_kg     = static_cast<float>(str_target_kg_spin_->value());
+    if (str_sf_spin_)               ps.structural.safety_factor      = static_cast<float>(str_sf_spin_->value());
+
+    if (cure_creality_preset_combo_) ps.post_cure.creality_preset    = cure_creality_preset_combo_->currentIndex();
+    if (cure_use_blend_cb_)         ps.post_cure.use_blend           = cure_use_blend_cb_->isChecked();
+    if (cure_resin_combo_)          ps.post_cure.resin_type          = cure_resin_combo_->currentIndex();
+    if (cure_pigment_combo_)        ps.post_cure.pigment             = cure_pigment_combo_->currentIndex();
+    if (cure_station_combo_)        ps.post_cure.uv_station          = cure_station_combo_->currentIndex();
+    if (cure_uv_mw_spin_)           ps.post_cure.custom_uv_mw        = static_cast<float>(cure_uv_mw_spin_->value());
+    if (cure_method_combo_)         ps.post_cure.cure_method         = cure_method_combo_->currentIndex();
+    if (cure_goal_combo_)           ps.post_cure.target_goal         = cure_goal_combo_->currentIndex();
+    if (cure_geom_combo_)           ps.post_cure.part_geometry       = cure_geom_combo_->currentIndex();
+    if (cure_wall_spin_)            ps.post_cure.wall_thickness_mm   = static_cast<float>(cure_wall_spin_->value());
+    if (cure_temp_spin_)            ps.post_cure.chamber_temp_c      = static_cast<float>(cure_temp_spin_->value());
+    if (cure_exp_margin_spin_)      ps.post_cure.exp_margin_pct      = cure_exp_margin_spin_->value();
+
+    if (uv_overlay_cb_)             ps.uv_sim.show_overlay           = uv_overlay_cb_->isChecked();
+    if (uv_pos_x_spin_)             ps.uv_sim.lamp_pos_x             = static_cast<float>(uv_pos_x_spin_->value());
+    if (uv_pos_y_spin_)             ps.uv_sim.lamp_pos_y             = static_cast<float>(uv_pos_y_spin_->value());
+    if (uv_pos_z_spin_)             ps.uv_sim.lamp_pos_z             = static_cast<float>(uv_pos_z_spin_->value());
+    if (uv_watts_spin_)             ps.uv_sim.lamp_optical_watts     = static_cast<float>(uv_watts_spin_->value());
+    if (uv_beam_deg_spin_)          ps.uv_sim.beam_half_angle_deg    = static_cast<float>(uv_beam_deg_spin_->value());
+    if (uv_foil_pct_spin_)          ps.uv_sim.foil_bounce_pct        = uv_foil_pct_spin_->value();
+    if (uv_turntable_cb_)           ps.uv_sim.turntable_360          = uv_turntable_cb_->isChecked();
+    if (uv_shadows_cb_)             ps.uv_sim.enable_self_shadows    = uv_shadows_cb_->isChecked();
+    if (uv_live_diy_sync_cb_)       ps.uv_sim.live_diy_sync          = uv_live_diy_sync_cb_->isChecked();
+    return ps;
+}
+
+void MainWindow::apply_project_settings_to_ui(const ProjectSettings& ps) {
+    auto set_combo = [](QComboBox* cb, int idx) {
+        if (!cb) return;
+        QSignalBlocker b(cb);
+        if (idx >= 0 && idx < cb->count()) cb->setCurrentIndex(idx);
+    };
+    auto set_dspin = [](QDoubleSpinBox* sp, double v) {
+        if (!sp) return;
+        QSignalBlocker b(sp);
+        sp->setValue(v);
+    };
+    auto set_spin = [](QSpinBox* sp, int v) {
+        if (!sp) return;
+        QSignalBlocker b(sp);
+        sp->setValue(v);
+    };
+    auto set_cb = [](QCheckBox* cb, bool v) {
+        if (!cb) return;
+        QSignalBlocker b(cb);
+        cb->setChecked(v);
+    };
+
+    // 1. Slicer settings
+    set_dspin(slice_lh_spin_, ps.slice.layer_height_mm);
+    set_spin(slice_bot_layers_spin_, static_cast<int>(ps.slice.bottom_layer_count));
+    set_dspin(slice_bot_exp_spin_, ps.slice.bottom_exposure_s);
+    set_dspin(slice_exp_spin_, ps.slice.normal_exposure_s);
+    set_dspin(slice_loff_spin_, ps.slice.light_off_delay_s);
+    set_dspin(slice_bot_lift_h_spin_, ps.slice.bottom_lift_height_mm);
+    set_dspin(slice_lift_h_spin_, ps.slice.lift_height_mm);
+    set_dspin(slice_bot_lift_spd_spin_, ps.slice.bottom_lift_speed_mm_m);
+    set_dspin(slice_lift_spd_spin_, ps.slice.lift_speed_mm_m);
+    set_dspin(slice_retract_spd_spin_, ps.slice.retract_speed_mm_m);
+    set_combo(slice_aa_combo_, ps.slice.anti_aliasing >= 4 ? 2 : (ps.slice.anti_aliasing >= 2 ? 1 : 0));
+    set_cb(slice_auto_center_cb_, ps.slice.auto_center_xy);
+    set_cb(slice_auto_drop_cb_, ps.slice.auto_drop_z);
+
+    // 2. Supports settings
+    apply_support_settings_to_ui(ps.supports);
+
+    // 3. Shared resin / anti-snap settings
+    set_combo(sup_creality_preset_combo_, ps.resin_shared.creality_preset);
+    set_cb(sup_blend_enable_cb_, ps.resin_shared.use_blend);
+    if (sup_blend_container_) sup_blend_container_->setVisible(ps.resin_shared.use_blend);
+    set_combo(sup_blend1_combo_, ps.resin_shared.blend_presets[0]);
+    set_spin(sup_blend1_pct_, ps.resin_shared.blend_pcts[0]);
+    set_combo(sup_blend2_combo_, ps.resin_shared.blend_presets[1]);
+    set_spin(sup_blend2_pct_, ps.resin_shared.blend_pcts[1]);
+    set_combo(sup_blend3_combo_, ps.resin_shared.blend_presets[2]);
+    set_spin(sup_blend3_pct_, ps.resin_shared.blend_pcts[2]);
+    set_combo(sup_resin_type_combo_, ps.resin_shared.resin_type);
+    set_combo(sup_pigment_combo_, ps.resin_shared.pigment);
+    set_dspin(sup_room_temp_spin_, ps.resin_shared.room_temp_c);
+    set_spin(sup_humidity_spin_, ps.resin_shared.humidity_pct);
+    set_combo(sup_vat_film_combo_, ps.resin_shared.vat_film);
+    set_spin(sup_fep_age_spin_, ps.resin_shared.fep_age_prints);
+    set_combo(sup_cavity_combo_, ps.resin_shared.cavity_type);
+    set_spin(sup_tilt_spin_, ps.resin_shared.tilt_deg);
+    set_spin(sup_exp_margin_spin_, ps.resin_shared.exp_margin_pct);
+
+    // 4. Exposure & cost settings
+    set_dspin(est_density_spin_, ps.exposure.density_g_ml);
+    set_dspin(est_price_spin_, ps.exposure.price_per_liter);
+    set_dspin(est_bottle_ml_spin_, ps.exposure.bottle_ml);
+    set_dspin(est_wash_loss_spin_, ps.exposure.wash_loss_pct);
+    set_combo(est_creality_preset_combo_, ps.exposure.creality_preset);
+    set_cb(est_use_blend_cb_, ps.exposure.use_blend);
+    set_combo(est_resin_type_combo_, ps.exposure.resin_type);
+    set_combo(est_pigment_combo_, ps.exposure.pigment);
+    set_dspin(est_temp_spin_, ps.exposure.temp_c);
+    set_dspin(est_uv_mw_spin_, ps.exposure.uv_mw_cm2);
+    set_spin(est_lcd_age_spin_, ps.exposure.lcd_age_hours);
+
+    // 5. Structural strength settings
+    set_combo(str_creality_preset_combo_, ps.structural.creality_preset);
+    set_cb(str_use_blend_cb_, ps.structural.use_blend);
+    set_combo(str_resin_combo_, ps.structural.resin_type);
+    set_combo(str_post_cure_combo_, ps.structural.post_cure);
+    set_combo(str_load_dur_combo_, ps.structural.load_duration);
+    set_spin(str_svc_temp_spin_, ps.structural.service_temp_c);
+    set_combo(str_shape_combo_, ps.structural.shape);
+    set_combo(str_load_mode_combo_, ps.structural.load_mode);
+    set_combo(str_orient_combo_, ps.structural.orientation);
+    set_dspin(str_span_spin_, ps.structural.span_mm);
+    set_dspin(str_width_spin_, ps.structural.width_mm);
+    set_dspin(str_height_spin_, ps.structural.height_mm);
+    set_dspin(str_thick_spin_, ps.structural.thickness_mm);
+    set_dspin(str_target_kg_spin_, ps.structural.target_load_kg);
+    set_dspin(str_target_n_spin_, ps.structural.target_load_kg * StructuralCalcResult::kGravityMs2);
+    set_dspin(str_sf_spin_, ps.structural.safety_factor);
+
+    // 6. Post-cure settings
+    set_combo(cure_creality_preset_combo_, ps.post_cure.creality_preset);
+    set_cb(cure_use_blend_cb_, ps.post_cure.use_blend);
+    set_combo(cure_resin_combo_, ps.post_cure.resin_type);
+    set_combo(cure_pigment_combo_, ps.post_cure.pigment);
+    set_combo(cure_station_combo_, ps.post_cure.uv_station);
+    set_dspin(cure_uv_mw_spin_, ps.post_cure.custom_uv_mw);
+    set_combo(cure_method_combo_, ps.post_cure.cure_method);
+    set_combo(cure_goal_combo_, ps.post_cure.target_goal);
+    set_combo(cure_geom_combo_, ps.post_cure.part_geometry);
+    set_dspin(cure_wall_spin_, ps.post_cure.wall_thickness_mm);
+    set_dspin(cure_temp_spin_, ps.post_cure.chamber_temp_c);
+    set_spin(cure_exp_margin_spin_, ps.post_cure.exp_margin_pct);
+
+    // 7. 3D UV Light Simulator settings
+    set_cb(uv_overlay_cb_, ps.uv_sim.show_overlay);
+    set_dspin(uv_pos_x_spin_, ps.uv_sim.lamp_pos_x);
+    set_dspin(uv_pos_y_spin_, ps.uv_sim.lamp_pos_y);
+    set_dspin(uv_pos_z_spin_, ps.uv_sim.lamp_pos_z);
+    set_dspin(uv_watts_spin_, ps.uv_sim.lamp_optical_watts);
+    set_dspin(uv_beam_deg_spin_, ps.uv_sim.beam_half_angle_deg);
+    set_spin(uv_foil_pct_spin_, ps.uv_sim.foil_bounce_pct);
+    set_cb(uv_turntable_cb_, ps.uv_sim.turntable_360);
+    set_cb(uv_shadows_cb_, ps.uv_sim.enable_self_shadows);
+    set_cb(uv_live_diy_sync_cb_, ps.uv_sim.live_diy_sync);
+
+    update_print_estimate();
+    update_exposure_estimate();
+    update_support_thickness_estimate();
+    update_structural_estimate();
+    update_post_cure_estimate();
+    update_uv_light_simulation();
+}
+
+bool MainWindow::save_project_to_path(const QString& path) {
+    QString out_path = path;
+    if (!out_path.endsWith(".sr6", Qt::CaseInsensitive)) out_path += ".sr6";
+    ProjectSettings ps = capture_project_settings();
+    ProjectIoResult res = save_sr6_project(out_path.toStdString(), scene_, ps);
+    if (!res.ok) {
+        QMessageBox::warning(this, "Save Project Failed", QString::fromStdString(res.message));
+        return false;
+    }
+    last_dir_ = QFileInfo(out_path).absolutePath();
+    current_file_path_ = out_path;
+    scene_dirty_ = false;
+    update_window_title();
+    statusBar()->showMessage(QString::fromStdString(res.message), 6000);
+    return true;
+}
+
+void MainWindow::on_open_project() {
+    QString path = QFileDialog::getOpenFileName(
+        this, "Open SandyR6 Project (.sr6)", last_dir_,
+        "SandyR6 Projects (*.sr6 *.SR6);;All Files (*)");
+    if (path.isEmpty()) return;
+    open_project_path(path);
+}
+
+void MainWindow::on_save_project() {
+    if (!current_file_path_.isEmpty() && current_file_path_.endsWith(".sr6", Qt::CaseInsensitive)) {
+        save_project_to_path(current_file_path_);
+    } else {
+        on_save_project_as();
+    }
+}
+
+void MainWindow::on_save_project_as() {
+    QString suggested = current_file_path_;
+    if (suggested.isEmpty() || !suggested.endsWith(".sr6", Qt::CaseInsensitive)) {
+        QString base = "sandyr6_project";
+        if (const SceneObject* sel = scene_.selected()) {
+            base = QString::fromStdString(sel->name).replace(' ', '_');
+        }
+        suggested = last_dir_.isEmpty() ? (base + ".sr6") : (last_dir_ + "/" + base + ".sr6");
+    }
+    QString path = QFileDialog::getSaveFileName(
+        this, "Save SandyR6 Project (.sr6)", suggested,
+        "SandyR6 Project (*.sr6)");
+    if (path.isEmpty()) return;
+    save_project_to_path(path);
+}
+
+bool MainWindow::save_scene_to_path(const QString& path, StlFormat stl_fmt, bool obj_y_up, bool selected_only,
+                                    bool include_attached_supports) {
+    if (!selected_only && path.endsWith(".sr6", Qt::CaseInsensitive)) {
+        return save_project_to_path(path);
+    }
     std::vector<std::string> names;
     std::vector<const Mesh*> meshes;
     std::vector<Mat4> mats;
 
-    if (selected_only) {
-        for (const SceneObject* o : scene_.selected_objects()) {
-            if (o && !o->mesh.empty()) {
-                names.push_back(o->name);
-                meshes.push_back(&o->mesh);
-                mats.push_back(o->world_matrix());
-            }
-        }
-    } else {
-        for (const auto& o : scene_.objects()) {
-            if (o.visible && !o.mesh.empty()) {
-                names.push_back(o.name);
-                meshes.push_back(&o.mesh);
-                mats.push_back(o.world_matrix());
-            }
+    auto objs = collect_scene_export_objects(scene_, selected_only, include_attached_supports);
+    for (const SceneObject* o : objs) {
+        if (o && !o->mesh.empty()) {
+            names.push_back(o->name);
+            meshes.push_back(&o->mesh);
+            mats.push_back(o->world_matrix());
         }
     }
 
@@ -2190,9 +2458,36 @@ bool MainWindow::save_scene_to_path(const QString& path, StlFormat stl_fmt, bool
     return true;
 }
 
-bool MainWindow::prompt_save_dialog(bool selected_only) {
+bool MainWindow::prompt_save_dialog(bool selected_only, int include_supports_override) {
+    bool include_attached_supports = (include_supports_override > 0);
+    if (selected_only) {
+        if (scene_.selected_objects().empty()) {
+            QMessageBox::information(this, "Save Selected", "Select one or more objects or a group to save.");
+            return false;
+        }
+        if (include_supports_override < 0) {
+            std::size_t attached = count_selection_attached_supports(scene_);
+            if (attached > 0) {
+                QMessageBox box(this);
+                box.setWindowTitle("Include Attached Supports?");
+                box.setText(QString("Your selection has %1 attached [Supports] mesh%2.")
+                                .arg(attached)
+                                .arg(attached == 1 ? "" : "es"));
+                box.setInformativeText("Would you like to include the attached support geometry in the exported .stl / .obj?");
+                QPushButton* btn_inc = box.addButton("Include Supports", QMessageBox::AcceptRole);
+                QPushButton* btn_only = box.addButton("Models Only", QMessageBox::RejectRole);
+                QPushButton* btn_cancel = box.addButton(QMessageBox::Cancel);
+                box.setDefaultButton(btn_inc);
+                box.exec();
+                if (box.clickedButton() == btn_cancel || box.clickedButton() == nullptr) return false;
+                include_attached_supports = (box.clickedButton() == btn_inc);
+                (void)btn_only;
+            }
+        }
+    }
+
     QString suggested = current_file_path_;
-    if (suggested.isEmpty() || selected_only) {
+    if (suggested.isEmpty() || selected_only || suggested.endsWith(".sr6", Qt::CaseInsensitive)) {
         QString base = "scene_model";
         if (const SceneObject* sel = scene_.selected(); sel && (selected_only || scene_.objects().size() == 1)) {
             base = QString::fromStdString(sel->name).replace(' ', '_');
@@ -2209,17 +2504,26 @@ bool MainWindow::prompt_save_dialog(bool selected_only) {
                                                                     : "Binary STL (*.stl)";
     }
 
-    const QString filters =
-        "Binary STL (*.stl);;"
-        "ASCII STL (*.stl);;"
-        "Wavefront OBJ - Blender Z-Up (*.obj);;"
-        "Wavefront OBJ - Blender Y-Up (*.obj)";
+    const QString filters = selected_only
+        ? "Binary STL (*.stl);;"
+          "ASCII STL (*.stl);;"
+          "Wavefront OBJ - Blender Z-Up (*.obj);;"
+          "Wavefront OBJ - Blender Y-Up (*.obj)"
+        : "Binary STL (*.stl);;"
+          "ASCII STL (*.stl);;"
+          "Wavefront OBJ - Blender Z-Up (*.obj);;"
+          "Wavefront OBJ - Blender Y-Up (*.obj);;"
+          "SandyR6 Project (*.sr6)";
 
     QString path = QFileDialog::getSaveFileName(
         this,
-        selected_only ? "Save Selected As (.stl / .obj)" : "Save Model As (.stl / .obj)",
+        selected_only ? "Save Selected As (.stl / .obj)" : "Save Model / Project As",
         suggested, filters, &selected_filter);
     if (path.isEmpty()) return false;
+
+    if (!selected_only && (path.endsWith(".sr6", Qt::CaseInsensitive) || selected_filter.contains(".sr6"))) {
+        return save_project_to_path(path);
+    }
 
     bool wants_obj = path.endsWith(".obj", Qt::CaseInsensitive) ||
                      (!path.endsWith(".stl", Qt::CaseInsensitive) && selected_filter.contains("OBJ"));
@@ -2231,14 +2535,18 @@ bool MainWindow::prompt_save_dialog(bool selected_only) {
 
     StlFormat stl_fmt = selected_filter.startsWith("ASCII") ? StlFormat::Ascii : StlFormat::Binary;
     bool obj_y_up = selected_filter.contains("Y-Up");
-    return save_scene_to_path(path, stl_fmt, obj_y_up, selected_only);
+    return save_scene_to_path(path, stl_fmt, obj_y_up, selected_only, include_attached_supports);
 }
 
 void MainWindow::on_save() {
     if (!current_file_path_.isEmpty()) {
-        save_scene_to_path(current_file_path_, current_stl_format_, current_obj_y_up_, false);
+        if (current_file_path_.endsWith(".sr6", Qt::CaseInsensitive)) {
+            save_project_to_path(current_file_path_);
+        } else {
+            save_scene_to_path(current_file_path_, current_stl_format_, current_obj_y_up_, false);
+        }
     } else {
-        prompt_save_dialog(false);
+        on_save_project_as();
     }
 }
 
@@ -2252,8 +2560,8 @@ void MainWindow::on_save_selected_as() {
 
 void MainWindow::on_import_stl() {
     QString path = QFileDialog::getOpenFileName(
-        this, "Import 3D Model (STL / Blender OBJ)", last_dir_,
-        "3D Models (*.stl *.STL *.obj *.OBJ);;STL Models (*.stl *.STL);;Blender Wavefront OBJ (*.obj *.OBJ);;All Files (*)");
+        this, "Open Project / Import 3D Model (.sr6 / .stl / .obj)", last_dir_,
+        "SandyR6 & 3D Models (*.sr6 *.SR6 *.stl *.STL *.obj *.OBJ);;SandyR6 Projects (*.sr6 *.SR6);;STL Models (*.stl *.STL);;Blender Wavefront OBJ (*.obj *.OBJ);;All Files (*)");
     if (path.isEmpty()) return;
     last_dir_ = QFileInfo(path).absolutePath();
     open_model_path(path, false);
@@ -5713,6 +6021,11 @@ void MainWindow::on_outliner_context_menu(const QPoint& pos) {
             scene_.select_group(gid, false);
             refresh_all_ui();
         });
+        menu.addAction("Save Group As (.stl / .obj)...", this, [this, gid]() {
+            scene_.select_group(gid, false);
+            refresh_all_ui();
+            on_save_selected_as();
+        });
         menu.addAction("Rename Group...", this, [this, gid]() {
             const SceneGroup* g = scene_.find_group(gid);
             if (!g) return;
@@ -5773,6 +6086,13 @@ void MainWindow::on_outliner_context_menu(const QPoint& pos) {
             if (scene_.move_object_in_order(oid, +1, true)) refresh_all_ui();
         });
         menu.addSeparator();
+        menu.addAction("Save Selected As (.stl / .obj)...", this, [this, oid]() {
+            if (!scene_.is_selected(oid)) {
+                scene_.set_selected(oid);
+                refresh_all_ui();
+            }
+            on_save_selected_as();
+        });
         menu.addAction("Rename...", this, &MainWindow::on_rename_selected);
         menu.addAction("Duplicate", this, &MainWindow::on_duplicate);
         menu.addAction("Delete", this, &MainWindow::on_delete);

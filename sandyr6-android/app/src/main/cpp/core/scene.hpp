@@ -188,6 +188,20 @@ public:
     // Merges selected objects (or a selected model + its supports) and runs Repair & Weld into one solid
     OpResult merge_and_repair_selected(uint64_t& out_merged_id, bool hide_originals = true, bool push_undo = true);
     uint64_t& next_pin_id() { return next_pin_id_; }
+    uint64_t next_id() const { return next_id_; }
+    uint64_t next_group_id() const { return next_group_id_; }
+    uint64_t next_pin_id_val() const { return next_pin_id_; }
+
+    // Replaces entire scene from deserialized .sr6 project state
+    void load_serialized_state(std::vector<SceneObject>&& objs,
+                               std::vector<SceneGroup>&& grps,
+                               uint64_t next_id,
+                               uint64_t next_group_id,
+                               uint64_t next_pin_id,
+                               uint64_t selected_id,
+                               uint64_t secondary_id,
+                               const std::vector<uint64_t>& selected_ids,
+                               bool clear_undo = true);
 
     AABB scene_bounds() const;
     std::size_t total_triangles() const;

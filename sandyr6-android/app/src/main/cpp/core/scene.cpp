@@ -1669,4 +1669,47 @@ void Scene::update_memory_accounting() const {
     MemoryBudget::instance().set_undo_bytes(undo_b);
 }
 
+void Scene::load_serialized_state(std::vector<SceneObject>&& objs,
+                                  std::vector<SceneGroup>&& grps,
+                                  uint64_t next_id,
+                                  uint64_t next_group_id,
+                                  uint64_t next_pin_id,
+                                  uint64_t selected_id,
+                                  uint64_t secondary_id,
+                                  const std::vector<uint64_t>& selected_ids,
+                                  bool clear_undo) {
+    if (clear_undo) {
+        undo_stack_.clear();
+        redo_stack_.clear();
+    } else {
+        push_undo_state("Load Project");
+    }
+    objects_ = std::move(objs);
+    groups_ = std::move(grps);
+
+    uint64_t max_oid = 0;
+    uint64_t max_pid = 0;
+    for (const auto& o : objects_) {
+        if (o.id > max_oid) max_oid = o.id;
+        for (const auto& p : o.support_pins) {
+            if (p.id > max_pid) max_pid = p.id;
+        }
+    }
+    uint64_t max_gid = 0;
+    for (const auto& g : groups_) {
+        if (g.id > max_gid) max_gid = g.id;
+    }
+
+    next_id_ = std::max(next_id, max_oid + 1);
+    next_group_id_ = std::max(next_group_id, max_gid + 1);
+    next_pin_id_ = std::max(next_pin_id, max_pid + 1);
+    selected_id_ = selected_id;
+    secondary_id_ = secondary_id;
+    selected_ids_ = selected_ids;
+    color_cycle_ = static_cast<int>(objects_.size());
+
+    sanitize_selection();
+    update_memory_accounting();
+}
+
 } // namespace sandyr6

@@ -5,6 +5,7 @@
 #include "core/neon_math.hpp"
 #include "core/obj_io.hpp"
 #include "core/primitives.hpp"
+#include "core/project_io.hpp"
 #include "core/scene.hpp"
 #include "core/slicer_cxdlpv4.hpp"
 #include "core/stl_io.hpp"
@@ -198,6 +199,20 @@ int main() {
     CHECK(v3r.ok && v3r.pins_placed >= 6 && v3r.remaining_slice_islands == 0);
     Mesh v3sup;
     CHECK(build_supports_mesh(v3pins, v3fine, v3sup).ok && v3sup.compute_diagnostics().open_boundary_edges == 0);
+
+    // .sr6 Project Container & Save Selected (+ attached supports) round-trip
+    ProjectSettings aps;
+    aps.slice.normal_exposure_s = 2.4f;
+    aps.post_cure.custom_uv_mw = 9.2f;
+    aps.uv_sim.turntable_360 = true;
+    auto sr6_tmp = (std::filesystem::temp_directory_path() / "sandyr6_android_test.sr6").string();
+    CHECK(save_sr6_project(sr6_tmp, gsc, aps).ok);
+    Scene loaded_gsc; ProjectSettings loaded_aps;
+    CHECK(load_sr6_project(sr6_tmp, loaded_gsc, loaded_aps).ok);
+    CHECK(loaded_gsc.objects().size() == gsc.objects().size() && loaded_gsc.groups().size() == 1);
+    CHECK(std::fabs(loaded_aps.slice.normal_exposure_s - 2.4f) < 1e-4f);
+    CHECK(std::fabs(loaded_aps.post_cure.custom_uv_mw - 9.2f) < 1e-4f && loaded_aps.uv_sim.turntable_360);
+    std::filesystem::remove(sr6_tmp);
 
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;

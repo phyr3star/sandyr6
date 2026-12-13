@@ -71,10 +71,15 @@ object NativeEngine {
     @JvmStatic external fun nativeMergeAndRepairSelected(): String
     @JvmStatic external fun nativeTapManualSupport(x: Float, y: Float, deleteMode: Boolean): Boolean
 
-    // STL / Blender OBJ I/O & Halot R6 .cxdlpv4 Slicer
+    // STL / Blender OBJ / .sr6 Project I/O & Halot R6 .cxdlpv4 Slicer
     @JvmStatic external fun nativeImportModel(path: String): String
     @JvmStatic external fun nativeExportStl(path: String): String
     @JvmStatic external fun nativeExportObj(path: String): String
+    @JvmStatic external fun nativeCountSelectionAttachedSupports(): Int
+    @JvmStatic external fun nativeExportSelectedStl(path: String, includeAttachedSupports: Boolean): String
+    @JvmStatic external fun nativeExportSelectedObj(path: String, includeAttachedSupports: Boolean): String
+    @JvmStatic external fun nativeSaveProjectSr6(path: String, settingsJson: String): String
+    @JvmStatic external fun nativeLoadProjectSr6(path: String): String
     @JvmStatic external fun nativeSliceHalotR6(
         outPath: String, layerH: Float, expS: Float, botExpS: Float, botLayers: Int
     ): String

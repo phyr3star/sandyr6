@@ -270,6 +270,70 @@ class SupportsTabController(
             else "Calculated Anti-Snap v2 (${json.optString("risk")} risk)."
         }
     }
+
+    fun writeProjectJson(root: JSONObject) {
+        root.put("supports", JSONObject().apply {
+            put("zLiftMm", zLiftEd.text.toString().toDoubleOrNull() ?: 5.0)
+            put("overhangAngleDeg", overDegEd.text.toString().toDoubleOrNull() ?: 45.0)
+            put("densityPercent", densityEd.text.toString().toDoubleOrNull() ?: 50.0)
+            put("topDiameterMm", tipEd.text.toString().toDoubleOrNull() ?: 0.50)
+            put("midDiameterMm", midEd.text.toString().toDoubleOrNull() ?: 1.20)
+            put("bottomDiameterMm", botEd.text.toString().toDoubleOrNull() ?: 4.20)
+            put("addRaft", raftCb.isChecked)
+            put("crossBracing", braceCb.isChecked)
+        })
+        root.put("resinShared", JSONObject().apply {
+            put("crealityPreset", crealitySp.selectedItemPosition)
+            put("useBlend", blendCb.isChecked)
+            put("blend1Preset", b1Sp.selectedItemPosition)
+            put("blend1Pct", b1PctEd.text.toString().toIntOrNull() ?: 30)
+            put("blend2Preset", b2Sp.selectedItemPosition)
+            put("blend2Pct", b2PctEd.text.toString().toIntOrNull() ?: 70)
+            put("blend3Preset", b3Sp.selectedItemPosition)
+            put("blend3Pct", b3PctEd.text.toString().toIntOrNull() ?: 0)
+            put("resinType", resinSp.selectedItemPosition)
+            put("pigment", pigmentSp.selectedItemPosition)
+            put("roomTempC", tempEd.text.toString().toDoubleOrNull() ?: 22.0)
+            put("humidityPct", humEd.text.toString().toIntOrNull() ?: 45)
+            put("vatFilm", vatSp.selectedItemPosition)
+            put("fepAgePrints", fepAgeEd.text.toString().toIntOrNull() ?: 10)
+            put("cavityType", cavitySp.selectedItemPosition)
+            put("tiltDeg", tiltEd.text.toString().toIntOrNull() ?: 25)
+            put("expMarginPct", expMarginEd.text.toString().toIntOrNull() ?: 0)
+        })
+    }
+
+    fun applyProjectJson(root: JSONObject) {
+        root.optJSONObject("supports")?.let { s ->
+            if (s.has("zLiftMm")) zLiftEd.setText(String.format(Locale.US, "%.1f", s.optDouble("zLiftMm", 5.0)))
+            if (s.has("overhangAngleDeg")) overDegEd.setText(String.format(Locale.US, "%.0f", s.optDouble("overhangAngleDeg", 45.0)))
+            if (s.has("densityPercent")) densityEd.setText(s.optInt("densityPercent", 50).toString())
+            if (s.has("topDiameterMm")) tipEd.setText(String.format(Locale.US, "%.2f", s.optDouble("topDiameterMm", 0.50)))
+            if (s.has("midDiameterMm")) midEd.setText(String.format(Locale.US, "%.2f", s.optDouble("midDiameterMm", 1.20)))
+            if (s.has("bottomDiameterMm")) botEd.setText(String.format(Locale.US, "%.2f", s.optDouble("bottomDiameterMm", 4.20)))
+            if (s.has("addRaft")) raftCb.isChecked = s.optBoolean("addRaft", false)
+            if (s.has("crossBracing")) braceCb.isChecked = s.optBoolean("crossBracing", true)
+        }
+        root.optJSONObject("resinShared")?.let { r ->
+            r.optInt("crealityPreset", -1).takeIf { it in 0 until crealitySp.count }?.let { crealitySp.setSelection(it) }
+            if (r.has("useBlend")) blendCb.isChecked = r.optBoolean("useBlend", false)
+            r.optInt("blend1Preset", -1).takeIf { it in 0 until b1Sp.count }?.let { b1Sp.setSelection(it) }
+            if (r.has("blend1Pct")) b1PctEd.setText(r.optInt("blend1Pct", 30).toString())
+            r.optInt("blend2Preset", -1).takeIf { it in 0 until b2Sp.count }?.let { b2Sp.setSelection(it) }
+            if (r.has("blend2Pct")) b2PctEd.setText(r.optInt("blend2Pct", 70).toString())
+            r.optInt("blend3Preset", -1).takeIf { it in 0 until b3Sp.count }?.let { b3Sp.setSelection(it) }
+            if (r.has("blend3Pct")) b3PctEd.setText(r.optInt("blend3Pct", 0).toString())
+            r.optInt("resinType", -1).takeIf { it in 0 until resinSp.count }?.let { resinSp.setSelection(it) }
+            r.optInt("pigment", -1).takeIf { it in 0 until pigmentSp.count }?.let { pigmentSp.setSelection(it) }
+            if (r.has("roomTempC")) tempEd.setText(String.format(Locale.US, "%.1f", r.optDouble("roomTempC", 22.0)))
+            if (r.has("humidityPct")) humEd.setText(r.optInt("humidityPct", 45).toString())
+            r.optInt("vatFilm", -1).takeIf { it in 0 until vatSp.count }?.let { vatSp.setSelection(it) }
+            if (r.has("fepAgePrints")) fepAgeEd.setText(r.optInt("fepAgePrints", 10).toString())
+            r.optInt("cavityType", -1).takeIf { it in 0 until cavitySp.count }?.let { cavitySp.setSelection(it) }
+            if (r.has("tiltDeg")) tiltEd.setText(r.optInt("tiltDeg", 25).toString())
+            if (r.has("expMarginPct")) expMarginEd.setText(r.optInt("expMarginPct", 0).toString())
+        }
+    }
 }
 
 class EstimateTabController(
@@ -367,6 +431,43 @@ class EstimateTabController(
     fun applyUvFromSimulator(uvMw: Float) {
         uvEd.setText(String.format(Locale.US, "%.1f", uvMw.coerceIn(1.0f, 20.0f)))
         runExposure(false)
+    }
+
+    fun writeProjectJson(root: JSONObject) {
+        root.put("exposure", JSONObject().apply {
+            put("densityGml", densityEd.text.toString().toDoubleOrNull() ?: 1.12)
+            put("pricePerLiter", costEd.text.toString().toDoubleOrNull() ?: 30.0)
+            put("crealityPreset", crealitySp.selectedItemPosition)
+            put("useBlend", useMixCb.isChecked)
+            put("resinType", resinSp.selectedItemPosition)
+            put("pigment", pigmentSp.selectedItemPosition)
+            put("tempC", tempEd.text.toString().toDoubleOrNull() ?: 22.0)
+            put("uvMwCm2", uvEd.text.toString().toDoubleOrNull() ?: 5.0)
+            put("lcdAgeHours", lcdHrsEd.text.toString().toIntOrNull() ?: 0)
+        })
+    }
+
+    fun applyProjectJson(root: JSONObject) {
+        root.optJSONObject("slice")?.let { s ->
+            if (s.has("layerHeightMm")) layerHEd.setText(String.format(Locale.US, "%.2f", s.optDouble("layerHeightMm", 0.05)))
+            if (s.has("normalExposureS")) expEd.setText(String.format(Locale.US, "%.2f", s.optDouble("normalExposureS", 2.0)))
+            if (s.has("bottomExposureS")) botExpEd.setText(String.format(Locale.US, "%.1f", s.optDouble("bottomExposureS", 25.0)))
+            if (s.has("bottomLayers")) botLayersEd.setText(s.optInt("bottomLayers", 4).toString())
+            if (s.has("lightOffDelayS")) loffEd.setText(String.format(Locale.US, "%.1f", s.optDouble("lightOffDelayS", 1.5)))
+            if (s.has("liftHeightMm")) liftHEd.setText(String.format(Locale.US, "%.1f", s.optDouble("liftHeightMm", 5.5)))
+            if (s.has("liftSpeedMmM")) liftSpdEd.setText(String.format(Locale.US, "%.0f", s.optDouble("liftSpeedMmM", 110.0)))
+        }
+        root.optJSONObject("exposure")?.let { e ->
+            if (e.has("densityGml")) densityEd.setText(String.format(Locale.US, "%.2f", e.optDouble("densityGml", 1.12)))
+            if (e.has("pricePerLiter")) costEd.setText(String.format(Locale.US, "%.1f", e.optDouble("pricePerLiter", 30.0)))
+            e.optInt("crealityPreset", -1).takeIf { it in 0 until crealitySp.count }?.let { crealitySp.setSelection(it) }
+            if (e.has("useBlend")) useMixCb.isChecked = e.optBoolean("useBlend", false)
+            e.optInt("resinType", -1).takeIf { it in 0 until resinSp.count }?.let { resinSp.setSelection(it) }
+            e.optInt("pigment", -1).takeIf { it in 0 until pigmentSp.count }?.let { pigmentSp.setSelection(it) }
+            if (e.has("tempC")) tempEd.setText(String.format(Locale.US, "%.1f", e.optDouble("tempC", 22.0)))
+            if (e.has("uvMwCm2")) uvEd.setText(String.format(Locale.US, "%.1f", e.optDouble("uvMwCm2", 5.0)))
+            if (e.has("lcdAgeHours")) lcdHrsEd.setText(e.optInt("lcdAgeHours", 0).toString())
+        }
     }
 
     fun refreshEstimate() {
@@ -623,6 +724,44 @@ class StrengthTabController(
             "Strength: $status — Safe ${String.format(Locale.US, "%.1f N (%.2f kg)", j.optDouble("govSafeN"), j.optDouble("govSafeKg"))}"
         }
     }
+
+    fun writeProjectJson(root: JSONObject) {
+        root.put("structural", JSONObject().apply {
+            put("crealityPreset", crealitySp.selectedItemPosition)
+            put("useBlend", useMixCb.isChecked)
+            put("resinType", resinSp.selectedItemPosition)
+            put("postCure", postCureSp.selectedItemPosition)
+            put("loadDuration", loadDurSp.selectedItemPosition)
+            put("serviceTempC", svcTempEd.text.toString().toIntOrNull() ?: 22)
+            put("shape", shapeSp.selectedItemPosition)
+            put("loadMode", loadSp.selectedItemPosition)
+            put("orientation", orientSp.selectedItemPosition)
+            put("spanMm", spanEd.text.toString().toDoubleOrNull() ?: 50.0)
+            put("widthMm", widthEd.text.toString().toDoubleOrNull() ?: 30.0)
+            put("heightMm", heightEd.text.toString().toDoubleOrNull() ?: 30.0)
+            put("thicknessMm", wallEd.text.toString().toDoubleOrNull() ?: 2.5)
+            put("targetLoadKg", targetKgEd.text.toString().toDoubleOrNull() ?: 2.0)
+        })
+    }
+
+    fun applyProjectJson(root: JSONObject) {
+        root.optJSONObject("structural")?.let { st ->
+            st.optInt("crealityPreset", -1).takeIf { it in 0 until crealitySp.count }?.let { crealitySp.setSelection(it) }
+            if (st.has("useBlend")) useMixCb.isChecked = st.optBoolean("useBlend", false)
+            st.optInt("resinType", -1).takeIf { it in 0 until resinSp.count }?.let { resinSp.setSelection(it) }
+            st.optInt("postCure", -1).takeIf { it in 0 until postCureSp.count }?.let { postCureSp.setSelection(it) }
+            st.optInt("loadDuration", -1).takeIf { it in 0 until loadDurSp.count }?.let { loadDurSp.setSelection(it) }
+            if (st.has("serviceTempC")) svcTempEd.setText(st.optInt("serviceTempC", 22).toString())
+            st.optInt("shape", -1).takeIf { it in 0 until shapeSp.count }?.let { shapeSp.setSelection(it) }
+            st.optInt("loadMode", -1).takeIf { it in 0 until loadSp.count }?.let { loadSp.setSelection(it) }
+            st.optInt("orientation", -1).takeIf { it in 0 until orientSp.count }?.let { orientSp.setSelection(it) }
+            if (st.has("spanMm")) spanEd.setText(String.format(Locale.US, "%.1f", st.optDouble("spanMm", 50.0)))
+            if (st.has("widthMm")) widthEd.setText(String.format(Locale.US, "%.1f", st.optDouble("widthMm", 30.0)))
+            if (st.has("heightMm")) heightEd.setText(String.format(Locale.US, "%.1f", st.optDouble("heightMm", 30.0)))
+            if (st.has("thicknessMm")) wallEd.setText(String.format(Locale.US, "%.2f", st.optDouble("thicknessMm", 2.5)))
+            if (st.has("targetLoadKg")) targetKgEd.setText(String.format(Locale.US, "%.2f", st.optDouble("targetLoadKg", 2.0)))
+        }
+    }
 }
 
 class CureTimeTabController(
@@ -789,6 +928,40 @@ class CureTimeTabController(
             evaluate(false)
         }
     }
+
+    fun writeProjectJson(root: JSONObject) {
+        root.put("postCure", JSONObject().apply {
+            put("crealityPreset", crealitySp.selectedItemPosition)
+            put("useBlend", useMixCb.isChecked)
+            put("resinType", resinSp.selectedItemPosition)
+            put("pigment", pigmentSp.selectedItemPosition)
+            put("uvStation", stationSp.selectedItemPosition)
+            put("customUvMw", uvMwEd.text.toString().toDoubleOrNull() ?: 22.0)
+            put("cureMethod", methodSp.selectedItemPosition)
+            put("targetGoal", goalSp.selectedItemPosition)
+            put("partGeometry", geomSp.selectedItemPosition)
+            put("wallThicknessMm", wallEd.text.toString().toDoubleOrNull() ?: 0.0)
+            put("chamberTempC", tempEd.text.toString().toDoubleOrNull() ?: 24.0)
+            put("expMarginPct", expMarginEd.text.toString().toIntOrNull() ?: 0)
+        })
+    }
+
+    fun applyProjectJson(root: JSONObject) {
+        root.optJSONObject("postCure")?.let { pc ->
+            pc.optInt("crealityPreset", -1).takeIf { it in 0 until crealitySp.count }?.let { crealitySp.setSelection(it) }
+            if (pc.has("useBlend")) useMixCb.isChecked = pc.optBoolean("useBlend", false)
+            pc.optInt("resinType", -1).takeIf { it in 0 until resinSp.count }?.let { resinSp.setSelection(it) }
+            pc.optInt("pigment", -1).takeIf { it in 0 until pigmentSp.count }?.let { pigmentSp.setSelection(it) }
+            pc.optInt("uvStation", -1).takeIf { it in 0 until stationSp.count }?.let { stationSp.setSelection(it) }
+            if (pc.has("customUvMw")) uvMwEd.post { uvMwEd.setText(String.format(Locale.US, "%.1f", pc.optDouble("customUvMw", 22.0))) }
+            pc.optInt("cureMethod", -1).takeIf { it in 0 until methodSp.count }?.let { methodSp.setSelection(it) }
+            pc.optInt("targetGoal", -1).takeIf { it in 0 until goalSp.count }?.let { goalSp.setSelection(it) }
+            pc.optInt("partGeometry", -1).takeIf { it in 0 until geomSp.count }?.let { geomSp.setSelection(it) }
+            if (pc.has("wallThicknessMm")) wallEd.setText(String.format(Locale.US, "%.1f", pc.optDouble("wallThicknessMm", 0.0)))
+            if (pc.has("chamberTempC")) tempEd.setText(String.format(Locale.US, "%.0f", pc.optDouble("chamberTempC", 24.0)))
+            if (pc.has("expMarginPct")) expMarginEd.setText(pc.optInt("expMarginPct", 0).toString())
+        }
+    }
 }
 
 class UvSimTabController(
@@ -934,6 +1107,34 @@ class UvSimTabController(
                 resultBox.text = txt
             }
             String.format(Locale.US, "UV Sim: %.1f mW/cm² effective (%.0f%% shadowed).", eff, shPct)
+        }
+    }
+
+    fun writeProjectJson(root: JSONObject) {
+        root.put("uvSim", JSONObject().apply {
+            put("showOverlay", overlayCb.isChecked)
+            put("lampPosX", xEd.text.toString().toDoubleOrNull() ?: 0.0)
+            put("lampPosY", yEd.text.toString().toDoubleOrNull() ?: -65.0)
+            put("lampPosZ", zEd.text.toString().toDoubleOrNull() ?: 95.0)
+            put("lampOpticalWatts", wattsEd.text.toString().toDoubleOrNull() ?: 6.0)
+            put("beamHalfAngleDeg", beamEd.text.toString().toDoubleOrNull() ?: 55.0)
+            put("foilBouncePct", foilEd.text.toString().toIntOrNull() ?: 15)
+            put("turntable360", turntableCb.isChecked)
+            put("enableSelfShadows", shadowsCb.isChecked)
+        })
+    }
+
+    fun applyProjectJson(root: JSONObject) {
+        root.optJSONObject("uvSim")?.let { u ->
+            if (u.has("showOverlay")) overlayCb.isChecked = u.optBoolean("showOverlay", false)
+            if (u.has("lampPosX")) xEd.setText(String.format(Locale.US, "%.1f", u.optDouble("lampPosX", 0.0)))
+            if (u.has("lampPosY")) yEd.setText(String.format(Locale.US, "%.1f", u.optDouble("lampPosY", -65.0)))
+            if (u.has("lampPosZ")) zEd.setText(String.format(Locale.US, "%.1f", u.optDouble("lampPosZ", 95.0)))
+            if (u.has("lampOpticalWatts")) wattsEd.setText(String.format(Locale.US, "%.1f", u.optDouble("lampOpticalWatts", 6.0)))
+            if (u.has("beamHalfAngleDeg")) beamEd.setText(String.format(Locale.US, "%.0f", u.optDouble("beamHalfAngleDeg", 55.0)))
+            if (u.has("foilBouncePct")) foilEd.setText(u.optInt("foilBouncePct", 15).toString())
+            if (u.has("turntable360")) turntableCb.isChecked = u.optBoolean("turntable360", false)
+            if (u.has("enableSelfShadows")) shadowsCb.isChecked = u.optBoolean("enableSelfShadows", true)
         }
     }
 }

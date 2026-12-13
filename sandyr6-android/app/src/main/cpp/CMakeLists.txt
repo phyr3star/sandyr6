@@ -51,6 +51,8 @@ add_library(sandyr6_android_core STATIC
     core/uv_sim.cpp
     core/scene.hpp
     core/scene.cpp
+    core/project_io.hpp
+    core/project_io.cpp
 )
 
 target_include_directories(sandyr6_android_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -59,7 +61,7 @@ target_compile_options(sandyr6_android_core PUBLIC
     $<$<CONFIG:Release>:-O3>
     ${SANDYR6_ARM_FLAGS}
 )
-target_link_libraries(sandyr6_android_core PUBLIC Threads::Threads)
+target_link_libraries(sandyr6_android_core PUBLIC Threads::Threads z)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(sandyr6_android_core PUBLIC OpenMP::OpenMP_CXX)
     target_compile_definitions(sandyr6_android_core PUBLIC SANDYR6_HAS_OPENMP=1)

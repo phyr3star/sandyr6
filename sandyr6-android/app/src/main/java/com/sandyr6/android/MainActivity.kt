@@ -61,6 +61,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var supportsCtrl: SupportsTabController
     private lateinit var estimateCtrl: EstimateTabController
     private lateinit var strengthCtrl: StrengthTabController
+    private lateinit var cureCtrl: CureTimeTabController
+    private lateinit var uvSimCtrl: UvSimTabController
 
     private val tabButtons = ArrayList<Button>()
     private val tabViews = ArrayList<View>()
@@ -69,6 +71,68 @@ class MainActivity : AppCompatActivity() {
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private var pendingSliceFile: File? = null
+    private var pendingSelectedIncludeSupports = false
+
+    private val openSr6Launcher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        bgExecutor.execute {
+            val tmp = File(cacheDir, "opened_project.sr6")
+            contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            val resp = JSONObject(NativeEngine.nativeLoadProjectSr6(tmp.absolutePath))
+            val ok = resp.optBoolean("ok", false)
+            val msg = resp.optString("message", "Project load finished.")
+            val settingsObj = resp.optJSONObject("settings")
+            runOnUiThread {
+                if (ok && settingsObj != null) {
+                    applyProjectSettingsJson(settingsObj)
+                }
+                glView.requestRender()
+                refreshSceneUi()
+                toast(msg, long = true)
+            }
+        }
+    }
+
+    private val saveSr6Launcher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val settingsJson = captureProjectSettingsJson().toString()
+        bgExecutor.execute {
+            val tmp = File(cacheDir, "save_project.sr6")
+            val msg = NativeEngine.nativeSaveProjectSr6(tmp.absolutePath, settingsJson)
+            if (!msg.startsWith("Error:") && tmp.exists()) {
+                contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            }
+            runOnUiThread { toast(msg, long = true) }
+        }
+    }
+
+    private val saveSelStlLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("model/stl")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val incSup = pendingSelectedIncludeSupports
+        bgExecutor.execute {
+            val tmp = File(cacheDir, "save_selected.stl")
+            val msg = NativeEngine.nativeExportSelectedStl(tmp.absolutePath, incSup)
+            if (!msg.startsWith("Error:") && tmp.exists()) {
+                contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            }
+            runOnUiThread { toast(msg, long = true) }
+        }
+    }
+
+    private val saveSelObjLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val incSup = pendingSelectedIncludeSupports
+        bgExecutor.execute {
+            val tmp = File(cacheDir, "save_selected.obj")
+            val msg = NativeEngine.nativeExportSelectedObj(tmp.absolutePath, incSup)
+            if (!msg.startsWith("Error:") && tmp.exists()) {
+                contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            }
+            runOnUiThread { toast(msg, long = true) }
+        }
+    }
 
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -201,9 +265,9 @@ class MainActivity : AppCompatActivity() {
             sliceLiftSpdEd.setText(String.format(Locale.US, "%.0f", lS))
         }
         strengthCtrl = StrengthTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
-        val cureCtrl = CureTimeTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
+        cureCtrl = CureTimeTabController(this, ::runNativeMsg) { supportsCtrl.blendSnapshot() }
         lateinit var resinLabCtrl: ResinLabTabController
-        val uvSimCtrl = UvSimTabController(
+        uvSimCtrl = UvSimTabController(
             this,
             ::runNativeMsg,
             onSyncToPostCureDiy = { uvMw, tt ->
@@ -282,11 +346,17 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        val ioCard = UiKit.makeCard(this, "File I/O, Selection, Clipboard & Delete")
+        val ioCard = UiKit.makeCard(this, "Project (.sr6), File I/O, Selection, Clipboard & Delete")
         ioCard.addView(UiKit.makeRow(this, 0,
-            UiKit.makeBtn(this, "Import STL/OBJ", "#2C6AA0") { importLauncher.launch(arrayOf("*/*")) },
+            UiKit.makeBtn(this, "Open .sr6", "#5B3CA6") { openSr6Launcher.launch(arrayOf("*/*")) },
+            UiKit.makeBtn(this, "Save .sr6", "#5B3CA6") { saveSr6Launcher.launch("sandyr6_project.sr6") },
+            UiKit.makeBtn(this, "Import STL/OBJ", "#2C6AA0") { importLauncher.launch(arrayOf("*/*")) }
+        ))
+        ioCard.addView(UiKit.makeRow(this, 5,
             UiKit.makeBtn(this, "Save STL", "#2B7A4B") { saveStlLauncher.launch("sandyr6_v0.7.stl") },
-            UiKit.makeBtn(this, "Save OBJ", "#2B7A4B") { saveObjLauncher.launch("sandyr6_v0.7.obj") }
+            UiKit.makeBtn(this, "Save OBJ", "#2B7A4B") { saveObjLauncher.launch("sandyr6_v0.7.obj") },
+            UiKit.makeBtn(this, "Save Sel STL", "#256666") { promptExportSelected(asObj = false) },
+            UiKit.makeBtn(this, "Save Sel OBJ", "#256666") { promptExportSelected(asObj = true) }
         ))
         ioCard.addView(UiKit.makeRow(this, 5,
             UiKit.makeBtn(this, "Copy", "#293240") { runNative { NativeEngine.nativeCopy() }; toast("Copied selection.") },
@@ -883,6 +953,67 @@ class MainActivity : AppCompatActivity() {
             if (gid == 0L || !renderedGroupIds.contains(gid)) {
                 addObjectRow(o, 0)
             }
+        }
+    }
+
+    private fun captureProjectSettingsJson(): JSONObject {
+        val root = JSONObject()
+        root.put("format", "sr6")
+        root.put("formatVersion", 1)
+        root.put("app", "SandyR6-Android")
+        root.put("slice", JSONObject().apply {
+            put("layerHeightMm", sliceLayerHEd.text.toString().toDoubleOrNull() ?: 0.05)
+            put("normalExposureS", sliceExpEd.text.toString().toDoubleOrNull() ?: 2.0)
+            put("bottomExposureS", sliceBotExpEd.text.toString().toDoubleOrNull() ?: 25.0)
+            put("bottomLayers", sliceBotLayersEd.text.toString().toIntOrNull() ?: 4)
+            put("lightOffDelayS", sliceLoffEd.text.toString().toDoubleOrNull() ?: 1.5)
+            put("liftHeightMm", sliceLiftHEd.text.toString().toDoubleOrNull() ?: 5.5)
+            put("liftSpeedMmM", sliceLiftSpdEd.text.toString().toDoubleOrNull() ?: 110.0)
+            put("resinDensityGml", estimateCtrl.densityEd.text.toString().toDoubleOrNull() ?: 1.12)
+            put("resinCostPerLiter", estimateCtrl.costEd.text.toString().toDoubleOrNull() ?: 30.0)
+        })
+        supportsCtrl.writeProjectJson(root)
+        estimateCtrl.writeProjectJson(root)
+        strengthCtrl.writeProjectJson(root)
+        cureCtrl.writeProjectJson(root)
+        uvSimCtrl.writeProjectJson(root)
+        return root
+    }
+
+    private fun applyProjectSettingsJson(root: JSONObject) {
+        root.optJSONObject("slice")?.let { s ->
+            if (s.has("layerHeightMm")) sliceLayerHEd.setText(String.format(Locale.US, "%.2f", s.optDouble("layerHeightMm", 0.05)))
+            if (s.has("normalExposureS")) sliceExpEd.setText(String.format(Locale.US, "%.2f", s.optDouble("normalExposureS", 2.0)))
+            if (s.has("bottomExposureS")) sliceBotExpEd.setText(String.format(Locale.US, "%.1f", s.optDouble("bottomExposureS", 25.0)))
+            if (s.has("bottomLayers")) sliceBotLayersEd.setText(s.optInt("bottomLayers", 4).toString())
+            if (s.has("lightOffDelayS")) sliceLoffEd.setText(String.format(Locale.US, "%.1f", s.optDouble("lightOffDelayS", 1.5)))
+            if (s.has("liftHeightMm")) sliceLiftHEd.setText(String.format(Locale.US, "%.1f", s.optDouble("liftHeightMm", 5.5)))
+            if (s.has("liftSpeedMmM")) sliceLiftSpdEd.setText(String.format(Locale.US, "%.0f", s.optDouble("liftSpeedMmM", 110.0)))
+        }
+        supportsCtrl.applyProjectJson(root)
+        estimateCtrl.applyProjectJson(root)
+        strengthCtrl.applyProjectJson(root)
+        cureCtrl.applyProjectJson(root)
+        uvSimCtrl.applyProjectJson(root)
+    }
+
+    private fun promptExportSelected(asObj: Boolean) {
+        val launchExport = { includeSupports: Boolean ->
+            pendingSelectedIncludeSupports = includeSupports
+            if (asObj) saveSelObjLauncher.launch("sandyr6_selected.obj")
+            else saveSelStlLauncher.launch("sandyr6_selected.stl")
+        }
+        val attached = NativeEngine.nativeCountSelectionAttachedSupports()
+        if (attached > 0) {
+            AlertDialog.Builder(this)
+                .setTitle("Include Attached Supports?")
+                .setMessage("Your selection has $attached attached [Supports] mesh${if (attached == 1) "" else "es"}. Include support geometry in the exported ${if (asObj) ".obj" else ".stl"}?")
+                .setPositiveButton("Include Supports") { _, _ -> launchExport(true) }
+                .setNeutralButton("Models Only") { _, _ -> launchExport(false) }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else {
+            launchExport(false)
         }
     }
 

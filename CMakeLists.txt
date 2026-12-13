@@ -12,6 +12,7 @@ option(SANDYR6_BUILD_TESTS "Build unit tests and AVX benchmarks" ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 find_package(OpenMP)
 find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
 
 # Compiler flags targeting Intel Core i5-2520M (Sandy Bridge: AVX 1.0, SSE4.2, POPCNT, AES; NO AVX2, NO FMA)
 set(SANDYR6_ARCH_FLAGS)
@@ -58,6 +59,8 @@ add_library(sandyr6_core STATIC
     src/core/uv_sim.cpp
     src/core/scene.hpp
     src/core/scene.cpp
+    src/core/project_io.hpp
+    src/core/project_io.cpp
 )
 
 target_include_directories(sandyr6_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -67,7 +70,7 @@ target_compile_options(sandyr6_core PUBLIC
     $<$<CONFIG:RelWithDebInfo>:-O3 -g>
     ${SANDYR6_ARCH_FLAGS}
 )
-target_link_libraries(sandyr6_core PUBLIC Threads::Threads)
+target_link_libraries(sandyr6_core PUBLIC Threads::Threads ZLIB::ZLIB)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(sandyr6_core PUBLIC OpenMP::OpenMP_CXX)
     target_compile_definitions(sandyr6_core PUBLIC SANDYR6_HAS_OPENMP=1)

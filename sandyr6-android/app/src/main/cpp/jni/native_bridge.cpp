@@ -8,6 +8,7 @@
 #include "core/neon_math.hpp"
 #include "core/obj_io.hpp"
 #include "core/primitives.hpp"
+#include "core/project_io.hpp"
 #include "core/scene.hpp"
 #include "core/slicer_cxdlpv4.hpp"
 #include "core/stl_io.hpp"
@@ -694,6 +695,98 @@ JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeExportObj(
     if (!r.ok) return env->NewStringUTF(("Error: " + r.error).c_str());
     return env->NewStringUTF(("Saved Blender OBJ (" + std::to_string(r.component_count) + " parts, " +
                               std::to_string(r.output_triangles) + " tris)").c_str());
+}
+
+JNIEXPORT jint JNICALL Java_com_sandyr6_android_NativeEngine_nativeCountSelectionAttachedSupports(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    return static_cast<jint>(sandyr6::count_selection_attached_supports(eng().scene));
+}
+
+JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeExportSelectedStl(
+    JNIEnv* env, jclass, jstring jpath, jboolean includeAttachedSupports)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::string path = jstr_to_std(env, jpath);
+    auto objs = sandyr6::collect_scene_export_objects(eng().scene, true, includeAttachedSupports != JNI_FALSE);
+    if (objs.empty()) return env->NewStringUTF("Error: Select one or more objects first.");
+    std::vector<const sandyr6::Mesh*> meshes;
+    std::vector<sandyr6::Mat4> mats;
+    for (const auto* o : objs) {
+        meshes.push_back(&o->mesh);
+        mats.push_back(o->world_matrix());
+    }
+    sandyr6::StlIoResult sr;
+    if (meshes.size() == 1) {
+        sr = sandyr6::save_stl_file(path, *meshes[0], sandyr6::StlFormat::Binary, &mats[0], objs[0]->name);
+    } else {
+        sandyr6::Mesh merged;
+        auto mr = sandyr6::merge_meshes(meshes, mats, merged);
+        if (!mr.ok) return env->NewStringUTF(("Error: " + mr.message).c_str());
+        sr = sandyr6::save_stl_file(path, merged, sandyr6::StlFormat::Binary);
+    }
+    if (!sr.ok) return env->NewStringUTF(("Error: " + sr.error).c_str());
+    return env->NewStringUTF(("Saved Selected STL (" + std::to_string(objs.size()) + " obj, " +
+                              std::to_string(sr.raw_triangles) + " tris)").c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeExportSelectedObj(
+    JNIEnv* env, jclass, jstring jpath, jboolean includeAttachedSupports)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::string path = jstr_to_std(env, jpath);
+    auto objs = sandyr6::collect_scene_export_objects(eng().scene, true, includeAttachedSupports != JNI_FALSE);
+    if (objs.empty()) return env->NewStringUTF("Error: Select one or more objects first.");
+    std::vector<std::string> names;
+    std::vector<const sandyr6::Mesh*> meshes;
+    std::vector<sandyr6::Mat4> mats;
+    for (const auto* o : objs) {
+        names.push_back(o->name);
+        meshes.push_back(&o->mesh);
+        mats.push_back(o->world_matrix());
+    }
+    auto r = sandyr6::save_obj_file(path, names, meshes, mats, false);
+    if (!r.ok) return env->NewStringUTF(("Error: " + r.error).c_str());
+    return env->NewStringUTF(("Saved Selected OBJ (" + std::to_string(r.component_count) + " parts, " +
+                              std::to_string(r.output_triangles) + " tris)").c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeSaveProjectSr6(
+    JNIEnv* env, jclass, jstring jpath, jstring jsettingsJson)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::string path = jstr_to_std(env, jpath);
+    std::string json = jstr_to_std(env, jsettingsJson);
+    sandyr6::ProjectSettings ps;
+    if (sandyr6::parse_project_settings_json(json, ps)) {
+        eng().slice_settings = ps.slice;
+        eng().support_settings = ps.supports;
+    }
+    auto res = sandyr6::save_sr6_project_raw_json(path, eng().scene, json);
+    if (!res.ok) return env->NewStringUTF(("Error: " + res.message).c_str());
+    return env->NewStringUTF(res.message.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeLoadProjectSr6(
+    JNIEnv* env, jclass, jstring jpath)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    std::string path = jstr_to_std(env, jpath);
+    std::string raw_json;
+    auto res = sandyr6::load_sr6_project_raw_json(path, eng().scene, raw_json);
+    if (!res.ok) {
+        std::string err = "{\"ok\":false,\"message\":\"" + json_esc(res.message) + "\"}";
+        return env->NewStringUTF(err.c_str());
+    }
+    sandyr6::ProjectSettings ps;
+    if (sandyr6::parse_project_settings_json(raw_json, ps)) {
+        eng().slice_settings = ps.slice;
+        eng().support_settings = ps.supports;
+        eng().viewport.set_uv_sim_visible(ps.uv_sim.show_overlay);
+    }
+    eng().viewport.frame_all();
+    std::string out = "{\"ok\":true,\"message\":\"" + json_esc(res.message) + "\",\"settings\":" +
+                      (raw_json.empty() ? "{}" : raw_json) + "}";
+    return env->NewStringUTF(out.c_str());
 }
 
 JNIEXPORT jstring JNICALL Java_com_sandyr6_android_NativeEngine_nativeSliceHalotR6Full(

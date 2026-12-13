@@ -6,6 +6,7 @@
 #include "core/mesh_ops.hpp"
 #include "core/obj_io.hpp"
 #include "core/primitives.hpp"
+#include "core/project_io.hpp"
 #include "core/scene.hpp"
 #include "core/slicer_cxdlpv4.hpp"
 #include "core/stl_io.hpp"
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <thread>
 
@@ -1971,6 +1973,162 @@ void test_supports_v3_and_nonzero_winding_keycap() {
     }
 }
 
+static void test_sr6_project_and_selected_export() {
+    Scene sc;
+    uint64_t id_a = sc.add_object("KeycapBody", make_box(18.0f, 18.0f, 10.0f), false);
+    uint64_t id_b = sc.add_object("Stem", make_cylinder(3.0f, 8.0f, 20), false);
+    uint64_t id_c = sc.add_object("ExtraPart", make_sphere(6.0f, 16, 12), false);
+
+    if (auto* a = sc.find(id_a)) {
+        a->position = {1.5f, -2.5f, 5.0f};
+        a->rotation_deg = {15.0f, 0.0f, 30.0f};
+        a->scale = {1.1f, 1.1f, 1.0f};
+        a->color = {0.8f, 0.3f, 0.2f};
+    }
+    if (auto* b = sc.find(id_b)) {
+        b->position = {1.5f, -2.5f, 3.0f};
+    }
+    if (auto* c = sc.find(id_c)) {
+        c->position = {25.0f, 0.0f, 6.0f};
+    }
+
+    // Group A + B and generate supports for A
+    sc.set_selected_ids({id_a, id_b}, id_a);
+    uint64_t gid = sc.group_selected("Keycap Assembly", false);
+    CHECK(gid != 0);
+
+    SupportSettings sup_s = SupportSettings::from_preset(SupportPreset::FineKeycap);
+    if (auto* a = sc.find(id_a)) {
+        auto gr = generate_auto_supports(a->mesh, a->world_matrix(), sup_s, a->support_pins, sc.next_pin_id(), false);
+        CHECK(gr.ok && !a->support_pins.empty());
+    }
+    SceneObject* sup_obj = sc.sync_support_mesh_for(id_a, sup_s);
+    CHECK(sup_obj != nullptr && sup_obj->is_support_mesh && sup_obj->support_parent_id == id_a);
+
+    // Verify selected export object collection with and without attached [Supports]
+    sc.set_selected_ids({id_a, id_b}, id_a);
+    CHECK(count_selection_attached_supports(sc) == 1);
+    std::size_t attached_avail = 0;
+    auto sel_no_sup = collect_scene_export_objects(sc, true, false, &attached_avail);
+    CHECK(attached_avail == 1);
+    CHECK(sel_no_sup.size() == 2);
+
+    auto sel_with_sup = collect_scene_export_objects(sc, true, true, &attached_avail);
+    CHECK(attached_avail == 1);
+    CHECK(sel_with_sup.size() == 3);
+
+    // Export only selection + supports to OBJ and verify ExtraPart is excluded
+    const std::string sel_obj_path = "/tmp/sandyr6_test_selected.obj";
+    std::vector<std::string> names;
+    std::vector<const Mesh*> meshes;
+    std::vector<Mat4> mats;
+    for (const SceneObject* o : sel_with_sup) {
+        names.push_back(o->name);
+        meshes.push_back(&o->mesh);
+        mats.push_back(o->world_matrix());
+    }
+    auto obj_save = save_obj_file(sel_obj_path, names, meshes, mats, false);
+    CHECK(obj_save.ok && obj_save.component_count == 3);
+    std::remove(sel_obj_path.c_str());
+
+    // Build non-default ProjectSettings across all 7 domains
+    ProjectSettings ps;
+    ps.slice.layer_height_mm = 0.03f;
+    ps.slice.normal_exposure_s = 2.35f;
+    ps.slice.bottom_exposure_s = 31.0f;
+    ps.slice.bottom_layer_count = 6;
+    ps.slice.anti_aliasing = 4;
+    ps.supports = sup_s;
+    ps.resin_shared.creality_preset = 7;
+    ps.resin_shared.use_blend = true;
+    ps.resin_shared.blend_presets = {3, 7, 11};
+    ps.resin_shared.blend_pcts = {40, 45, 15};
+    ps.resin_shared.room_temp_c = 19.5f;
+    ps.resin_shared.humidity_pct = 62;
+    ps.exposure.density_g_ml = 1.18f;
+    ps.exposure.price_per_liter = 42.5f;
+    ps.exposure.uv_mw_cm2 = 4.6f;
+    ps.exposure.lcd_age_hours = 320;
+    ps.structural.shape = 2;
+    ps.structural.load_mode = 3;
+    ps.structural.thickness_mm = 3.25f;
+    ps.structural.target_load_kg = 5.5f;
+    ps.post_cure.uv_station = 3;
+    ps.post_cure.custom_uv_mw = 7.4f;
+    ps.post_cure.cure_method = 1;
+    ps.post_cure.chamber_temp_c = 38.0f;
+    ps.uv_sim.show_overlay = true;
+    ps.uv_sim.lamp_pos_x = 12.5f;
+    ps.uv_sim.lamp_pos_y = -48.0f;
+    ps.uv_sim.lamp_pos_z = 82.0f;
+    ps.uv_sim.lamp_optical_watts = 9.5f;
+    ps.uv_sim.turntable_360 = true;
+    ps.uv_sim.live_diy_sync = true;
+
+    const std::string sr6_path = "/tmp/sandyr6_test_project.sr6";
+    auto save_r = save_sr6_project(sr6_path, sc, ps);
+    CHECK(save_r.ok);
+    CHECK(save_r.object_count == sc.objects().size());
+    CHECK(save_r.group_count == 1);
+    CHECK(save_r.compressed_bytes > 36);
+
+    Scene loaded_sc;
+    ProjectSettings loaded_ps;
+    auto load_r = load_sr6_project(sr6_path, loaded_sc, loaded_ps);
+    CHECK(load_r.ok);
+    CHECK(loaded_sc.objects().size() == sc.objects().size());
+    CHECK(loaded_sc.groups().size() == 1);
+    CHECK(loaded_sc.groups()[0].name == "Keycap Assembly");
+    CHECK(loaded_sc.selected_ids().size() == 2);
+
+    const SceneObject* la = loaded_sc.find(id_a);
+    CHECK(la != nullptr && la->name == "KeycapBody");
+    CHECK(std::fabs(la->position.x - 1.5f) < 1e-4f);
+    CHECK(std::fabs(la->rotation_deg.z - 30.0f) < 1e-4f);
+    CHECK(la->group_id == gid);
+    CHECK(la->support_pins.size() == sc.find(id_a)->support_pins.size());
+    CHECK(loaded_sc.find_support_object_for(id_a) != nullptr);
+
+    // Verify all 7 settings sections survived round-trip
+    CHECK(std::fabs(loaded_ps.slice.layer_height_mm - 0.03f) < 1e-4f);
+    CHECK(std::fabs(loaded_ps.slice.normal_exposure_s - 2.35f) < 1e-4f);
+    CHECK(loaded_ps.slice.bottom_layer_count == 6);
+    CHECK(loaded_ps.slice.anti_aliasing == 4);
+    CHECK(std::fabs(loaded_ps.supports.top_diameter_mm - sup_s.top_diameter_mm) < 1e-4f);
+    CHECK(loaded_ps.resin_shared.creality_preset == 7);
+    CHECK(loaded_ps.resin_shared.use_blend == true);
+    CHECK(loaded_ps.resin_shared.blend_pcts[2] == 15);
+    CHECK(std::fabs(loaded_ps.exposure.uv_mw_cm2 - 4.6f) < 1e-4f);
+    CHECK(loaded_ps.exposure.lcd_age_hours == 320);
+    CHECK(loaded_ps.structural.shape == 2);
+    CHECK(std::fabs(loaded_ps.structural.target_load_kg - 5.5f) < 1e-4f);
+    CHECK(loaded_ps.post_cure.uv_station == 3);
+    CHECK(std::fabs(loaded_ps.post_cure.custom_uv_mw - 7.4f) < 1e-4f);
+    CHECK(loaded_ps.uv_sim.show_overlay == true);
+    CHECK(std::fabs(loaded_ps.uv_sim.lamp_pos_x - 12.5f) < 1e-4f);
+    CHECK(loaded_ps.uv_sim.turntable_360 == true);
+    CHECK(loaded_ps.uv_sim.live_diy_sync == true);
+
+    // Verify CRC-32 tamper detection rejects a 1-byte flip
+    {
+        std::fstream f(sr6_path, std::ios::in | std::ios::out | std::ios::binary);
+        CHECK(f.is_open());
+        f.seekg(40);
+        char b = 0;
+        f.read(&b, 1);
+        b ^= 0x5A;
+        f.seekp(40);
+        f.write(&b, 1);
+    }
+    Scene bad_sc;
+    ProjectSettings bad_ps;
+    auto bad_r = load_sr6_project(sr6_path, bad_sc, bad_ps);
+    CHECK(!bad_r.ok);
+    std::remove(sr6_path.c_str());
+
+    std::cout << "[PASS] .sr6 Project Container (CRC-32 + zlib + 7 settings domains) & Save Selected Export\n";
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -1998,6 +2156,7 @@ int main() {
     test_uv_light_source_simulator();
     test_scene_grouping_and_reordering();
     test_supports_v3_and_nonzero_winding_keycap();
+    test_sr6_project_and_selected_export();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }
