@@ -1,0 +1,309 @@
+
+# 2026-12-13 01:26:02.088920
++y
+
+# 2026-12-13 01:26:10.889405
++/code
+
+# 2026-12-13 01:26:14.472544
++add *
+
+# 2026-12-13 01:26:23.349452
++/ask
+
+# 2026-12-13 01:26:42.841236
++how much files and for what are here
+
+# 2026-12-13 01:32:58.566647
++/ask
+
+# 2026-12-13 01:33:51.228776
++/add src
+
+# 2026-12-13 01:34:34.438071
++consider the following files, center on main.cpp, summarize verbosively what main does
+
+# 2026-12-13 01:34:47.935859
++n
+
+# 2026-12-13 01:34:51.939003
++/clear
+
+# 2026-12-13 01:35:01.668883
++/drop 
+
+# 2026-12-13 01:35:26.113939
++/clear
+
+# 2026-12-13 01:36:09.286776
++/add src/main.cpp
+
+# 2026-12-13 01:36:13.407937
++/context
+
+# 2026-12-13 01:36:22.670369
++/ask
+
+# 2026-12-13 01:36:32.497084
++/tokens
+
+# 2026-12-13 01:37:16.968237
++/add src/core/avx_math.cpp src/core/avx_math.hpp
+
+# 2026-12-13 01:37:18.810946
++/tokens
+
+# 2026-12-13 01:37:39.706542
++/drop src/core/avx_math.cpp
+
+# 2026-12-13 01:38:05.974760
++based on this files, can you explain me the avx math going on and its relation with main.cpp?
+
+# 2026-12-13 02:15:07.550790
++/save .aider-session.txt
+
+# 2026-12-13 02:15:46.621763
++write what we talked about in a bullet_point.md summary for a next session
+
+# 2026-12-13 02:31:17.940175
++/copy
+
+# 2026-12-13 02:33:07.849356
++/chat-mode
+
+# 2026-12-13 02:33:46.048531
++/chat-mode code
+
+# 2026-12-13 02:34:14.030087
++write the summary you just made into a SUMMARY.md file
+
+# 2026-12-13 03:13:07.564140
++y
+
+# 2026-12-13 04:23:31.565900
++/tokens
+
+# 2026-12-13 04:24:40.623181
++/add src/core/avx_
+
+# 2026-12-13 04:24:44.505631
++n
+
+# 2026-12-13 04:24:51.101544
++/add src/core/avx_math.cpp
+
+# 2026-12-13 04:24:56.726648
++/tokens
+
+# 2026-12-13 04:25:18.463777
++add src/ui/main_window.cpp
+
+# 2026-12-13 04:25:22.946375
++Y
+
+# 2026-12-13 04:25:36.609992
++n
+
+# 2026-12-13 04:25:45.895329
++/tokens
+
+# 2026-12-13 04:26:00.931155
++/drop src/ui/main_window.cpp
+
+# 2026-12-13 04:26:42.412765
++Summarize and explain thoroughly relationships on this avx math files, explain every concept and assume basic knowledge of C
+
+# 2026-12-13 07:04:43.407366
++tell me what these files do
+
+# 2026-12-13 08:01:22.981466
++/tokens
+
+# 2026-12-13 08:01:49.294386
++src/*
+
+# 2026-12-13 08:01:54.526372
++add src/*
+
+# 2026-12-13 08:01:59.188438
++/add src/*
+
+# 2026-12-13 08:02:04.508417
++/tokens
+
+# 2026-12-13 08:03:15.300515
++/add src/*
+
+# 2026-12-13 08:03:20.340636
++/tokens
+
+# 2026-12-13 08:04:34.446298
++/add src/core/avx_math_matrix.cpp
+
+# 2026-12-13 08:04:38.080102
++/tokens
+
+# 2026-12-13 08:04:53.961395
++/add src/core/avx_math_
+
+# 2026-12-13 08:04:57.969591
++/add src/core/avx_math_*
+
+# 2026-12-13 08:05:07.436254
++/tokens
+
+# 2026-12-13 08:05:21.686310
++give me an overview of the relationships of these files, deep dive
+
+# 2026-12-13 10:21:54.037919
++/tokens
+
+# 2026-12-13 10:22:18.112239
++/add src/core/avx_math_matrix.cpp
+
+# 2026-12-13 10:22:22.949709
++/tokens
+
+# 2026-12-13 10:22:42.486973
++/add src/core/avx_math_geometry.cpp
+
+# 2026-12-13 10:22:44.828026
++/tokens
+
+# 2026-12-13 10:23:16.888529
++/drop src/core/avx_math_geometry.cpp
+
+# 2026-12-13 10:23:18.822800
++/tokens
+
+# 2026-12-13 10:25:06.584016
++explain the relation between avx_math_matrix.cpp and avx_math.hpp, write findings and deep dive into a new folde called "aider-finds", store avx related finds under a file named "aider-avx.MD"
+
+# 2026-12-13 12:05:45.555421
++matrix operations dive
+
+# 2026-12-13 12:52:40.383160
++n
+
+# 2026-12-13 18:38:56.872632
++/reasoning-effort
+
+# 2026-12-13 18:40:25.016073
++/add src/core/avx_math_mat4.cpp
+
+# 2026-12-13 18:40:28.483334
++/toke
+
+# 2026-12-13 18:41:33.472446
++explain how this file works, do a deep dive, summarize under a new folder called "aider-tests", new file shall be called "mat4-aider-findings.md"
+
+# 2026-12-13 19:03:52.300849
++n
+
+# 2026-12-13 19:04:16.632216
++/chat
+
+# 2026-12-13 19:04:22.317030
++/chat-mode
+
+# 2026-12-13 19:05:25.937079
++/add src/core/avx
+
+# 2026-12-13 19:05:37.462555
++/add src/core/avx_math_mat4.cpp
+
+# 2026-12-13 19:05:56.354486
++/ask
+
+# 2026-12-13 19:06:09.405388
++/tokens
+
+# 2026-12-13 19:08:47.855745
++/add avx_mat4_finds.md
+
+# 2026-12-13 19:08:51.363242
++y
+
+# 2026-12-13 19:09:09.824973
++do a deep dive on src/core/avx_math_mat4.cpp
+
+# 2026-12-13 19:10:15.102679
++/add avx_mat4_finds.md
+
+# 2026-12-13 19:10:17.730505
++do a deep dive on src/core/avx_math_mat4.cpp
+
+# 2026-12-13 19:10:26.031330
++y
+
+# 2026-12-13 19:12:03.957916
++/tokens
+
+# 2026-12-13 19:12:08.700649
++/clear
+
+# 2026-12-13 19:12:10.634707
++/tokens
+
+# 2026-12-13 19:13:42.584275
++/reasoning-effort
+
+# 2026-12-13 19:13:46.699727
++/tokens
+
+# 2026-12-13 19:14:40.985524
++/add avx_mat4_finds.md
+
+# 2026-12-13 19:15:13.282278
++/read-only src/core/avx_math_mat4.cpp
+
+# 2026-12-13 19:15:44.344839
++Do a deep dive on avx_math_mat4,write findings to avx_mat4
+
+# 2026-12-13 21:33:52.131929
++y
+
+# 2026-12-13 21:37:37.383866
++/drop Mat
+
+# 2026-12-13 21:38:04.623308
++do a write up of what you found on avx_mat4_finds.md
+
+# 2026-12-13 21:42:44.437022
++/tokens
+
+# 2026-12-13 21:42:59.750241
++/drop }
+
+# 2026-12-13 21:43:03.692683
++/clear
+
+# 2026-12-13 21:43:06.115846
++/tokens
+
+# 2026-12-13 21:43:16.118262
++do a write up of what you found on avx_mat4_finds.md
+
+# 2026-12-13 21:51:27.583206
++n
+
+# 2026-12-13 22:06:14.932509
++/tok
+
+# 2026-12-13 22:11:34.800984
++write up that info to avx_mat4_finds.md and make it a single edit
+
+# 2026-12-13 22:41:53.398900
++n
+
+# 2026-12-13 22:43:03.252337
++test
+
+# 2026-12-13 22:44:07.025145
++:q
+
+# 2026-12-13 22:51:05.393320
++test
+
+# 2026-12-13 22:56:55.478946
++/tokens
