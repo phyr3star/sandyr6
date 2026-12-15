@@ -64,8 +64,9 @@ OpResult radial_array_mesh(Mesh& mesh, int count = 6, float radius_mm = 15.0f, i
 // Planar slice/cut along axis (0=X, 1=Y, 2=Z) at plane_pos; keeps >= plane_pos if keep_above
 OpResult planar_cut_mesh(Mesh& mesh, int axis, float plane_pos, bool keep_above = true, bool cap_cut = true);
 
-// Repair: weld duplicate vertices, snap seam cracks, split T-junctions, cap open boundary loops & fix winding
-OpResult repair_mesh(Mesh& mesh, float weld_epsilon = 1e-4f);
+// Repair: weld duplicate vertices, snap seam cracks, split T-junctions & fix winding.
+// Hole capping is OFF by default so carved holes/cutouts are never accidentally sealed; pass cap_holes=true to fill open loops.
+OpResult repair_mesh(Mesh& mesh, float weld_epsilon = 1e-4f, bool cap_holes = false);
 
 // Combine multiple meshes (with their world transforms) into a single mesh
 OpResult merge_meshes(const std::vector<const Mesh*>& meshes,

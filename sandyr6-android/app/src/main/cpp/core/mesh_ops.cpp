@@ -612,7 +612,7 @@ OpResult planar_cut_mesh(Mesh& mesh, int axis, float plane_pos, bool keep_above,
     return {true, "Planar cut complete (" + std::to_string(mesh.triangle_count()) + " tris)."};
 }
 
-OpResult repair_mesh(Mesh& mesh, float weld_epsilon) {
+OpResult repair_mesh(Mesh& mesh, float weld_epsilon, bool cap_holes) {
     if (mesh.empty()) return {false, "Empty mesh."};
 
     const float inv_eps = 1.0f / std::max(1e-6f, weld_epsilon);
@@ -901,9 +901,9 @@ OpResult repair_mesh(Mesh& mesh, float weld_epsilon) {
         }
     }
 
-    // Pass C: Cap remaining closed boundary loops (ear-clipping with centroid fallback)
+    // Pass C: Cap remaining closed boundary loops ONLY when explicitly requested (cap_holes == true)
     std::size_t holes_capped = 0;
-    {
+    if (cap_holes) {
         std::vector<std::pair<uint32_t, uint32_t>> oedges;
         std::vector<uint32_t> overts;
         collect_open_edges(clean, oedges, overts);

@@ -274,7 +274,8 @@ void MainWindow::setup_menus_and_toolbar() {
     m_mesh->addSeparator();
     m_mesh->addAction("Subdivide (1 -> 4)", this, &MainWindow::on_subdivide);
     m_mesh->addAction("Flip Normals", this, &MainWindow::on_flip_normals);
-    m_mesh->addAction("Repair & Weld Mesh", this, &MainWindow::on_repair_mesh);
+    m_mesh->addAction("Repair & Weld Mesh (Safe — Keeps Carved Holes)", this, &MainWindow::on_repair_mesh);
+    m_mesh->addAction("Cap Open Holes (Fill Missing Faces)", this, &MainWindow::on_cap_open_holes);
     m_mesh->addAction("Copy Supports as Standalone Object", this, &MainWindow::on_support_copy_standalone);
     m_mesh->addAction("Merge & Repair Selected (Model + Supports)", this, &MainWindow::on_merge_and_repair);
     m_mesh->addAction("Merge Selected Objects", this, &MainWindow::on_merge_selected);
@@ -4298,11 +4299,26 @@ void MainWindow::on_repair_mesh() {
     if (targets.empty()) return;
     scene_.push_undo_state("Repair Mesh");
     OpResult last_r;
-    for (SceneObject* o : targets) last_r = repair_mesh(o->mesh);
+    for (SceneObject* o : targets) last_r = repair_mesh(o->mesh, 1e-4f, false);
     refresh_all_ui();
     statusBar()->showMessage(targets.size() == 1
         ? QString::fromStdString(last_r.message)
         : QString("Repaired & welded %1 selected objects.").arg(targets.size()), 5000);
+}
+
+void MainWindow::on_cap_open_holes() {
+    std::vector<SceneObject*> targets;
+    for (SceneObject* o : scene_.selected_objects()) {
+        if (o && !o->locked) targets.push_back(o);
+    }
+    if (targets.empty()) return;
+    scene_.push_undo_state("Cap Open Holes");
+    OpResult last_r;
+    for (SceneObject* o : targets) last_r = repair_mesh(o->mesh, 1e-4f, true);
+    refresh_all_ui();
+    statusBar()->showMessage(targets.size() == 1
+        ? QString::fromStdString(last_r.message)
+        : QString("Capped open holes on %1 selected objects.").arg(targets.size()), 5000);
 }
 
 void MainWindow::on_subdivide() {

@@ -2210,14 +2210,18 @@ void test_repair_tjunctions_holes_and_union_watertight() {
     auto dub = ubox.compute_diagnostics();
     CHECK(dub.is_watertight && dub.open_boundary_edges == 0 && dub.non_manifold_edges == 0);
 
-    // 3. Explicit missing-face hole capping (delete 2 triangles from a watertight box -> 4-edge hole)
+    // 3. Default repair_mesh MUST NOT auto-cap open holes; explicit cap_holes=true caps them cleanly
     Mesh holed = make_box(20.0f, 20.0f, 20.0f, 1, 1, 1);
     holed.i0.resize(holed.triangle_count() - 2);
     holed.i1.resize(holed.i0.size());
     holed.i2.resize(holed.i0.size());
     holed.recompute_normals_and_bounds();
     CHECK(!holed.compute_diagnostics().is_watertight);
-    auto r_hole = repair_mesh(holed);
+    auto r_nocap = repair_mesh(holed, 1e-4f, false);
+    CHECK(r_nocap.ok && r_nocap.message.find("capped") == std::string::npos);
+    CHECK(!holed.compute_diagnostics().is_watertight); // Carved/open hole preserved!
+
+    auto r_hole = repair_mesh(holed, 1e-4f, true);
     CHECK(r_hole.ok && r_hole.message.find("capped") != std::string::npos);
     auto dh = holed.compute_diagnostics();
     CHECK(dh.is_watertight && dh.open_boundary_edges == 0 && approx(dh.signed_volume_mm3, 8000.0, 1.0));

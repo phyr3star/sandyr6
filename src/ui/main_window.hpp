@@ -122,6 +122,7 @@ private slots:
     void on_mirror(int axis);
     void on_flip_normals();
     void on_repair_mesh();
+    void on_cap_open_holes();
     void on_subdivide();
     void on_apply_taper();
     void on_apply_twist();

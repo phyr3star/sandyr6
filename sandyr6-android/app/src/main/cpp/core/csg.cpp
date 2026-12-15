@@ -331,8 +331,8 @@ OpResult csg_boolean(const Mesh& a, const Mat4& mat_a,
         return {false, "CSG boolean resulted in zero valid triangles."};
     }
 
-    // Automatically weld seams, split BSP T-junctions & cap hairline coplanar slits
-    repair_mesh(out_mesh, 1e-4f);
+    // Automatically weld seams & split BSP T-junctions (never auto-cap carved holes!)
+    repair_mesh(out_mesh, 1e-4f, false);
 
     return {true, "CSG complete: " + std::to_string(out_mesh.triangle_count()) + " triangles."};
 }
