@@ -1,4 +1,5 @@
 #include "core/avx_math.hpp"
+#include "core/bolt_factory.hpp"
 #include "core/csg.hpp"
 #include "core/cure_calc.hpp"
 #include "core/memory_budget.hpp"
@@ -2129,6 +2130,66 @@ static void test_sr6_project_and_selected_export() {
     std::cout << "[PASS] .sr6 Project Container (CRC-32 + zlib + 7 settings domains) & Save Selected Export\n";
 }
 
+void test_bolt_factory_watertight_and_csg() {
+    // 1. All 5 bolt head styles (Hex, SocketCap, Countersunk, Pan, Headless) with shank
+    const BoltHeadType heads[] = {
+        BoltHeadType::Hex, BoltHeadType::SocketCap, BoltHeadType::Countersunk,
+        BoltHeadType::Pan, BoltHeadType::None
+    };
+    for (BoltHeadType ht : heads) {
+        BoltParams bp = make_bolt_preset(BoltPreset::M6, BoltPartKind::Bolt, BoltResinFit::StandardUV);
+        bp.head_type = ht;
+        bp.shank_length_mm = 3.0f;
+        Mesh m = make_bolt(bp);
+        auto d = m.compute_diagnostics();
+        CHECK(d.is_watertight);
+        CHECK(d.open_boundary_edges == 0);
+        CHECK(d.non_manifold_edges == 0);
+        CHECK(d.signed_volume_mm3 > 100.0);
+        CHECK(approx(m.local_bounds.min_pt.z, 0.0, 1e-3));
+    }
+
+    // 2. Female threaded Hex Nut (watertight internal helical thread, outward CCW winding)
+    BoltParams nut_p = make_bolt_preset(BoltPreset::M8, BoltPartKind::Nut, BoltResinFit::PlantBasedPLA);
+    CHECK(approx(nut_p.clearance_mm, 0.16, 1e-4));
+    Mesh nut = make_bolt(nut_p);
+    auto d_nut = nut.compute_diagnostics();
+    CHECK(d_nut.is_watertight);
+    CHECK(d_nut.open_boundary_edges == 0);
+    CHECK(d_nut.non_manifold_edges == 0);
+    CHECK(d_nut.signed_volume_mm3 > 200.0);
+    CHECK(approx(nut.local_bounds.min_pt.z, 0.0, 1e-3));
+
+    // 3. Screw-Hole Thread Cutter (Standard UV +0.12 mm vs Plant-Based PLA +0.16 mm) + CSG Subtract into Boss
+    BoltParams cut_std = make_bolt_preset(BoltPreset::M6, BoltPartKind::ThreadCutter, BoltResinFit::StandardUV);
+    BoltParams cut_pla = make_bolt_preset(BoltPreset::M6, BoltPartKind::ThreadCutter, BoltResinFit::PlantBasedPLA);
+    CHECK(cut_pla.clearance_mm > cut_std.clearance_mm);
+    cut_std.thread_length_mm = 10.0f;
+    cut_std.segments = 24;
+    Mesh cutter = make_bolt(cut_std);
+    auto d_cut = cutter.compute_diagnostics();
+    CHECK(d_cut.is_watertight && d_cut.open_boundary_edges == 0 && d_cut.non_manifold_edges == 0);
+    CHECK(d_cut.signed_volume_mm3 > 100.0);
+
+    // Carve female M6 thread into a 15 mm boss via CSG Subtract (A - B)
+    Mesh boss = make_cylinder(7.5f, 10.0f, 24);
+    double boss_vol = boss.compute_diagnostics().signed_volume_mm3;
+    Mesh threaded_boss;
+    auto csg_r = csg_boolean(boss, Mat4::identity(), cutter, Mat4::translation({0.0f, 0.0f, -0.5f}),
+                             CsgOp::Subtract, threaded_boss);
+    CHECK(csg_r.ok);
+    auto d_tb = threaded_boss.compute_diagnostics();
+    CHECK(d_tb.signed_volume_mm3 > 100.0 && d_tb.signed_volume_mm3 < boss_vol * 0.90);
+
+    // 4. Quarter-inch tripod preset naming & boss recommendation
+    BoltParams unc = make_bolt_preset(BoltPreset::QuarterInch20, BoltPartKind::ThreadCutter, BoltResinFit::StandardUV);
+    CHECK(format_bolt_object_name(unc) == "ThreadCutter_1-4-20");
+    CHECK(recommended_min_boss_od_mm(unc, BoltResinFit::PlantBasedPLA) >
+          recommended_min_boss_od_mm(unc, BoltResinFit::AbsLikeTough));
+
+    std::cout << "[PASS] Bolt Factory (5 head styles, threaded Hex Nut, Resin ThreadCutter + CSG Subtract)\n";
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -2157,6 +2218,7 @@ int main() {
     test_scene_grouping_and_reordering();
     test_supports_v3_and_nonzero_winding_keycap();
     test_sr6_project_and_selected_export();
+    test_bolt_factory_watertight_and_csg();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }

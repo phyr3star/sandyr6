@@ -1,5 +1,6 @@
 #include "ui/main_window.hpp"
 
+#include "core/bolt_factory.hpp"
 #include "core/csg.hpp"
 #include "core/memory_budget.hpp"
 #include "core/mesh_ops.hpp"
@@ -263,6 +264,7 @@ void MainWindow::setup_menus_and_toolbar() {
     m_add->addAction("Base Plate", this, &MainWindow::on_add_plate);
     m_add->addSeparator();
     m_add->addAction("Parametric Primitive...", QKeySequence(Qt::SHIFT | Qt::Key_A), this, &MainWindow::on_add_parametric_dialog);
+    m_add->addAction("Bolt / Thread Factory...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_B), this, &MainWindow::on_add_bolt_factory);
 
     // --- Mesh & Boolean Menu ---
     auto* m_mesh = menuBar()->addMenu("&Mesh");
@@ -431,6 +433,14 @@ void MainWindow::setup_docks() {
     add_pbtn("Tube",     2, 1, &MainWindow::on_add_tube);
     add_pbtn("Plate",    3, 0, &MainWindow::on_add_plate);
     add_pbtn("Custom...",3, 1, &MainWindow::on_add_parametric_dialog);
+    auto* b_bolt = new QPushButton("Bolt...");
+    b_bolt->setToolTip("Open Bolt / Thread Factory (male bolts, hex nuts & resin screw-hole cutters)");
+    connect(b_bolt, &QPushButton::clicked, this, [this]() { open_bolt_factory_dialog(0); });
+    prim_grid->addWidget(b_bolt, 4, 0);
+    auto* b_thread_cut = new QPushButton("Hole Cut...");
+    b_thread_cut->setToolTip("Open Bolt Factory in Resin Screw-Hole Thread Cutter mode (for CSG Subtract A-B)");
+    connect(b_thread_cut, &QPushButton::clicked, this, [this]() { open_bolt_factory_dialog(1); });
+    prim_grid->addWidget(b_thread_cut, 4, 1);
     prim_v->addLayout(prim_grid);
     left_lay->addWidget(prim_box);
 
@@ -4075,6 +4085,187 @@ void MainWindow::on_add_parametric_dialog() {
     case 6: scene_.add_object("Plate", make_plate(v1, std::max(0.5f, v2), std::max(0.2f, v3), std::min(s, 32), std::min(s, 32))); break;
     }
     refresh_all_ui();
+}
+
+void MainWindow::on_add_bolt_factory() {
+    open_bolt_factory_dialog(0);
+}
+
+void MainWindow::open_bolt_factory_dialog(int default_part_kind) {
+    QDialog dlg(this);
+    dlg.setWindowTitle("SandyR6 Bolt & Resin Thread Factory (mm)");
+    auto* form = new QFormLayout(&dlg);
+
+    auto* kind_cb = new QComboBox();
+    kind_cb->addItems({
+        "Male Bolt / Screw (Head + Helical Thread)",
+        "Screw-Hole Thread Cutter (Subtract A-B)",
+        "Threaded Hex Nut (Female Internal Thread)"
+    });
+    kind_cb->setCurrentIndex(std::clamp(default_part_kind, 0, 2));
+
+    auto* preset_cb = new QComboBox();
+    preset_cb->addItems({
+        "M3 x 0.50 (Tiny — nut/insert recommended)",
+        "M4 x 0.70 (Light duty, 0.025 mm layers)",
+        "M5 x 0.80 (Light-medium, 0.030 mm layers)",
+        "M6 x 1.00 (Resin Sweet Spot)",
+        "M8 x 1.25 (Strong & smooth)",
+        "M10 x 1.50 (Heavy / Caps)",
+        "M12 x 1.75 (Coarse / Clamps)",
+        "1/4\"-20 UNC (Tripod / Camera 6.35 mm)",
+        "Custom"
+    });
+    preset_cb->setCurrentIndex(static_cast<int>(BoltPreset::M6));
+
+    auto* fit_cb = new QComboBox();
+    fit_cb->addItems({
+        "Nominal CAD (0.00 mm clearance)",
+        "Standard UV / 8K Resin (+0.12 mm hole / -0.06 mm bolt)",
+        "Plant-Based / Bio-PLA Resin (+0.16 mm hole / -0.08 mm bolt)",
+        "ABS-Like / Tough Resin (+0.10 mm hole / -0.05 mm bolt)",
+        "Custom"
+    });
+    fit_cb->setCurrentIndex(default_part_kind == 0 ? 0 : static_cast<int>(BoltResinFit::StandardUV));
+
+    auto* head_cb = new QComboBox();
+    head_cb->addItems({"Hex Head", "Socket Cap (SHCS)", "Countersunk (90 deg)", "Pan / Dome", "None (Threaded Rod)"});
+
+    auto* sp_major = make_spin(2.0, 100.0, 0.5, 2, " mm");
+    auto* sp_pitch = make_spin(0.35, 10.0, 0.05, 2, " mm");
+    auto* sp_tlen  = make_spin(2.0, 200.0, 1.0, 2, " mm");
+    auto* sp_shank = make_spin(0.0, 150.0, 1.0, 2, " mm");
+    auto* sp_hdiam = make_spin(0.0, 150.0, 0.5, 2, " mm");
+    auto* sp_hht   = make_spin(0.0, 80.0,  0.5, 2, " mm");
+    auto* sp_clear = make_spin(-0.50, 0.60, 0.01, 3, " mm");
+    auto* sp_flat  = make_spin(8.0, 30.0, 1.0, 0, " %");
+    auto* sp_chamf = make_spin(0.3, 6.0, 0.1, 2, " mm");
+    auto* sp_segs  = new QSpinBox(); sp_segs->setRange(18, 60); sp_segs->setSingleStep(6); sp_segs->setValue(36);
+    auto* chk_chamf = new QCheckBox("Add 45 deg top entry chamfer (recommended for Thread Cutter)");
+    chk_chamf->setChecked(true);
+
+    auto* info_lbl = new QLabel();
+    info_lbl->setWordWrap(true);
+    info_lbl->setStyleSheet("color: #cfe8ff; background: #1e2833; padding: 6px; border-radius: 4px;");
+
+    form->addRow("Part Mode:", kind_cb);
+    form->addRow("Thread Preset:", preset_cb);
+    form->addRow("Resin Fit:", fit_cb);
+    form->addRow("Head Style:", head_cb);
+    form->addRow("Major Diam (OD):", sp_major);
+    form->addRow("Thread Pitch:", sp_pitch);
+    form->addRow("Thread / Nut Len:", sp_tlen);
+    form->addRow("Unthreaded Shank:", sp_shank);
+    form->addRow("Head / Nut AF:", sp_hdiam);
+    form->addRow("Head Height:", sp_hht);
+    form->addRow("Radial Clearance:", sp_clear);
+    form->addRow("Crest/Root Flat:", sp_flat);
+    form->addRow("Entry Chamfer:", sp_chamf);
+    form->addRow("", chk_chamf);
+    form->addRow("Segments / Turn:", sp_segs);
+    form->addRow(info_lbl);
+
+    bool syncing = false;
+    auto read_params = [&]() -> BoltParams {
+        BoltParams bp;
+        bp.part_kind = static_cast<BoltPartKind>(kind_cb->currentIndex());
+        bp.head_type = static_cast<BoltHeadType>(head_cb->currentIndex());
+        bp.major_diameter_mm = static_cast<float>(sp_major->value());
+        bp.pitch_mm = static_cast<float>(sp_pitch->value());
+        bp.thread_length_mm = static_cast<float>(sp_tlen->value());
+        bp.shank_length_mm = static_cast<float>(sp_shank->value());
+        bp.head_diameter_mm = static_cast<float>(sp_hdiam->value());
+        bp.head_height_mm = static_cast<float>(sp_hht->value());
+        bp.clearance_mm = static_cast<float>(sp_clear->value());
+        bp.crest_flat_ratio = static_cast<float>(sp_flat->value()) * 0.01f;
+        bp.add_entry_chamfer = chk_chamf->isChecked();
+        bp.entry_chamfer_mm = static_cast<float>(sp_chamf->value());
+        bp.segments = sp_segs->value();
+        return bp;
+    };
+
+    auto update_info = [&]() {
+        BoltParams bp = read_params();
+        auto rfit = static_cast<BoltResinFit>(fit_cb->currentIndex());
+        float eff_maj = bp.major_diameter_mm + 2.0f * bp.clearance_mm;
+        float eff_min = std::max(0.5f, eff_maj - 2.0f * 0.5413f * bp.pitch_mm);
+        float min_boss = recommended_min_boss_od_mm(bp, rfit);
+        QString tip;
+        if (bp.part_kind == BoltPartKind::ThreadCutter) {
+            tip = QString("Cutter Eff. Major=%1 mm | Minor=%2 mm | Min Boss OD>=%3 mm.\n"
+                          "Place inside boss, select Boss [A] + Shift-Click Cutter [B] -> Subtract (A-B).")
+                      .arg(eff_maj, 0, 'f', 2).arg(eff_min, 0, 'f', 2).arg(min_boss, 0, 'f', 1);
+            if (bp.pitch_mm < 0.75f) {
+                tip += "\nWarning: pitch < 0.75 mm is very fine for Standard/PLA resin; use 0.025 mm Z or captive nut.";
+            }
+        } else if (bp.part_kind == BoltPartKind::Nut) {
+            tip = QString("Female Hex Nut Bore: Major=%1 mm | Minor=%2 mm. Print vertical at 0.030 mm Z.")
+                      .arg(eff_maj, 0, 'f', 2).arg(eff_min, 0, 'f', 2);
+        } else {
+            tip = QString("Male Bolt: Eff. Major=%1 mm | Minor=%2 mm | Pitch=%3 mm. Print vertical for round threads.")
+                      .arg(eff_maj, 0, 'f', 2).arg(eff_min, 0, 'f', 2).arg(bp.pitch_mm, 0, 'f', 2);
+        }
+        info_lbl->setText(tip);
+    };
+
+    auto apply_preset = [&]() {
+        syncing = true;
+        auto kind = static_cast<BoltPartKind>(kind_cb->currentIndex());
+        auto preset = static_cast<BoltPreset>(preset_cb->currentIndex());
+        auto rfit = static_cast<BoltResinFit>(fit_cb->currentIndex());
+        if (preset != BoltPreset::Custom) {
+            BoltParams bp = make_bolt_preset(preset, kind, rfit);
+            sp_major->setValue(bp.major_diameter_mm);
+            sp_pitch->setValue(bp.pitch_mm);
+            sp_tlen->setValue(bp.thread_length_mm);
+            sp_hdiam->setValue(bp.head_diameter_mm);
+            sp_hht->setValue(bp.head_height_mm);
+            sp_chamf->setValue(bp.entry_chamfer_mm);
+            sp_flat->setValue(bp.crest_flat_ratio * 100.0);
+            if (rfit != BoltResinFit::Custom) sp_clear->setValue(bp.clearance_mm);
+        } else if (rfit != BoltResinFit::Custom) {
+            sp_clear->setValue(recommended_bolt_clearance_mm(rfit, kind));
+        }
+        const bool is_bolt = (kind == BoltPartKind::Bolt);
+        const bool is_cut  = (kind == BoltPartKind::ThreadCutter);
+        head_cb->setEnabled(is_bolt);
+        sp_shank->setEnabled(is_bolt);
+        sp_hdiam->setEnabled(!is_cut);
+        sp_hht->setEnabled(is_bolt);
+        chk_chamf->setEnabled(is_cut);
+        sp_chamf->setEnabled(is_cut && chk_chamf->isChecked());
+        syncing = false;
+        update_info();
+    };
+
+    connect(kind_cb,   QOverload<int>::of(&QComboBox::currentIndexChanged), apply_preset);
+    connect(preset_cb, QOverload<int>::of(&QComboBox::currentIndexChanged), apply_preset);
+    connect(fit_cb,    QOverload<int>::of(&QComboBox::currentIndexChanged), apply_preset);
+    connect(chk_chamf, &QCheckBox::toggled, [&](bool on) {
+        sp_chamf->setEnabled(kind_cb->currentIndex() == 1 && on);
+        update_info();
+    });
+    for (auto* sp : {sp_major, sp_pitch, sp_tlen, sp_shank, sp_hdiam, sp_hht, sp_clear, sp_flat, sp_chamf}) {
+        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), [&](double) {
+            if (!syncing) update_info();
+        });
+    }
+    apply_preset();
+
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(bb);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    BoltParams bp = read_params();
+    Mesh m = make_bolt(bp);
+    std::string obj_name = format_bolt_object_name(bp);
+    scene_.add_object(obj_name, std::move(m));
+    refresh_all_ui();
+    statusBar()->showMessage(QString("Created %1 via Bolt Factory (watertight helical mesh).")
+                                 .arg(QString::fromStdString(obj_name)), 5000);
 }
 
 void MainWindow::on_mirror(int axis) {

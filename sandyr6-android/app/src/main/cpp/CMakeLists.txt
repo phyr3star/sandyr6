@@ -31,6 +31,8 @@ add_library(sandyr6_android_core STATIC
     core/mesh.cpp
     core/primitives.hpp
     core/primitives.cpp
+    core/bolt_factory.hpp
+    core/bolt_factory.cpp
     core/mesh_ops.hpp
     core/mesh_ops.cpp
     core/csg.hpp

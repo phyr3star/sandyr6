@@ -1,3 +1,4 @@
+#include "core/bolt_factory.hpp"
 #include "core/csg.hpp"
 #include "core/cure_calc.hpp"
 #include "core/memory_budget.hpp"
@@ -213,6 +214,21 @@ int main() {
     CHECK(std::fabs(loaded_aps.slice.normal_exposure_s - 2.4f) < 1e-4f);
     CHECK(std::fabs(loaded_aps.post_cure.custom_uv_mw - 9.2f) < 1e-4f && loaded_aps.uv_sim.turntable_360);
     std::filesystem::remove(sr6_tmp);
+
+    // Bolt Factory (Bolt, Resin ThreadCutter & Threaded Hex Nut watertightness)
+    {
+        auto b_m6 = make_bolt(make_bolt_preset(BoltPreset::M6, BoltPartKind::Bolt, BoltResinFit::StandardUV));
+        auto db = b_m6.compute_diagnostics();
+        CHECK(db.is_watertight && db.open_boundary_edges == 0 && db.non_manifold_edges == 0 && db.signed_volume_mm3 > 100.0);
+
+        auto c_pla = make_bolt(make_bolt_preset(BoltPreset::M6, BoltPartKind::ThreadCutter, BoltResinFit::PlantBasedPLA));
+        auto dc = c_pla.compute_diagnostics();
+        CHECK(dc.is_watertight && dc.open_boundary_edges == 0 && dc.non_manifold_edges == 0 && dc.signed_volume_mm3 > 100.0);
+
+        auto n_m8 = make_bolt(make_bolt_preset(BoltPreset::M8, BoltPartKind::Nut, BoltResinFit::StandardUV));
+        auto dn = n_m8.compute_diagnostics();
+        CHECK(dn.is_watertight && dn.open_boundary_edges == 0 && dn.non_manifold_edges == 0 && dn.signed_volume_mm3 > 200.0);
+    }
 
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";
     return 0;

@@ -43,6 +43,8 @@ add_library(sandyr6_core STATIC
     src/core/obj_io.cpp
     src/core/primitives.hpp
     src/core/primitives.cpp
+    src/core/bolt_factory.hpp
+    src/core/bolt_factory.cpp
     src/core/mesh_ops.hpp
     src/core/mesh_ops.cpp
     src/core/csg.hpp

@@ -115,6 +115,8 @@ private slots:
     void on_add_tube();
     void on_add_plate();
     void on_add_parametric_dialog();
+    void on_add_bolt_factory();
+    void open_bolt_factory_dialog(int default_part_kind);
 
     // Mesh modifiers & CSG
     void on_mirror(int axis);

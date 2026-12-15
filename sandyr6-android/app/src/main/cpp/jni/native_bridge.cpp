@@ -1,6 +1,7 @@
 // JNI Native Bridge connecting Android Kotlin UI / GLSurfaceView to SandyR6 ARM64 NEON Core
 // Zero Qt, Zero Wayland — 100% Android NDK native (vivo V60 Lite 5G / Dimensity 7360-Turbo).
 
+#include "core/bolt_factory.hpp"
 #include "core/csg.hpp"
 #include "core/cure_calc.hpp"
 #include "core/memory_budget.hpp"
@@ -307,9 +308,43 @@ JNIEXPORT jlong JNICALL Java_com_sandyr6_android_NativeEngine_nativeAddPrimitive
     case 3: name = "Sphere";   m = sandyr6::make_sphere(0.5f * std::min({sx, sy, sz}), 20, 36); break;
     case 4: name = "Torus";    m = sandyr6::make_torus(0.35f * std::min(sx, sy), 0.15f * std::min(sx, sy), 36, 20); break;
     case 5: name = "Tube";     m = sandyr6::make_tube(0.5f * std::min(sx, sy), 0.30f * std::min(sx, sy), sz, 36); break;
-    default: name = "Plate";   m = sandyr6::make_plate(sx, sy, std::min(sz, 10.0f), 4, 4); break;
+    case 6: name = "Plate";    m = sandyr6::make_plate(sx, sy, std::min(sz, 10.0f), 4, 4); break;
+    case 7: {
+        auto bp = sandyr6::make_bolt_preset(sandyr6::BoltPreset::M6, sandyr6::BoltPartKind::Bolt, sandyr6::BoltResinFit::StandardUV);
+        name = sandyr6::format_bolt_object_name(bp);
+        m = sandyr6::make_bolt(bp);
+        break;
+    }
+    default: {
+        auto bp = sandyr6::make_bolt_preset(sandyr6::BoltPreset::M6, sandyr6::BoltPartKind::ThreadCutter, sandyr6::BoltResinFit::StandardUV);
+        name = sandyr6::format_bolt_object_name(bp);
+        m = sandyr6::make_bolt(bp);
+        break;
+    }
     }
     return static_cast<jlong>(eng().scene.add_object(name, std::move(m), true));
+}
+
+JNIEXPORT jlong JNICALL Java_com_sandyr6_android_NativeEngine_nativeAddBolt(
+    JNIEnv*, jclass,
+    jint partKind, jint headType, jint preset, jint resinFit,
+    jfloat majorMm, jfloat pitchMm, jfloat threadLenMm, jfloat shankLenMm,
+    jfloat clearanceMm, jint segments)
+{
+    std::lock_guard<std::mutex> lk(eng().mtx);
+    auto kind = static_cast<sandyr6::BoltPartKind>(std::clamp(static_cast<int>(partKind), 0, 2));
+    auto rfit = static_cast<sandyr6::BoltResinFit>(std::clamp(static_cast<int>(resinFit), 0, 4));
+    auto pr   = static_cast<sandyr6::BoltPreset>(std::clamp(static_cast<int>(preset), 0, 8));
+    sandyr6::BoltParams bp = sandyr6::make_bolt_preset(pr, kind, rfit);
+    bp.head_type = static_cast<sandyr6::BoltHeadType>(std::clamp(static_cast<int>(headType), 0, 4));
+    if (majorMm > 1.5f) bp.major_diameter_mm = majorMm;
+    if (pitchMm > 0.3f) bp.pitch_mm = pitchMm;
+    if (threadLenMm > 1.0f) bp.thread_length_mm = threadLenMm;
+    if (shankLenMm >= 0.0f) bp.shank_length_mm = shankLenMm;
+    if (rfit == sandyr6::BoltResinFit::Custom) bp.clearance_mm = clearanceMm;
+    if (segments >= 18) bp.segments = segments;
+    sandyr6::Mesh m = sandyr6::make_bolt(bp);
+    return static_cast<jlong>(eng().scene.add_object(sandyr6::format_bolt_object_name(bp), std::move(m), true));
 }
 
 JNIEXPORT jboolean JNICALL Java_com_sandyr6_android_NativeEngine_nativeSetSelectedTransform(
