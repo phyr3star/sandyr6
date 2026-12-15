@@ -2,6 +2,7 @@
 #include "core/memory_budget.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <unordered_map>
 
@@ -714,22 +715,332 @@ OpResult repair_mesh(Mesh& mesh, float weld_epsilon) {
     }
 
     // Compact away any vertices left unreferenced after degenerate/internal-cap removal
-    {
-        const std::size_t nv = clean.vertex_count();
+    auto compact_mesh = [](Mesh& m) {
+        const std::size_t nv = m.vertex_count();
         std::vector<uint32_t> remap(nv, UINT32_MAX);
         Mesh compacted;
-        compacted.reserve(nv, clean.triangle_count());
-        for (std::size_t t = 0; t < clean.triangle_count(); ++t) {
-            uint32_t idx[3] = {clean.i0[t], clean.i1[t], clean.i2[t]};
+        compacted.reserve(nv, m.triangle_count());
+        for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+            uint32_t idx[3] = {m.i0[t], m.i1[t], m.i2[t]};
+            if (idx[0] == idx[1] || idx[1] == idx[2] || idx[2] == idx[0]) continue;
             for (int k = 0; k < 3; ++k) {
                 if (remap[idx[k]] == UINT32_MAX) {
-                    remap[idx[k]] = compacted.add_vertex(clean.vx[idx[k]], clean.vy[idx[k]], clean.vz[idx[k]]);
+                    remap[idx[k]] = compacted.add_vertex(m.vx[idx[k]], m.vy[idx[k]], m.vz[idx[k]]);
                 }
                 idx[k] = remap[idx[k]];
             }
             compacted.add_triangle(idx[0], idx[1], idx[2]);
         }
-        clean = std::move(compacted);
+        m = std::move(compacted);
+    };
+
+    compact_mesh(clean);
+
+    // Helper: collect open boundary directed half-edges (u -> v where count(u,v) > count(v,u))
+    auto collect_open_edges = [](const Mesh& m,
+                                 std::vector<std::pair<uint32_t, uint32_t>>& out_edges,
+                                 std::vector<uint32_t>& out_verts) {
+        out_edges.clear();
+        out_verts.clear();
+        std::unordered_map<uint64_t, int> he;
+        he.reserve(m.triangle_count() * 3);
+        auto key = [](uint32_t u, uint32_t v) -> uint64_t {
+            return (static_cast<uint64_t>(u) << 32) | static_cast<uint64_t>(v);
+        };
+        for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+            uint32_t a = m.i0[t], b = m.i1[t], c = m.i2[t];
+            ++he[key(a, b)];
+            ++he[key(b, c)];
+            ++he[key(c, a)];
+        }
+        std::vector<uint8_t> seen(m.vertex_count(), 0);
+        for (const auto& [k, cnt] : he) {
+            uint32_t u = static_cast<uint32_t>(k >> 32);
+            uint32_t v = static_cast<uint32_t>(k & 0xFFFFFFFFULL);
+            auto rit = he.find(key(v, u));
+            int rev = (rit != he.end()) ? rit->second : 0;
+            if (cnt > rev) {
+                for (int r = 0; r < cnt - rev; ++r) out_edges.emplace_back(u, v);
+                if (u < seen.size() && !seen[u]) { seen[u] = 1; out_verts.push_back(u); }
+                if (v < seen.size() && !seen[v]) { seen[v] = 1; out_verts.push_back(v); }
+            }
+        }
+    };
+
+    // Pass A: Snap near-coincident open boundary vertices (eliminates quantization grid-straddle cracks on CSG seams)
+    std::size_t snapped_seam_verts = 0;
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> oedges;
+        std::vector<uint32_t> overts;
+        collect_open_edges(clean, oedges, overts);
+        if (overts.size() >= 2 && overts.size() <= 12000) {
+            const float snap_eps = std::max(weld_epsilon * 5.0f, 1e-3f);
+            const float snap_eps2 = snap_eps * snap_eps;
+            std::vector<uint32_t> parent(clean.vertex_count());
+            for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = static_cast<uint32_t>(i);
+            auto find_root = [&](uint32_t x) {
+                while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+                return x;
+            };
+            for (std::size_t i = 0; i < overts.size(); ++i) {
+                uint32_t ui = overts[i];
+                Vec3 pi = clean.vertex(ui);
+                for (std::size_t j = i + 1; j < overts.size(); ++j) {
+                    uint32_t uj = overts[j];
+                    Vec3 d = clean.vertex(uj) - pi;
+                    if (d.length_sq() <= snap_eps2) {
+                        uint32_t ri = find_root(ui), rj = find_root(uj);
+                        if (ri != rj) {
+                            if (ri < rj) parent[rj] = ri;
+                            else parent[ri] = rj;
+                            ++snapped_seam_verts;
+                        }
+                    }
+                }
+            }
+            if (snapped_seam_verts > 0) {
+                for (std::size_t t = 0; t < clean.triangle_count(); ++t) {
+                    clean.i0[t] = find_root(clean.i0[t]);
+                    clean.i1[t] = find_root(clean.i1[t]);
+                    clean.i2[t] = find_root(clean.i2[t]);
+                }
+                compact_mesh(clean);
+            }
+        }
+    }
+
+    // Pass B: Iterative T-Junction Edge Splitting (fixes BSP CSG Union/Subtract split-edge seams!)
+    std::size_t stitched_tjunctions = 0;
+    {
+        const float tj_eps = std::max(weld_epsilon * 10.0f, 2e-3f);
+        const float tj_eps2 = tj_eps * tj_eps;
+        for (int pass = 0; pass < 6; ++pass) {
+            std::vector<std::pair<uint32_t, uint32_t>> oedges;
+            std::vector<uint32_t> overts;
+            collect_open_edges(clean, oedges, overts);
+            if (oedges.empty() || overts.empty() || overts.size() > 16000) break;
+
+            std::unordered_map<uint64_t, uint8_t> open_set;
+            open_set.reserve(oedges.size() * 2);
+            auto key = [](uint32_t u, uint32_t v) -> uint64_t {
+                return (static_cast<uint64_t>(u) << 32) | static_cast<uint64_t>(v);
+            };
+            for (const auto& [u, v] : oedges) open_set[key(u, v)] = 1;
+
+            AlignedVector<uint32_t> ni0, ni1, ni2;
+            ni0.reserve(clean.triangle_count() + oedges.size());
+            ni1.reserve(clean.triangle_count() + oedges.size());
+            ni2.reserve(clean.triangle_count() + oedges.size());
+            std::size_t pass_splits = 0;
+
+            std::vector<std::pair<float, uint32_t>> hits;
+            for (std::size_t t = 0; t < clean.triangle_count(); ++t) {
+                uint32_t tri[3] = {clean.i0[t], clean.i1[t], clean.i2[t]};
+                int split_edge = -1;
+                hits.clear();
+
+                for (int e = 0; e < 3; ++e) {
+                    uint32_t a = tri[e];
+                    uint32_t b = tri[(e + 1) % 3];
+                    uint32_t c = tri[(e + 2) % 3];
+                    if (open_set.find(key(a, b)) == open_set.end()) continue;
+
+                    Vec3 pa = clean.vertex(a), pb = clean.vertex(b);
+                    Vec3 ab = pb - pa;
+                    float len2 = ab.length_sq();
+                    if (len2 < 1e-10f) continue;
+                    float inv_len2 = 1.0f / len2;
+
+                    float minx = std::min(pa.x, pb.x) - tj_eps, maxx = std::max(pa.x, pb.x) + tj_eps;
+                    float miny = std::min(pa.y, pb.y) - tj_eps, maxy = std::max(pa.y, pb.y) + tj_eps;
+                    float minz = std::min(pa.z, pb.z) - tj_eps, maxz = std::max(pa.z, pb.z) + tj_eps;
+
+                    for (uint32_t v : overts) {
+                        if (v == a || v == b || v == c) continue;
+                        Vec3 pv = clean.vertex(v);
+                        if (pv.x < minx || pv.x > maxx || pv.y < miny || pv.y > maxy || pv.z < minz || pv.z > maxz) continue;
+                        float param = (pv - pa).dot(ab) * inv_len2;
+                        if (param <= 1e-4f || param >= 1.0f - 1e-4f) continue;
+                        Vec3 proj = pa + ab * param;
+                        if ((pv - proj).length_sq() <= tj_eps2) {
+                            hits.emplace_back(param, v);
+                        }
+                    }
+                    if (!hits.empty()) {
+                        split_edge = e;
+                        break;
+                    }
+                }
+
+                if (split_edge < 0) {
+                    ni0.push_back(tri[0]); ni1.push_back(tri[1]); ni2.push_back(tri[2]);
+                } else {
+                    std::sort(hits.begin(), hits.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+                    uint32_t a = tri[split_edge];
+                    uint32_t b = tri[(split_edge + 1) % 3];
+                    uint32_t c = tri[(split_edge + 2) % 3];
+                    uint32_t prev = a;
+                    for (const auto& [_, v] : hits) {
+                        if (v != prev && v != b && v != c) {
+                            ni0.push_back(prev); ni1.push_back(v); ni2.push_back(c);
+                            prev = v;
+                            ++pass_splits;
+                        }
+                    }
+                    if (prev != b && prev != c) {
+                        ni0.push_back(prev); ni1.push_back(b); ni2.push_back(c);
+                    }
+                }
+            }
+
+            if (pass_splits == 0) break;
+            clean.i0 = std::move(ni0);
+            clean.i1 = std::move(ni1);
+            clean.i2 = std::move(ni2);
+            stitched_tjunctions += pass_splits;
+        }
+    }
+
+    // Pass C: Cap remaining closed boundary loops (ear-clipping with centroid fallback)
+    std::size_t holes_capped = 0;
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> oedges;
+        std::vector<uint32_t> overts;
+        collect_open_edges(clean, oedges, overts);
+        if (!oedges.empty()) {
+            std::unordered_map<uint32_t, std::vector<std::size_t>> out_adj;
+            out_adj.reserve(oedges.size());
+            for (std::size_t i = 0; i < oedges.size(); ++i) {
+                out_adj[oedges[i].first].push_back(i);
+            }
+            std::vector<uint8_t> used(oedges.size(), 0);
+
+            for (std::size_t start_e = 0; start_e < oedges.size(); ++start_e) {
+                if (used[start_e]) continue;
+                std::vector<uint32_t> loop;
+                std::vector<std::size_t> loop_edges;
+                uint32_t start_v = oedges[start_e].first;
+                uint32_t cur = oedges[start_e].second;
+                used[start_e] = 1;
+                loop.push_back(start_v);
+                loop_edges.push_back(start_e);
+
+                bool closed = false;
+                while (loop.size() < 512) {
+                    if (cur == start_v) { closed = true; break; }
+                    loop.push_back(cur);
+                    auto it = out_adj.find(cur);
+                    if (it == out_adj.end()) break;
+                    std::size_t next_e = SIZE_MAX;
+                    for (std::size_t ei : it->second) {
+                        if (!used[ei]) { next_e = ei; break; }
+                    }
+                    if (next_e == SIZE_MAX) break;
+                    used[next_e] = 1;
+                    loop_edges.push_back(next_e);
+                    cur = oedges[next_e].second;
+                }
+                if (!closed || loop.size() < 3) {
+                    for (std::size_t ei : loop_edges) used[ei] = 0;
+                    continue;
+                }
+
+                // Reverse loop so capping triangles traverse reverse of open edges (outward CCW winding)
+                std::reverse(loop.begin(), loop.end());
+                const std::size_t k = loop.size();
+                if (k == 3) {
+                    clean.add_triangle(loop[0], loop[1], loop[2]);
+                    ++holes_capped;
+                } else if (k == 4) {
+                    float d02 = (clean.vertex(loop[0]) - clean.vertex(loop[2])).length_sq();
+                    float d13 = (clean.vertex(loop[1]) - clean.vertex(loop[3])).length_sq();
+                    if (d02 <= d13) {
+                        clean.add_triangle(loop[0], loop[1], loop[2]);
+                        clean.add_triangle(loop[0], loop[2], loop[3]);
+                    } else {
+                        clean.add_triangle(loop[1], loop[2], loop[3]);
+                        clean.add_triangle(loop[1], loop[3], loop[0]);
+                    }
+                    ++holes_capped;
+                } else {
+                    // Newell normal for 2D projection + ear-clipping
+                    Vec3 n{0, 0, 0};
+                    for (std::size_t i = 0; i < k; ++i) {
+                        Vec3 p0 = clean.vertex(loop[i]);
+                        Vec3 p1 = clean.vertex(loop[(i + 1) % k]);
+                        n.x += (p0.y - p1.y) * (p0.z + p1.z);
+                        n.y += (p0.z - p1.z) * (p0.x + p1.x);
+                        n.z += (p0.x - p1.x) * (p0.y + p1.y);
+                    }
+                    float nlen = n.length();
+                    bool ear_ok = false;
+                    if (nlen > 1e-8f) {
+                        n = n * (1.0f / nlen);
+                        Vec3 ref = (std::fabs(n.z) < 0.9f) ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+                        Vec3 ax_u = ref.cross(n).normalized();
+                        Vec3 ax_v = n.cross(ax_u);
+                        std::vector<float> px(k), py(k);
+                        for (std::size_t i = 0; i < k; ++i) {
+                            Vec3 p = clean.vertex(loop[i]);
+                            px[i] = p.dot(ax_u);
+                            py[i] = p.dot(ax_v);
+                        }
+                        auto cross2d = [&](std::size_t a, std::size_t b, std::size_t c) {
+                            return (px[b] - px[a]) * (py[c] - py[a]) - (py[b] - py[a]) * (px[c] - px[a]);
+                        };
+                        auto pt_in_tri = [&](std::size_t p, std::size_t a, std::size_t b, std::size_t c) {
+                            float c1 = cross2d(a, b, p), c2 = cross2d(b, c, p), c3 = cross2d(c, a, p);
+                            return (c1 >= -1e-7f && c2 >= -1e-7f && c3 >= -1e-7f);
+                        };
+                        std::vector<std::size_t> poly(k);
+                        for (std::size_t i = 0; i < k; ++i) poly[i] = i;
+                        std::vector<std::array<uint32_t, 3>> tris;
+                        tris.reserve(k - 2);
+                        while (poly.size() > 3) {
+                            std::size_t best_idx = SIZE_MAX;
+                            float best_diag = 1e30f;
+                            for (std::size_t i = 0; i < poly.size(); ++i) {
+                                std::size_t ia = poly[(i + poly.size() - 1) % poly.size()];
+                                std::size_t ib = poly[i];
+                                std::size_t ic = poly[(i + 1) % poly.size()];
+                                if (cross2d(ia, ib, ic) <= 1e-9f) continue;
+                                bool blocked = false;
+                                for (std::size_t j = 0; j < poly.size(); ++j) {
+                                    std::size_t ip = poly[j];
+                                    if (ip == ia || ip == ib || ip == ic) continue;
+                                    if (pt_in_tri(ip, ia, ib, ic)) { blocked = true; break; }
+                                }
+                                if (blocked) continue;
+                                float diag = (clean.vertex(loop[ia]) - clean.vertex(loop[ic])).length_sq();
+                                if (diag < best_diag) { best_diag = diag; best_idx = i; }
+                            }
+                            if (best_idx == SIZE_MAX) break;
+                            std::size_t ia = poly[(best_idx + poly.size() - 1) % poly.size()];
+                            std::size_t ib = poly[best_idx];
+                            std::size_t ic = poly[(best_idx + 1) % poly.size()];
+                            tris.push_back({loop[ia], loop[ib], loop[ic]});
+                            poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(best_idx));
+                        }
+                        if (poly.size() == 3) {
+                            tris.push_back({loop[poly[0]], loop[poly[1]], loop[poly[2]]});
+                            for (const auto& tr : tris) clean.add_triangle(tr[0], tr[1], tr[2]);
+                            ear_ok = true;
+                            ++holes_capped;
+                        }
+                    }
+                    if (!ear_ok) {
+                        Vec3 cpos{0, 0, 0};
+                        for (uint32_t v : loop) cpos = cpos + clean.vertex(v);
+                        cpos = cpos * (1.0f / static_cast<float>(k));
+                        uint32_t ci = clean.add_vertex(cpos.x, cpos.y, cpos.z);
+                        for (std::size_t i = 0; i < k; ++i) {
+                            clean.add_triangle(ci, loop[i], loop[(i + 1) % k]);
+                        }
+                        ++holes_capped;
+                    }
+                }
+            }
+        }
     }
 
     clean.recompute_normals_and_bounds();
@@ -738,6 +1049,7 @@ OpResult repair_mesh(Mesh& mesh, float weld_epsilon) {
     if (diag.open_boundary_edges == 0 && diag.inverted_winding) {
         std::swap(clean.i1, clean.i2);
         clean.recompute_normals_and_bounds();
+        diag = clean.compute_diagnostics();
         flipped = true;
     }
 
@@ -748,7 +1060,11 @@ OpResult repair_mesh(Mesh& mesh, float weld_epsilon) {
                       std::to_string(mesh.vertex_count()) + " verts, removed " +
                       std::to_string(removed_degen) + " degenerate & " +
                       std::to_string(removed_internal) + " duplicate/internal tris";
+    if (snapped_seam_verts > 0) msg += ", snapped " + std::to_string(snapped_seam_verts) + " seam verts";
+    if (stitched_tjunctions > 0) msg += ", stitched " + std::to_string(stitched_tjunctions) + " T-junctions";
+    if (holes_capped > 0) msg += ", capped " + std::to_string(holes_capped) + " holes";
     if (flipped) msg += ", fixed inverted winding";
+    if (diag.is_watertight) msg += " [WATERTIGHT]";
     return {true, msg};
 }
 

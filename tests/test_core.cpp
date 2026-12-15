@@ -2190,6 +2190,55 @@ void test_bolt_factory_watertight_and_csg() {
     std::cout << "[PASS] Bolt Factory (5 head styles, threaded Hex Nut, Resin ThreadCutter + CSG Subtract)\n";
 }
 
+void test_repair_tjunctions_holes_and_union_watertight() {
+    // 1. CSG Union of Plate + overlapping Cylinder Boss (classic BSP T-junction case)
+    Mesh plate = make_box(24.0f, 20.0f, 6.0f, 1, 1, 1);
+    Mesh boss  = make_cylinder(6.0f, 10.0f, 24);
+    Mesh uni;
+    auto ur = csg_boolean(plate, Mat4::identity(), boss, Mat4::translation({0.0f, 0.0f, 5.0f}), CsgOp::Union, uni);
+    CHECK(ur.ok);
+    auto du = uni.compute_diagnostics();
+    CHECK(du.is_watertight && du.open_boundary_edges == 0 && du.non_manifold_edges == 0);
+    CHECK(du.signed_volume_mm3 > 24.0 * 20.0 * 6.0);
+
+    // 2. CSG Union of two offset boxes
+    Mesh b1 = make_box(16.0f, 16.0f, 10.0f, 1, 1, 1);
+    Mesh b2 = make_box(12.0f, 12.0f, 10.0f, 1, 1, 1);
+    Mesh ubox;
+    auto ub = csg_boolean(b1, Mat4::identity(), b2, Mat4::translation({6.0f, 4.0f, 3.0f}), CsgOp::Union, ubox);
+    CHECK(ub.ok);
+    auto dub = ubox.compute_diagnostics();
+    CHECK(dub.is_watertight && dub.open_boundary_edges == 0 && dub.non_manifold_edges == 0);
+
+    // 3. Explicit missing-face hole capping (delete 2 triangles from a watertight box -> 4-edge hole)
+    Mesh holed = make_box(20.0f, 20.0f, 20.0f, 1, 1, 1);
+    holed.i0.resize(holed.triangle_count() - 2);
+    holed.i1.resize(holed.i0.size());
+    holed.i2.resize(holed.i0.size());
+    holed.recompute_normals_and_bounds();
+    CHECK(!holed.compute_diagnostics().is_watertight);
+    auto r_hole = repair_mesh(holed);
+    CHECK(r_hole.ok && r_hole.message.find("capped") != std::string::npos);
+    auto dh = holed.compute_diagnostics();
+    CHECK(dh.is_watertight && dh.open_boundary_edges == 0 && approx(dh.signed_volume_mm3, 8000.0, 1.0));
+
+    // 4. Explicit T-junction stitching (split one side of an edge while leaving neighbor unsplit)
+    Mesh tj = make_box(20.0f, 20.0f, 20.0f, 1, 1, 1);
+    uint32_t a = tj.i0[0], b = tj.i1[0], c = tj.i2[0];
+    Vec3 mid = (tj.vertex(a) + tj.vertex(b)) * 0.5f;
+    uint32_t vm = tj.add_vertex(mid.x, mid.y, mid.z);
+    tj.i1[0] = vm;
+    tj.add_triangle(vm, b, c);
+    tj.recompute_normals_and_bounds();
+    CHECK(!tj.compute_diagnostics().is_watertight);
+    auto r_tj = repair_mesh(tj);
+    CHECK(r_tj.ok && r_tj.message.find("T-junctions") != std::string::npos);
+    auto dtj = tj.compute_diagnostics();
+    CHECK(dtj.is_watertight && dtj.open_boundary_edges == 0 && approx(dtj.signed_volume_mm3, 8000.0, 1.0));
+
+    std::cout << "[PASS] Repair & Weld (CSG Union watertightness, T-junction stitching & hole capping)\n";
+}
+
 int main() {
     test_cpu_and_memory();
     test_primitives_watertight_and_volume();
@@ -2219,6 +2268,7 @@ int main() {
     test_supports_v3_and_nonzero_winding_keycap();
     test_sr6_project_and_selected_export();
     test_bolt_factory_watertight_and_csg();
+    test_repair_tjunctions_holes_and_union_watertight();
     std::cout << "ALL TESTS PASSED!\n";
     return 0;
 }

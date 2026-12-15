@@ -228,6 +228,11 @@ int main() {
         auto n_m8 = make_bolt(make_bolt_preset(BoltPreset::M8, BoltPartKind::Nut, BoltResinFit::StandardUV));
         auto dn = n_m8.compute_diagnostics();
         CHECK(dn.is_watertight && dn.open_boundary_edges == 0 && dn.non_manifold_edges == 0 && dn.signed_volume_mm3 > 200.0);
+
+        // CSG Union + Repair T-junction stitching & hole capping
+        Mesh up, p1 = make_box(20, 20, 6, 1, 1, 1), b1 = make_cylinder(5, 8, 24);
+        CHECK(csg_boolean(p1, Mat4::identity(), b1, Mat4::translation({0, 0, 5}), CsgOp::Union, up).ok);
+        CHECK(up.compute_diagnostics().is_watertight);
     }
 
     std::cout << "[PASS] Android NEON-refactored core (zero Qt/Wayland) passed all checks!\n";

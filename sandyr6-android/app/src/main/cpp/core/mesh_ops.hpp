@@ -64,7 +64,7 @@ OpResult radial_array_mesh(Mesh& mesh, int count = 6, float radius_mm = 15.0f, i
 // Planar slice/cut along axis (0=X, 1=Y, 2=Z) at plane_pos; keeps >= plane_pos if keep_above
 OpResult planar_cut_mesh(Mesh& mesh, int axis, float plane_pos, bool keep_above = true, bool cap_cut = true);
 
-// Repair: weld duplicate vertices, strip degenerate & unused vertices, fix inverted winding if closed
+// Repair: weld duplicate vertices, snap seam cracks, split T-junctions, cap open boundary loops & fix winding
 OpResult repair_mesh(Mesh& mesh, float weld_epsilon = 1e-4f);
 
 // Combine multiple meshes (with their world transforms) into a single mesh
