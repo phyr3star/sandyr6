@@ -1,3 +1,0 @@
-/drop
-/add       src/core/avx_math.hpp
-/add       src/main.cpp

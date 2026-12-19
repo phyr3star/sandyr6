@@ -53,6 +53,11 @@ sandyr6-companion-android/local.properties
 *~
 .DS_Store
 *.log
+<<<<<<< HEAD
+
+#untrack sandy-ai.conf
+.sandy-ai.conf
+=======
  
  
 .aider-session.txt
@@ -66,3 +71,8 @@ sandyr6-companion-android/local.properties
 .aider.chat.history.md
 .aider.chat.history.md
 .aider.chat.history.md
+>>>>>>> release
+.aider.input.history
+sandy-ai
+src
+test-stls
