@@ -55,3 +55,4 @@ sandyr6-companion-android/local.properties
 *.log
 
 #untrack sandy-ai.conf
+.sandy-ai.conf
