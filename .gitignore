@@ -53,3 +53,5 @@ sandyr6-companion-android/local.properties
 *~
 .DS_Store
 *.log
+
+#untrack sandy-ai.conf
