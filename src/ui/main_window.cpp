@@ -2,6 +2,8 @@
 
 #include "core/bolt_factory.hpp"
 #include "core/csg.hpp"
+#include "core/gpu/gpu_compute.hpp"
+#include "core/isa/isa_types.hpp"
 #include "core/memory_budget.hpp"
 #include "core/mesh_ops.hpp"
 #include "core/primitives.hpp"
@@ -1999,15 +2001,21 @@ void MainWindow::setup_docks() {
 void MainWindow::setup_status_bar() {
     status_tris_label_ = new QLabel("Tris: 0");
     status_ram_label_ = new QLabel("RAM: 0 MiB");
-    status_avx_label_ = new QLabel(cpu_info_.has_avx ? "AVX 1.0 (Sandy Bridge)" : "Scalar Fallback");
-    status_avx_label_->setStyleSheet(cpu_info_.has_avx
+    const IsaLevel active_isa = active_isa_level();
+    QString isa_text = QString::fromUtf8(isa_level_name(active_isa));
+    if (GpuComputeEngine::instance().init()) {
+        const GpuDeviceInfo gi = GpuComputeEngine::instance().device_info();
+        isa_text += QString(" + VK (%1)").arg(QString::fromStdString(gi.name));
+    }
+    status_avx_label_ = new QLabel(isa_text);
+    status_avx_label_->setStyleSheet(active_isa != IsaLevel::Scalar
         ? "color: #62d989; font-weight: bold; padding: 0 8px;"
         : "color: #e6a23c; padding: 0 8px;");
 
     statusBar()->addPermanentWidget(status_tris_label_);
     statusBar()->addPermanentWidget(status_ram_label_);
     statusBar()->addPermanentWidget(status_avx_label_);
-    statusBar()->showMessage("Ready — Native Wayland / OpenGL 3.3 Core / AVX 1.0");
+    statusBar()->showMessage(QString("Ready — Native Wayland / OpenGL 3.3 Core / %1").arg(isa_text));
 }
 
 void MainWindow::populate_starter_scene() {
@@ -6328,14 +6336,21 @@ void MainWindow::update_hardware_monitor() {
     const auto& mb = MemoryBudget::instance();
     SystemMemSnapshot sys = MemoryBudget::query_system_memory();
 
-    hw_cpu_label_->setText(QString("CPU: %1 (%2 threads)\nISA: AVX 1.0=%3 | SSE4.2=%4 | Target=SandyBridge")
+    const GpuDeviceInfo vk_gpu = GpuComputeEngine::instance().device_info();
+    hw_cpu_label_->setText(QString("CPU: %1 (%2 threads)\nActive ISA: %3 | AVX2=%4 FMA=%5 AVX1=%6 SSE4.2=%7")
         .arg(QString::fromStdString(cpu_info_.brand))
         .arg(cpu_info_.logical_cores)
+        .arg(QString::fromUtf8(isa_level_name(active_isa_level())))
+        .arg(cpu_info_.has_avx2 ? "ON" : "OFF")
+        .arg(cpu_info_.has_fma ? "ON" : "OFF")
         .arg(cpu_info_.has_avx ? "ON" : "OFF")
         .arg(cpu_info_.has_sse42 ? "ON" : "OFF"));
 
-    hw_gpu_label_->setText(QString("GPU: %1").arg(viewport_->gl_renderer_info()));
-    hw_wayland_label_->setText(QString("Platform: %1 (Wayfire Wayland)")
+    hw_gpu_label_->setText(QString("GL: %1\nCompute: %2 (%3 VRAM)")
+        .arg(viewport_->gl_renderer_info())
+        .arg(QString::fromStdString(vk_gpu.name))
+        .arg(QString::fromStdString(MemoryBudget::format_bytes(vk_gpu.vram_bytes))));
+    hw_wayland_label_->setText(QString("Platform: %1 (Wayland)")
         .arg(QGuiApplication::platformName()));
 
     uint64_t tracked = mb.total_tracked_bytes();
@@ -6349,7 +6364,7 @@ void MainWindow::update_hardware_monitor() {
 
     hw_ram_label_->setText(QString(
         "Meshes: %1 | Est. GPU VBO: %2 | Undo Stack: %3\n"
-        "Process RSS: %4 | System DDR3 Avail: %5 / %6")
+        "Process RSS: %4 | Host RAM Avail: %5 / %6")
         .arg(QString::fromStdString(MemoryBudget::format_bytes(mb.mesh_bytes())))
         .arg(QString::fromStdString(MemoryBudget::format_bytes(mb.gpu_bytes())))
         .arg(QString::fromStdString(MemoryBudget::format_bytes(mb.undo_bytes())))

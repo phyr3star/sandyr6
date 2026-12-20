@@ -1,38 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
-project(sandyr6-companion VERSION 0.7.0 LANGUAGES CXX)
+project(sandyr6-companion VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 
-option(SANDYR6_TARGET_SANDYBRIDGE "Compile strictly for Intel Core i5-2520M (Sandy Bridge AVX 1.0, no AVX2/FMA)" ON)
 option(HALOT_COMPANION_BUILD_TESTS "Build offline companion unit & loopback WiFi tests" ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 find_package(OpenMP)
 find_package(Threads REQUIRED)
 
-set(HALOT_ARCH_FLAGS)
-if(SANDYR6_TARGET_SANDYBRIDGE)
-    list(APPEND HALOT_ARCH_FLAGS
-        -march=sandybridge
-        -mtune=sandybridge
-        -mavx
-        -msse4.2
-        -mpopcnt
-        -mno-avx2
-        -mno-fma
-        -fno-math-errno
-    )
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SandyR6Isa.cmake")
 
-# Shared offline .cxdlpv4 + AVX core library (reused directly from SandyR6)
+# Shared offline .cxdlpv4 + modular ISA/GPU core library (reused directly from SandyR6)
 add_library(sandyr6_companion_core STATIC
-    ../src/core/avx_math.hpp
-    ../src/core/avx_math.cpp
-    ../src/core/memory_budget.hpp
-    ../src/core/memory_budget.cpp
     ../src/core/mesh.hpp
     ../src/core/mesh.cpp
     ../src/core/slicer_cxdlpv4.hpp
@@ -45,6 +28,8 @@ add_library(sandyr6_companion_core STATIC
     src/halot_wifi_client.cpp
 )
 
+sandyr6_configure_isa_target(sandyr6_companion_core "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
 target_include_directories(sandyr6_companion_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
@@ -54,7 +39,6 @@ target_compile_options(sandyr6_companion_core PUBLIC
     -Wall -Wextra -Wpedantic
     $<$<CONFIG:Release>:-O3>
     $<$<CONFIG:RelWithDebInfo>:-O3 -g>
-    ${HALOT_ARCH_FLAGS}
 )
 
 target_link_libraries(sandyr6_companion_core PUBLIC

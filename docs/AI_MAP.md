@@ -3,15 +3,16 @@
 Load `--read docs/AI_MAP.md` (or `/add docs/AI_MAP.md` in `sandy-ai-native`) as the top-level repository index.
 
 ## Hard Invariants
-- **Desktop x86_64**: Sandy Bridge i5-2520M — strict **AVX 1.0** (`-march=sandybridge -mavx -msse4.2 -mpopcnt -mno-avx2 -mno-fma`). Zero AVX2/FMA/F16C (`objdump` = `0`). <= 10 GB DDR3 (`MemoryBudget`). Qt6/Wayland + GL 3.3 Core.
-- **Android arm64-v8a**: Dimensity 7360-Turbo — ARMv8.2-A NEON (`+fp16+dotprod+crc`), **16 KB ELF alignment** (`max-page-size=16384`), GLES 3.2. `src/core/` (except `avx_math.*`, `memory_budget.*`) mirrors identically to `sandyr6-android/app/src/main/cpp/core/` (no libstdc++-only float `from_chars`).
-- **Printer & Formats**: Halot R6 (`1620x2560`, `82.62x130.56x160 mm`, `.cxdlpv4` 7-bit RLE + BE CRC-32, WiFi `:18188` DES-ECB + `START_FILE`/`START_DATA`/`CHECK_DATA`, LAN-only). `.sr6` = JSON + zlib scene + CRC-32.
-- **Qt AUTOMOC**: Keep `Q_OBJECT` headers in `CMakeLists.txt`. Never touch `../v0.0/` or `../v0.3-r0/`.
+- **Desktop x86_64 Modular ISA**: Runtime CPUID+XGETBV dispatch (`cmake/SandyR6Isa.cmake`) across **AVX2+FMA3** (`-mavx2 -mfma -mbmi2 -mf16c`), **AVX 1.0 Sandy Bridge fallback** (`-mavx -msse4.2 -mpopcnt -mno-avx2 -mno-fma`, `objdump` = `0` AVX2/FMA in `avx1_*.o` & baseline), and **Scalar fallback** (`-march=x86-64 -msse2 -mno-avx`). Override via `SANDYR6_FORCE_ISA=scalar|avx1|avx2` or `-DSANDYR6_ISA_MODE=AUTO|SANDYBRIDGE_ONLY|SCALAR_ONLY`.
+- **Memory & GPU Offload**: Dynamic host RAM ceilings (`MemoryBudget`, DDR4/DDR3 auto-scaled from `/proc/meminfo`) + 64B-aligned `AlignedVector`. Optional headless **Vulkan Compute** (`dlopen("libvulkan.so.1")`) targeting discrete GPU (e.g. NVIDIA 940MX DDR3) above PCIe threshold (`16384`), auto-falling back to CPU ISA.
+- **Local LLM Budget**: Keep new/edited source files `<= 2,500 est. tokens (~8,250 B)` (fits Qwen3.5 2B 8k & Qwen2.5 3B 16k). Verify via `python3 scripts/check_token_budget.py`.
+- **Android arm64-v8a**: ARMv8.2-A NEON, **16 KB ELF alignment**, GLES 3.2. `src/core/` (except `avx_math.*`, `mat4_aabb.cpp`, `isa/`, `gpu/`, `memory_budget.*`) mirrors to `sandyr6-android/app/src/main/cpp/core/`.
+- **Printer & Formats**: Halot R6 (`1620x2560`, `.cxdlpv4` 7-bit RLE + BE CRC-32, WiFi `:18188` DES-ECB, LAN-only). `.sr6` = JSON + zlib + CRC-32. Keep `Q_OBJECT` headers in `CMakeLists.txt`.
 
 ## Tier-2 Subsystem Maps
 | Subsystem | Path | Map |
 |---|---|---|
-| Shared C++ Core | `src/core/` + Android `core/` | `docs/maps/core.md` |
+| Shared C++ Core, ISA & GPU | `src/core/` (`isa/`, `gpu/`) | `docs/maps/core.md` |
 | Desktop UI & Tests | `src/ui/`, `tests/` | `docs/maps/desktop_ui_tests.md` |
 | Android Modeler | `sandyr6-android/app/src/main/` | `docs/maps/android.md` |
 | Desktop & Android Companion | `sandyr6-companion*` | `docs/maps/companion.md` |
@@ -20,6 +21,4 @@ Load `--read docs/AI_MAP.md` (or `/add docs/AI_MAP.md` in `sandy-ai-native`) as 
 ## Build, Test & Audit (from `dev-branch/`)
 - **Desktop**: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4 && ctest --test-dir build --output-on-failure`
 - **Companion**: `cmake -S sandyr6-companion -B sandyr6-companion/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build sandyr6-companion/build -j4 && ctest --test-dir sandyr6-companion/build --output-on-failure`
-- **Native AI TUI**: `cmake -S sandy-ai-native -B sandy-ai-native/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build sandy-ai-native/build -j4 && ctest --test-dir sandy-ai-native/build --output-on-failure`
-- **Android Host Tests**: `cmake -S sandyr6-android/app/src/main/cpp -B sandyr6-android/build-host -G Ninja -DSANDYR6_ANDROID_HOST_TESTS=ON -DCMAKE_BUILD_TYPE=Release && cmake --build sandyr6-android/build-host -j4 && ctest --test-dir sandyr6-android/build-host --output-on-failure` (Companion: `-DHALOT_ANDROID_HOST_TESTS=ON`)
-- **ISA Audit**: `objdump -d build/sandyr6 | grep -cE '\b(vfmadd|vfmsub|vfnmadd|vfnmsub|vpgather|vpermd|vpermq|vpsllvd|vpsrlvd)\b'` -> `0`
+- **ISA Isolation Audit**: `objdump -d build/CMakeFiles/sandyr6_core.dir/src/core/isa/avx1_*.cpp.o | grep -cE '\b(vfmadd|vfmsub|vfnmadd|vfnmsub|vpgather|vpermd|vpermq|vpsllvd|vpsrlvd)\b'` -> `0`

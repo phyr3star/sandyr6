@@ -1,24 +1,48 @@
 #include "core/memory_budget.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
-#include <sstream>
 #include <unistd.h>
 
 namespace sandyr6 {
+
+MemoryBudget::MemoryBudget() {
+    refresh_host_defaults();
+}
 
 MemoryBudget& MemoryBudget::instance() {
     static MemoryBudget inst;
     return inst;
 }
 
+void MemoryBudget::refresh_host_defaults() {
+    SystemMemSnapshot sys = query_system_memory();
+    const uint64_t total = (sys.total_ram_bytes > 0) ? sys.total_ram_bytes : kFallbackSystemRamBytes;
+    // Reserve ~35% for OS, Wayland compositor, GPU driver staging, and local LLM headroom
+    const uint64_t app_cap  = std::clamp<uint64_t>((total * 65ULL) / 100ULL, kMinAppCeilingBytes, kMaxAppCeilingBytes);
+    const uint64_t undo_cap = std::clamp<uint64_t>((total * 18ULL) / 100ULL, kMinUndoCeilingBytes, kMaxUndoCeilingBytes);
+    app_ceiling_.store(app_cap);
+    undo_ceiling_.store(undo_cap);
+}
+
+void MemoryBudget::set_vram_budget_bytes(uint64_t total_vram_bytes) {
+    // Keep 25% VRAM headroom for display/OpenGL viewport buffers on 2 GiB DDR3 GPUs (940MX)
+    vram_budget_.store((total_vram_bytes * 75ULL) / 100ULL);
+}
+
+bool MemoryBudget::can_allocate_vram(uint64_t additional_bytes) const {
+    const uint64_t cap = vram_budget_.load();
+    if (cap == 0) return false;
+    return (vram_used_.load() + additional_bytes) <= cap;
+}
+
 bool MemoryBudget::can_allocate(uint64_t additional_bytes) const {
-    uint64_t projected = total_tracked_bytes() + additional_bytes;
-    if (projected > app_ceiling_.load()) {
+    if (total_tracked_bytes() + additional_bytes > app_ceiling_.load()) {
         return false;
     }
     SystemMemSnapshot sys = query_system_memory();
-    // Always keep at least 512 MiB free for Manjaro + Wayfire + HD 3000 compositor surfaces
+    // Always keep at least 512 MiB free for OS + compositor surfaces
     constexpr uint64_t kSafetyReserve = 512ULL * 1024 * 1024;
     if (sys.available_ram_bytes > 0 && additional_bytes + kSafetyReserve > sys.available_ram_bytes) {
         return false;
@@ -33,17 +57,16 @@ SystemMemSnapshot MemoryBudget::query_system_memory() {
         std::string line;
         while (std::getline(meminfo, line)) {
             if (line.rfind("MemTotal:", 0) == 0) {
-                uint64_t kb = 0;
-                std::sscanf(line.c_str(), "MemTotal: %llu kB", reinterpret_cast<unsigned long long*>(&kb));
-                snap.total_ram_bytes = kb * 1024ULL;
+                unsigned long long kb = 0;
+                std::sscanf(line.c_str(), "MemTotal: %llu kB", &kb);
+                snap.total_ram_bytes = static_cast<uint64_t>(kb) * 1024ULL;
             } else if (line.rfind("MemAvailable:", 0) == 0) {
-                uint64_t kb = 0;
-                std::sscanf(line.c_str(), "MemAvailable: %llu kB", reinterpret_cast<unsigned long long*>(&kb));
-                snap.available_ram_bytes = kb * 1024ULL;
+                unsigned long long kb = 0;
+                std::sscanf(line.c_str(), "MemAvailable: %llu kB", &kb);
+                snap.available_ram_bytes = static_cast<uint64_t>(kb) * 1024ULL;
             }
         }
     }
-
     std::ifstream statm("/proc/self/statm");
     if (statm.is_open()) {
         uint64_t size_pages = 0, rss_pages = 0;

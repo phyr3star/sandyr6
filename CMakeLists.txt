@@ -1,40 +1,22 @@
 cmake_minimum_required(VERSION 3.20)
-project(sandyr6 VERSION 0.7.0 LANGUAGES CXX)
+project(sandyr6 VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 
-option(SANDYR6_TARGET_SANDYBRIDGE "Compile strictly for Intel Core i5-2520M (Sandy Bridge AVX 1.0, no AVX2/FMA)" ON)
-option(SANDYR6_BUILD_TESTS "Build unit tests and AVX benchmarks" ON)
+option(SANDYR6_BUILD_TESTS "Build unit tests and ISA/GPU benchmarks" ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 find_package(OpenMP)
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
 
-# Compiler flags targeting Intel Core i5-2520M (Sandy Bridge: AVX 1.0, SSE4.2, POPCNT, AES; NO AVX2, NO FMA)
-set(SANDYR6_ARCH_FLAGS)
-if(SANDYR6_TARGET_SANDYBRIDGE)
-    list(APPEND SANDYR6_ARCH_FLAGS
-        -march=sandybridge
-        -mtune=sandybridge
-        -mavx
-        -msse4.2
-        -mpopcnt
-        -mno-avx2
-        -mno-fma
-        -fno-math-errno
-    )
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SandyR6Isa.cmake")
 
-# Core geometry & AVX library (headless, linkable by both GUI and tests)
+# Core geometry & modular ISA/GPU library (headless, linkable by GUI, companion, and tests)
 add_library(sandyr6_core STATIC
-    src/core/avx_math.hpp
-    src/core/avx_math.cpp
-    src/core/memory_budget.hpp
-    src/core/memory_budget.cpp
     src/core/mesh.hpp
     src/core/mesh.cpp
     src/core/stl_io.hpp
@@ -65,12 +47,13 @@ add_library(sandyr6_core STATIC
     src/core/project_io.cpp
 )
 
+sandyr6_configure_isa_target(sandyr6_core "${CMAKE_CURRENT_SOURCE_DIR}")
+
 target_include_directories(sandyr6_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(sandyr6_core PUBLIC
     -Wall -Wextra -Wpedantic
     $<$<CONFIG:Release>:-O3>
     $<$<CONFIG:RelWithDebInfo>:-O3 -g>
-    ${SANDYR6_ARCH_FLAGS}
 )
 target_link_libraries(sandyr6_core PUBLIC Threads::Threads ZLIB::ZLIB)
 if(OpenMP_CXX_FOUND)
@@ -99,6 +82,10 @@ if(SANDYR6_BUILD_TESTS)
     add_executable(sandyr6_tests tests/test_core.cpp)
     target_link_libraries(sandyr6_tests PRIVATE sandyr6_core)
     add_test(NAME sandyr6_unit_tests COMMAND sandyr6_tests)
+
+    add_executable(sandyr6_isa_gpu_tests tests/test_isa_gpu.cpp)
+    target_link_libraries(sandyr6_isa_gpu_tests PRIVATE sandyr6_core)
+    add_test(NAME sandyr6_isa_gpu_tests COMMAND sandyr6_isa_gpu_tests)
 endif()
 
 install(TARGETS sandyr6 RUNTIME DESTINATION bin)

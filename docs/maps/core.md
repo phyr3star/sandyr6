@@ -1,24 +1,20 @@
 # Tier-2 Map: Shared C++ Core (`src/core/` & Android `core/` Mirror)
 
-Load with `docs/AI_MAP.md`. Mirror every file EXCEPT `avx_math.*`/`memory_budget.*` identically to `sandyr6-android/app/src/main/cpp/core/` and keep `CMakeLists.txt` in sync (Desktop, Android, and Companion for `avx_math`/`mesh`/`slicer_cxdlpv4`/`memory_budget`).
+Load with `docs/AI_MAP.md`. Mirror geometry/slicer/lab files (EXCEPT `avx_math.*`, `mat4_aabb.cpp`, `isa/`, `gpu/`, `memory_budget.*`) identically to `sandyr6-android/app/src/main/cpp/core/` and keep `cmake/SandyR6Isa.cmake` in sync.
 
-## SIMD & Memory
-- Desktop AVX 1.0: `avx_math.hpp`, `avx_math.cpp` (Vec3/Mat4/AABB/Ray, 8-wide xform/raycast/deform, Jacobs/Anti-Snap/Strength/Post-Cure curves, CPUID).
-- Android NEON (`sandyr6-android/app/src/main/cpp/core/`): `neon_math.hpp`, `neon_math.cpp` + `avx_math.hpp` alias.
-- Memory: `memory_budget.hpp`, `memory_budget.cpp` (10 GB DDR3 guard).
+## Modular ISA Dispatch (`src/core/isa/`) & Math Shell
+- Shell: `avx_math.hpp` (64B `AlignedVector`, `Vec3`/`Mat4`/`AABB`/`CpuInfo`, forwarding API), `avx_math.cpp` (GPU->ISA wrappers), `mat4_aabb.cpp`.
+- Dispatch: `isa/isa_types.hpp` (`IsaLevel`, `IsaKernelTable`), `isa/isa_dispatch.cpp` (CPUID+XGETBV, `SANDYR6_FORCE_ISA`).
+- Scalar Fallback (`-mno-avx`): `isa/scalar_geom.cpp`, `isa/scalar_curves.cpp`.
+- AVX 1.0 Fallback (`-mavx -mno-avx2 -mno-fma`): `isa/avx1_geom.cpp`, `isa/avx1_normals.cpp`, `isa/avx1_raycast.cpp`, `isa/avx1_curves_exp.cpp`, `isa/avx1_curves_mech.cpp`.
+- AVX2+FMA3+DDR4 (`-mavx2 -mfma -mbmi2 -mf16c`): `isa/avx2_xform.cpp`, `isa/avx2_deform.cpp`, `isa/avx2_normals.cpp`, `isa/avx2_raycast.cpp`, `isa/avx2_curves_exp.cpp`, `isa/avx2_curves_mech.cpp`.
+- Android NEON (`sandyr6-android/app/src/main/cpp/core/`): `neon_math.{hpp,cpp}` + `avx_math.hpp` alias.
 
-## Mesh, Primitives, Bolts, Modifiers, CSG & I/O
-- Mesh: `mesh.hpp`, `mesh.cpp` (SoA `vx/vy/vz`, `i0/i1/i2`, revision).
-- Primitives: `primitives.hpp`, `primitives.cpp` (box/cylinder/cone/plate/sphere/torus/tube).
-- Bolt & Thread Factory: `bolt_factory.hpp`, `bolt_factory.cpp` (ISO M3-M12 watertight resin-aware bolts, hex/socket/countersunk heads, printable thread holes & cutters).
-- Mesh Ops: `mesh_ops.hpp`, `mesh_ops.cpp` (transforms, smooth/subdiv/offset/hollow, deformers, plane cut, merge, seam-snapping & T-junction Repair & Weld with opt-in `cap_holes`).
-- CSG: `csg.hpp`, `csg.cpp` (double-precision BSP Union/Subtract/Intersect + post-CSG repair).
-- STL/OBJ: `stl_io.hpp`, `stl_io.cpp`; `obj_io.hpp`, `obj_io.cpp`.
+## Vulkan Compute GPU Offload (`src/core/gpu/`) & Dynamic Memory
+- GPU Offload: `gpu/gpu_compute.hpp`, `gpu/vk_context.hpp`, `gpu/vk_loader.cpp` (`dlopen`), `gpu/vk_pipeline.cpp`, `gpu/vk_compute.cpp`, `gpu/gpu_compute_stub.cpp`, `gpu/shaders/{transform_points,offset_normals}.comp`, `scripts/embed_spv.py`.
+- Memory: `memory_budget.{hpp,cpp}` (dynamic `/proc/meminfo` DDR4/DDR3 ceilings + discrete VRAM guard).
 
-## Halot R6 Slicer, Supports & Engineering Lab
-- Slicer: `slicer_cxdlpv4.hpp`, `slicer_cxdlpv4.cpp` (11 Creality resin presets/blends/Jacobs, Z-bucket raster, NZW scanline, 7-bit RLE, RGB565 previews, BE CRC-32/IEEE0, print estimator).
-- Supports v3 & Anti-Snap v2: `supports.hpp`, `supports.cpp` (5-ray collision, presets, routing, island/suction detection, 2D slice verify, Y-branch, Anti-Snap thickness evaluator).
-- Structural Lab: `structural_calc.hpp`, `structural_calc.cpp`.
-- Post-Cure Lab: `cure_calc.hpp`, `cure_calc.cpp`.
-- UV Penetration Sim: `uv_sim.hpp`, `uv_sim.cpp` (OpenMP raycast + heatmap).
-- Scene & `.sr6` Project I/O: `scene.hpp`, `scene.cpp`; `project_io.hpp`, `project_io.cpp`.
+## Mesh, Primitives, Bolts, Modifiers, CSG, Slicer & Labs
+- Mesh/Primitives/Bolts: `mesh.{hpp,cpp}`, `primitives.{hpp,cpp}`, `bolt_factory.{hpp,cpp}`.
+- Ops/CSG/I/O: `mesh_ops.{hpp,cpp}`, `csg.{hpp,cpp}`, `stl_io.{hpp,cpp}`, `obj_io.{hpp,cpp}`, `scene.{hpp,cpp}`, `project_io.{hpp,cpp}`.
+- Slicer/Supports/Labs: `slicer_cxdlpv4.{hpp,cpp}`, `supports.{hpp,cpp}`, `structural_calc.{hpp,cpp}`, `cure_calc.{hpp,cpp}`, `uv_sim.{hpp,cpp}`.
