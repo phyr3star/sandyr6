@@ -1,6 +1,8 @@
 # From Basic C to Building SandyR6: Complete Self-Study Curriculum, Mental Models & Hands-On Katas
 
-> **Who this guide is for:** You know **basic C** (`int`/`float`, `struct`, arrays, pointers `*`, addresses `&`, `malloc`/`free`, `FILE*`, `for`/`while`, and header/source files), and you want to **genuinely understand and build every layer of a real-world high-performance 3D CAD modeler, MSLA resin slicer, multi-ISA SIMD engine, and headless GPU compute pipeline**—without becoming a "meat proxy" copying and pasting AI output you don't understand.
+> **Start at Document #0 if your C tops at basic arrays (`float a[10]`):** Read **[C_AND_PROGRAMMING_CORNERSTONE.md](C_AND_PROGRAMMING_CORNERSTONE.md)** *first*! It builds memory addresses, pointers (`*`, `&`), `struct`s, Stack vs. Heap (`malloc`/`free`), all three meanings of "vector" (`std::vector`, `Vec3`, `__m256`), 6-array SoA meshes, bitwise masks, multi-file builds, function pointers, threads, event loops, and GPU shaders from zero.
+>
+> **Who this guide (#1) is for:** Once you finish the Cornerstone (and its 8 quick drills), this curriculum takes you **from pointers & dynamic arrays all the way to building every layer of SandyR6**—without becoming a "meat proxy" copying and pasting AI output you don't understand.
 >
 > **No spoilers policy:** Consistent with [AVX2_ISA_GPU_ROADMAP.md](AVX2_ISA_GPU_ROADMAP.md), this guide teaches the **principles, mathematics, hardware mechanics, debugging habits, standalone micro-katas, and exact reading order** so *you* write the production refactor yourself.
 
@@ -12,6 +14,7 @@ Use the existing docs in this folder as a complete self-contained textbook libra
 
 | Order | Document | What You Gain From It |
 |---|---|---|
+| **0** | **[C_AND_PROGRAMMING_CORNERSTONE.md](C_AND_PROGRAMMING_CORNERSTONE.md)** | **True starting line (only basic arrays required):** RAM mailboxes, pointers, `struct` & references, Stack vs. Heap, `std::vector` vs. `Vec3` vs. `__m256`, 6-array 3D meshes, bits/hex, headers/linking, function pointers, threads/GUI/GPU, 8 drills, and the SandyR6 Symbol Decoder Ring. |
 | **1** | **[LEARNING_FROM_C_TO_SANDYR6.md](LEARNING_FROM_C_TO_SANDYR6.md)** *(this file)* | Your master syllabus: C systems foundations, the minimal C++20 subset, 3D math & resin physics from scratch, Roofline/SIMD/GPU mental models, 7 standalone 150-line Katas, UX310UQ local-AI workflow, and curated books/references. |
 | **2** | **[TECHNICAL_GUIDE.md](TECHNICAL_GUIDE.md)** | Direct C-to-C++20 Rosetta Stone for SandyR6's existing codebase + whole-program architecture + recipes for adding presets/modifiers/tabs. |
 | **3** | **[code_walkthrough/00..12](code_walkthrough/00_build_and_entry.md)** | Line-by-line anatomical dissection of every existing v0.7 subsystem in dependency order (build → math → mesh → CSG → STL/OBJ → slicer/supports → OpenGL viewport → Qt UI → tests → Engineering Lab → UV sim → WiFi companion → Android NEON). |
