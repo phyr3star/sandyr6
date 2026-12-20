@@ -13,6 +13,8 @@
 > - *You* own the architecture, struct definitions, file boundaries, and test assertions.
 > - Ask your local model to explain an unfamiliar intrinsic, review one small function, or help draft one isolated leaf kernel—never ask it to redesign multiple files at once.
 > - If you don't understand a line a model suggests, don't paste it. Look up the instruction or API call first.
+>
+> **Companion Ground-Up Curriculum:** If any systems C, linker/`dlopen`, cache-line, SIMD masking, 3D geometry, or Vulkan Compute concept below feels unfamiliar, pause and work through **[LEARNING_FROM_C_TO_SANDYR6.md](LEARNING_FROM_C_TO_SANDYR6.md)** (especially **Kata 2** before Phase 1, **Kata 3** before Phase 4, and **Kata 5** before Phase 6) alongside **[00_build_and_entry.md](code_walkthrough/00_build_and_entry.md)** and **[01_avx_math_and_memory.md](code_walkthrough/01_avx_math_and_memory.md)**.
 
 ---
 
@@ -263,6 +265,23 @@ Split the Vulkan backend into 3–4 small files (each `< 2,500` tokens):
 4. **Update AI Maps (`docs/AI_MAP.md`, `docs/maps/core.md`, `docs/maps/companion.md`, `docs/maps/desktop_ui_tests.md`):**
    - Document the new `src/core/isa/` and `src/core/gpu/` modules, new CMake options, and updated `objdump` audit commands.
    - Keep `AI_MAP.md <= 900` tokens and each `docs/maps/*.md <= 1,400` tokens!
+
+---
+
+## Phase 8: Scientific Profiling, Sanitizer Audits & Empirical PCIe Breakeven Tuning
+
+Once everything compiles and passes functional parity, validate your work like a systems engineer rather than guessing:
+
+1. **Sanitizer Sweep Across Every ISA Tier (Catch Hidden Out-of-Bounds / Alignment Bugs):**
+   - Build a temporary Debug + Sanitizer tree in `/tmp/sandyr6-asan` with `-fsanitize=address,undefined -fno-omit-frame-pointer -g`.
+   - Run your ISA test suite four times (`SANDYR6_FORCE_ISA=scalar`, `avx1`, `avx2`, and with Vulkan GPU offload active). Pay special attention to unaligned pointer casts (`reinterpret_cast<const __m256i*>`) vs. unaligned intrinsics (`_mm256_loadu_si256` / `_mm256_loadu_ps`) and tail indices when `count` is not a multiple of 8 or 16!
+2. **Calculate Real Achieved DDR4 Bandwidth (GB/s):**
+   - Time 100 iterations of `transform_points_copy` on `N = 1,048,576` vertices ($24\text{ bytes/vertex} = 25.16\text{ MB}$ moved per call) across `Scalar`, `AVX 1.0`, and `AVX2 + FMA3`:
+     $$\text{Achieved Bandwidth (GB/s)} = \frac{100 \times N \times 24\text{ bytes}}{\text{elapsed\_seconds} \times 10^9}$$
+   - Compare single-threaded vs. OpenMP (`OMP_NUM_THREADS=1` vs. `4`) and run `perf stat -d` to observe IPC, L1/LLC cache misses, and how close your Kaby Lake DDR4 channel gets to its ~25–30 GB/s practical ceiling.
+3. **Measure Your Real 940MX PCIe Breakeven Curve:**
+   - Sweep batch sizes $N \in \{1024, 4096, 8192, 16384, 32768, 65536, 262144, 1048576\}$ comparing **CPU AVX2+FMA3** wall time against **Vulkan 940MX** total wall time (upload + dispatch + fence wait + readback).
+   - Plot or tabulate the crossover $N^*$ where Vulkan matches or beats CPU (and observe *why* persistent GPU-resident buffers beat one-shot PCIe upload+readback!). Tune your default `min_offload_count` based on your own measured numbers.
 
 ---
 
