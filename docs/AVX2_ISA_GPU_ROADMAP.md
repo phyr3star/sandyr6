@@ -14,7 +14,9 @@
 > - Ask your local model to explain an unfamiliar intrinsic, review one small function, or help draft one isolated leaf kernel—never ask it to redesign multiple files at once.
 > - If you don't understand a line a model suggests, don't paste it. Look up the instruction or API call first.
 >
-> **Companion Ground-Up Curriculum:** If any systems C, linker/`dlopen`, cache-line, SIMD masking, 3D geometry, or Vulkan Compute concept below feels unfamiliar, pause and work through **[LEARNING_FROM_C_TO_SANDYR6.md](LEARNING_FROM_C_TO_SANDYR6.md)** (especially **Kata 2** before Phase 1, **Kata 3** before Phase 4, and **Kata 5** before Phase 6) alongside **[00_build_and_entry.md](code_walkthrough/00_build_and_entry.md)** and **[01_avx_math_and_memory.md](code_walkthrough/01_avx_math_and_memory.md)**.
+> **Companion Ground-Up Curriculum:**
+> - **New to pointers, `std::vector`, or `malloc`/`free`?** Start with **[C_AND_PROGRAMMING_CORNERSTONE.md](C_AND_PROGRAMMING_CORNERSTONE.md)** (only basic arrays required!).
+> - If any systems C, linker/`dlopen`, cache-line, SIMD masking, 3D geometry, or Vulkan Compute concept below feels unfamiliar, pause and work through **[LEARNING_FROM_C_TO_SANDYR6.md](LEARNING_FROM_C_TO_SANDYR6.md)** (especially **Kata 2** before Phase 1, **Kata 3** before Phase 4, and **Kata 5** before Phase 6) alongside **[00_build_and_entry.md](code_walkthrough/00_build_and_entry.md)** and **[01_avx_math_and_memory.md](code_walkthrough/01_avx_math_and_memory.md)**.
 
 ---
 
